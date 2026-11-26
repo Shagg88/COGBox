@@ -5090,6 +5090,7 @@ class D3D12Backend final : public Backend {
       out.resize(size);
       if (!size || FAILED(pipeline_library_->Serialize(out.data(), size))) {
         REXLOG_WARN("gow2_renderer: saved pipelines: Serialize failed ({} bytes)", size_t(size));
+        pipeline_library_dirty_.store(true);  // to-do list 25 Nov (P1): tried again at the next save
         return false;
       }
       serialize_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_ser).count();
@@ -5098,16 +5099,33 @@ class D3D12Backend final : public Backend {
     const std::filesystem::path path(options_.pipeline_library_path);
     std::filesystem::path tmp = path;
     tmp += L".tmp";
+    // to-do list 25 Nov (P1): 0.6.9 cleared the "changed" flag before these steps, so a failed write (disk full, file
+    // locked) lost every pipeline built since - the player built them again at the next start. Now the flag is set
+    // again (the next save, at the usual interval, tries again) and the failure is logged; the old file stays.
+    auto retry_later = [&](const char* what, const std::string& detail) {
+      pipeline_library_dirty_.store(true);
+      static std::atomic<uint32_t> logged{0};
+      if (logged.fetch_add(1) < 8)
+        REXLOG_WARN("gow2_renderer: saved pipelines: {} failed ({}) - the previous file is kept; tried again at the next save",
+                    what, detail);
+      return false;
+    };
     {
       std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
       f.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
-      if (!f) return false;
+      f.close();  // (a write error can show only when the stream is flushed)
+      if (!f) {
+        std::error_code rm;
+        std::filesystem::remove(tmp, rm);
+        return retry_later("writing", rex::path_to_utf8(tmp));
+      }
     }
     std::error_code ec;
     std::filesystem::rename(tmp, path, ec);  // whole file or nothing: a crash mid-write leaves the old one
     if (ec) {
+      const std::string why = ec.message();
       std::filesystem::remove(tmp, ec);
-      return false;
+      return retry_later("replacing the file", why);
     }
     if (on_recording_thread) ++stats_.pipeline_library_saves;
     // 0.6.5 (measurement): the workers wait on the library's lock while it is serialised
