@@ -1580,6 +1580,20 @@ class D3D12Backend final : public Backend {
   // ---- resources ----
   TextureHandle CreateTexture(const TextureDesc& desc) override {
     if (!ready_ || lost_) return 0;
+    // #473 (0.6.8: 470 refusals of the same 2560x4096 request, then a fail-fast): a request the driver just refused is not
+    // sent again until a resource was released since, or a second passed - each refused call costs driver time, and
+    // nothing has changed for it to succeed. Counted (with the next failure logged) as "not retried".
+    const uint64_t fail_key = (uint64_t(desc.width) << 44) ^ (uint64_t(desc.height) << 28) ^ (uint64_t(desc.depth_or_layers) << 20) ^
+                              (uint64_t(desc.format) << 12) ^ (uint64_t(desc.mips) << 8) ^ (uint64_t(desc.samples) << 5) ^
+                              uint64_t(desc.usage) ^ (uint64_t(desc.dimension) << 62);
+    if (auto it = tex_refused_.find(fail_key); it != tex_refused_.end()) {
+      if (it->second.released == resources_released_ &&
+          std::chrono::steady_clock::now() - it->second.when < std::chrono::seconds(1)) {
+        ++tex_create_not_retried_;
+        return 0;
+      }
+      tex_refused_.erase(it);
+    }
     Texture t;
     t.desc = desc;
     t.serial = ++texture_serial_;
@@ -1669,14 +1683,15 @@ class D3D12Backend final : public Backend {
       // then one in 64 are logged in full - with the video memory in use and the budget, the placed heaps' live bytes and
       // the usage - and the rest counted (shown with the next one logged)
       ++tex_create_failures_;
+      if (tex_refused_.size() < 256) tex_refused_[fail_key] = {resources_released_, std::chrono::steady_clock::now()};
       if (tex_create_failures_ <= 8 || (tex_create_failures_ % 64) == 0) {
         uint64_t used = 0, budget = 0;
         const bool vm = VideoMemory(&used, &budget);
         REXLOG_ERROR("gow2_renderer: {} ({}x{}x{} format {}, {} mip(s), usage 0x{:X}) - failure {} | video memory {} | placed "
-                     "live {} MB in {} texture(s)", Hr("CreateCommittedResource(texture)", hr), desc.width, desc.height,
+                     "live {} MB in {} texture(s) | not retried (nothing freed since, under 1 s) {}", Hr("CreateCommittedResource(texture)", hr), desc.width, desc.height,
                      desc.depth_or_layers, uint32_t(desc.format), desc.mips, uint32_t(desc.usage), tex_create_failures_,
                      vm ? std::format("{} of {} MB", used >> 20, budget >> 20) : std::string("unknown"),
-                     placed_live_bytes_ >> 20, placed_live_count_);
+                     placed_live_bytes_ >> 20, placed_live_count_, tex_create_not_retried_);
       }
       return 0;
     }
@@ -3470,6 +3485,7 @@ class D3D12Backend final : public Backend {
     f.emplace(offset, size);
   }
   void ReleaseDeferred(DeferredRelease& d) {
+    if (d.resource) ++resources_released_;   // #473: a refused texture may be tried again once something was freed
     SafeRelease(d.resource);
     if (d.heap >= 0 && d.heap_size) {  // job 306
       placed_live_bytes_ -= std::min(placed_live_bytes_, d.heap_size);
@@ -4734,6 +4750,9 @@ class D3D12Backend final : public Backend {
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT scratch_fp_{};
   UINT scratch_sub_ = UINT_MAX;
   uint64_t load_drops_total_ = 0;  // 0.6.2 (#311): see TextureLoadDrops
+  struct TexRefused { uint64_t released; std::chrono::steady_clock::time_point when; };
+  std::unordered_map<uint64_t, TexRefused> tex_refused_;   // #473 (CreateTexture)
+  uint64_t resources_released_ = 0, tex_create_not_retried_ = 0;
   uint64_t tex_create_failures_ = 0;  // to-do list 25 Nov (#473): texture creations the driver refused
   std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> zero_fps_;  // r38: ZeroTexture's footprints, reused
   static constexpr uint64_t kZeroBudgetPerFrame = 64ull << 20;  // r38: 64 MB (was 256) - bounded copy work per frame  // 0.6.2 (#311): zero-filled texture bytes per frame
