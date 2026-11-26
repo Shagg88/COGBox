@@ -669,8 +669,24 @@ void ShaderCache::Worker(ShaderCompiler* compiler, bool live_only) {
   }
 }
 
+void ShaderCache::NoteLiveWait(const Job& job) {
+  if (job.warm || job.overlay_job) return;
+  live_waits_.push_back(float(MsSince(job.queued_at)));
+  const size_t n = live_waits_.size();
+  if (n < 16 || (n & (n - 1)) != 0) {   // 16, 32, 64, ... and every 1024 after that
+    if (n < 1024 || n % 1024 != 0) return;
+  }
+  std::vector<float> v = live_waits_;
+  std::sort(v.begin(), v.end());
+  size_t over50 = 0, over200 = 0;
+  for (float x : v) over50 += x > 50.f, over200 += x > 200.f;
+  REXLOG_INFO("gow2_renderer: shader waits (needed now): {} jobs, median {:.1f} ms, p90 {:.1f}, p99 {:.1f}, max {:.1f}; "
+              "over 50 ms {}, over 200 ms {}", n, v[n / 2], v[n * 9 / 10], v[std::min(n - 1, n * 99 / 100)], v.back(), over50, over200);
+}
+
 void ShaderCache::FinishJob(std::unique_ptr<Job> job) {
   --in_flight_;
+  NoteLiveWait(*job);
   if(job->overlay_job && job->ok && backend_.GetShaderIL()==gpu::ShaderIL::kSpirv) {
     // Reuse upstream's low-priority, concurrency-limited conversion backlog.
     // Native UI must not bypass those frame-pacing safeguards during warm-up.
@@ -731,6 +747,7 @@ bool ShaderCache::WaitReady(const GuestShader& s, double budget_ms) {
             std::unique_ptr<Job> job = std::move(*it);
             q->erase(it);
             job->spirv_urgent = true;  // job 1752a: a dozen new shaders in one frame waited ~185 ms each with the optimiser
+            if (job->warm) job->warm = false, job->queued_at = std::chrono::steady_clock::now();
             spv_queue_.push_front(std::move(job));
             spv_wake_.notify_one();
             moved = true;
@@ -741,6 +758,7 @@ bool ShaderCache::WaitReady(const GuestShader& s, double budget_ms) {
     }
   }
   if (mine) {
+    if (mine->warm) mine->warm = false, mine->queued_at = std::chrono::steady_clock::now();
     if (sync_compiler_) {
       const auto t0 = std::chrono::steady_clock::now();
       mine->ok = sync_compiler_->Compile(mine->hlsl, mine->stage, backend_.GetShaderIL(), mine->bytecode, mine->messages);
@@ -1687,6 +1705,7 @@ void ShaderCache::QueueSpirv(GuestShader& s, const std::vector<uint8_t>& dxbc, b
   ++in_flight_;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    job->warm = warm;
     (warm ? spv_warm_queue_ : spv_queue_).push_back(std::move(job));
     if (!warm || !spv_hold_) StartSpvWorkersLocked();   // job 1991: warm jobs wait while the warm-up runs
   }
@@ -1708,6 +1727,7 @@ void ShaderCache::Promote(const GuestShader& s) {
       if ((*it)->shader != &s) continue;
       std::unique_ptr<Job> job = std::move(*it);
       q->erase(it);
+      if (job->warm) job->warm = false, job->queued_at = std::chrono::steady_clock::now();
       spv_queue_.push_front(std::move(job));
       StartSpvWorkersLocked();   // review r1991: a promoted job never waits for the warm-up's hold
       spv_wake_.notify_one();
@@ -2293,6 +2313,7 @@ const GuestShader& ShaderCache::GetNativeOverlay(uint64_t hash,const uint32_t* d
         std::lock_guard<std::mutex> lock(mutex_);
         for(auto it=warm_queue_.begin();it!=warm_queue_.end();++it)if((*it)->shader==&shader) {
           auto job=std::move(*it);warm_queue_.erase(it);job->overlay_warm=false;
+          if(job->warm) job->warm=false,job->queued_at=std::chrono::steady_clock::now();
           queue_.push_front(std::move(job));wake_.notify_one();break;
         }
       }
@@ -2327,6 +2348,7 @@ const GuestShader& ShaderCache::GetNativeOverlay(uint64_t hash,const uint32_t* d
     options.native_hdr_linear=true;
   }
   result.state=ShaderState::kPending;
+  job->warm=warm;
   {std::lock_guard<std::mutex> lock(mutex_);(warm?warm_queue_:queue_).push_back(std::move(job));}
   // 0.7.0: a backlog job must not wake only the live-only worker (it would sleep again and the job wait)
   ++in_flight_;++stats_.queued;if(warm) wake_.notify_all(); else wake_.notify_one();return result;
@@ -2517,6 +2539,7 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     {
       // A live miss goes before the start-up warm-up backlog, so what is on screen compiles first.
       std::lock_guard<std::mutex> lock(mutex_);
+      job->warm = warm;
       (warm ? warm_queue_ : queue_).push_back(std::move(job));
     }
     if (warm) wake_.notify_all();  // 0.7.0: not only the live-only worker (see Worker)

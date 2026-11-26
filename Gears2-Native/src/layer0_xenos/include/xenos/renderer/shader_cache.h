@@ -24,6 +24,7 @@
 //    compiled on the caller's thread, one already on a worker is waited for.
 #pragma once
 
+#include <chrono>
 #include <unordered_set>
 #include <atomic>
 #include <condition_variable>
@@ -296,7 +297,13 @@ class ShaderCache {
     bool spirv_job = false;      // 0.6.2: bytecode holds DXBC going in and SPIR-V words coming out (SpvWorker)
     bool spirv_precise = false;
     bool spirv_urgent = false;   // a draw waits for it: converted only (no optimiser, not stored) - 45 ms, not ~200
+    // 0.7.0: how long a shader the game needs now waits (queued or promoted -> handed to the renderer), logged by
+    // FinishJob ("shader waits (needed now)"); backlog jobs are not counted until a draw promotes them.
+    bool warm = false;
+    std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
   };
+  std::vector<float> live_waits_;   // 0.7.0: ms, FinishJob (the caller's thread)
+  void NoteLiveWait(const Job& job);
   void SpvWorker();
   void QueueSpirv(GuestShader& s, const std::vector<uint8_t>& dxbc, bool precise, bool warm);
   const GuestShader& GetImpl(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count, bool is_vertex,
