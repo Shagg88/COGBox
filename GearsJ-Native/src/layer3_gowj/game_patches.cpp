@@ -975,13 +975,14 @@ void GowjUltrawideFov(PPCRegister& f0, PPCRegister& f31) {
 REXCVAR_DEFINE_INT32(gowj_native_lines, 0, "Judgment",
                      "Experiment (true 1080p): the game's own screen height in lines, 0 = 720 as on the console. 1080 "
                      "makes the game draw 1920x1080 itself (width = lines x 16 / 9, a multiple of 8). Needs "
-                     "--gow2_renderer_edram_extended=true. Not with --gowj_ultrawide")
+                     "--gow2_renderer_edram_extended=true. Not with --gowj_ultrawide. To-do list 25 Nov: 240-719 too - a smaller screen for a true upscale (FSR / DLSS) at any output, with "
+                     "--gow2_renderer_resolution_scale and --gow2_upscale_mode")
     .range(0, 1440);
 namespace {
 uint32_t GowjNativeLines() {
   static const uint32_t lines = [] {
     const int v = REXCVAR_GET(gowj_native_lines);
-    if (v <= 720 || REXCVAR_GET(gowj_ultrawide)) return 0u;
+    if (v < 240 || v == 720 || REXCVAR_GET(gowj_ultrawide)) return 0u;   // to-do list 25 Nov (true FSR / DLSS at every output): 240-719 too
     return uint32_t(v + 7) / 8u * 8u;
   }();
   return lines;
@@ -1329,7 +1330,7 @@ REXCVAR_DEFINE_BOOL(gowj_native_hud_layout720, true, "Judgment",
 namespace {
 uint32_t gowj_HudLines() {
   const int32_t v = REXCVAR_GET(gowj_native_lines);
-  return (v > 720 && v <= 4320) ? uint32_t(v) : 0u;
+  return (v >= 240 && v != 720 && v <= 4320) ? uint32_t(v) : 0u;   // to-do list 25 Nov (true FSR / DLSS at every output): 240-719 too
 }
 }  // namespace
 namespace {
@@ -1355,7 +1356,7 @@ extern "C" void __imp__sub_8275D960(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_8275D960(PPCContext& __restrict ctx, uint8_t* base) {  // UCanvas::Update
   const uint32_t canvas = ctx.r3.u32;
   const uint32_t lines = gowj_HudLines();
-  if (uint32_t(ctx.lr) == kgowj_HudUpdateRet && lines > 720u && REXCVAR_GET(gowj_native_hud_layout720) &&
+  if (uint32_t(ctx.lr) == kgowj_HudUpdateRet && lines && lines != 720u && REXCVAR_GET(gowj_native_hud_layout720) &&
       ue3::native_viewport::InHeap(canvas) && ue3::obj::Readable(canvas + 104u, 8)) {
     const uint32_t w0 = ue3::native_viewport::Load32(base, canvas + 104u), h0 = ue3::native_viewport::Load32(base, canvas + 108u);
     if (w0 >= 64u && w0 <= 16384u && h0 >= 64u && h0 <= 16384u) {

@@ -468,22 +468,49 @@ int summary() {
                     const bool base1080 = performance_1080_base(g, s, e);
                     const bool perf = lines && out == 3 && mode == 2;
                     const bool fits = scene_mode_fits(mode, out);
-                    const int scene = perf ? 1 : !fits ? out : mode == 1 ? 2 : mode == 2 ? out / 2 : 1;
+                    // to-do list 25 Nov: with lines (an exe that draws fewer lines too) every other pairing is a true upscale
+                    // from O / pout lines: Quality 2 / 3, Performance 1 / 2, Ultra performance 1 / 3 (O = 720 x out)
+                    const int pin = mode == 1 ? 2 : 1, pout = mode == 1 ? 3 : mode == 2 ? 2 : 3;
+                    const int plines = 720 * out / pout;
+                    const bool plan = lines && mode && !perf && !fits && (720 * out) % pout == 0 && plines >= 240 && plines != 720;
+                    const int scene = perf ? 1 : plan ? pin : !fits ? out : mode == 1 ? 2 : mode == 2 ? out / 2 : 1;
                     const bool gtao = has("--gow2_ao=gtao");
                     std::string why;
                     if (base1080 != (lines != 0)) why = "performance_1080_base";
-                    else if (has("--gow2_renderer_resolution_scale=" + std::to_string(perf ? 2 : out)) == false) why = "render scale";
-                    else if (starts("--gow") && (has("--gow2_renderer_edram_extended=true") != perf)) why = "extended EDRAM";
+                    else if (has("--gow2_renderer_resolution_scale=" + std::to_string(perf ? 2 : plan ? pout : out)) == false) why = "render scale";
+                    else if (starts("--gow") && (has("--gow2_renderer_edram_extended=true") != (perf || plan))) why = "extended EDRAM";
                     else if ((starts("--gow2_native_lines=1080") || starts("--gow3_native_lines=1080") ||
                               starts("--gowj_native_lines=1080") || starts("--gow1_native_lines=1080")) != perf) why = "native lines";
+                    else if (plan && !(starts("--gow2_native_lines=" + std::to_string(plines)) || starts("--gow3_native_lines=" + std::to_string(plines)) ||
+                                       starts("--gowj_native_lines=" + std::to_string(plines)) || starts("--gow1_native_lines=" + std::to_string(plines)))) why = "true-upscale lines";
                     else if (mode && has("--gow2_upscale_mode=performance") != (mode == 2)) why = "upscale mode";
-                    else if (scene_mode_choice_available(mode, out, base1080).ok != (mode == 0 || fits || perf)) why = "choice gate";
+                    else if (scene_mode_choice_available(g, mode, s, e).ok != (mode == 0 || fits || perf || plan)) why = "choice gate";
+                    else if (mode && scene_mode_real(g, mode, s, e) != (fits || perf || plan)) why = "scene_mode_real";
                     else if (gtao && has("--gow2_ao_half=true") != (scene >= 2)) why = "XeGTAO half resolution";
                     else if (gtao && has("--gow2_ao_denoise=2") != (scene < 2)) why = "XeGTAO full-size High";
                     if (!why.empty()) {
                         std::cout << "FAIL 4K Performance / AO half (" << why << "): game " << static_cast<int>(g) << ", lines " << lines
                                   << ", " << out << "x, mode " << mode << ", scene " << scene << "x\n"; ++fails; }
                 }
+    // to-do list 25 Nov: true upscales at the 1080p / 900p render resolutions (every game): Quality 360 lines x3 with a 2x
+    // scene, Performance 540 x2 / 450 x2 with a 1x scene; Ultra performance at 1080p 360 x3, 1x scene
+    for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
+        for (const auto& c : { std::array<int, 4>{ 5, 1, 360, 3 }, std::array<int, 4>{ 5, 2, 540, 2 }, std::array<int, 4>{ 5, 3, 360, 3 },
+                               std::array<int, 4>{ 7, 2, 450, 2 }, std::array<int, 4>{ 7, 1, 300, 3 } }) {
+            Environment e; e.update_ready = true; e.gpus = { "NVIDIA GeForce RTX 4070" };
+            e.cap.exe_has = [](const std::string&) { return true; };
+            e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
+            Store st; Settings s = st.view(g, e);
+            s.set("Resolution", c[0]); s.set("AAMode", 2); s.set("SceneMode", c[1]);
+            const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
+            auto has = [&](const std::string& v) { for (const std::string& x : a) if (x == v) return true; return false; };
+            static const char* const pre[4] = { "gow2", "gow3", "gowj", "gow1" };
+            const std::string nl = std::string("--") + pre[static_cast<int>(g)] + "_native_lines=";
+            int n = 0; for (const std::string& x : a) if (x.rfind(nl, 0) == 0 || x.rfind("--gow2_renderer_resolution_scale=", 0) == 0) ++n;
+            if (!has(nl + std::to_string(c[2])) || !has("--gow2_renderer_resolution_scale=" + std::to_string(c[3])) || n != 2 ||
+                !has("--gow2_present_native_size=true") || !scene_mode_real(g, c[1], s, e)) {
+                std::cout << "FAIL true upscale: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1] << "\n"; ++fails; }
+        }
     // GitHub #436: 768p and 900p are the true-lines path at 768 / 900 lines with an exe that has it, and the upscaled
     // 720p (as the old 1080p) without; a 1366 x 768 window sends that size
     for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })

@@ -140,13 +140,14 @@ REXCVAR_DEFINE_BOOL(gow1_no_gaussian_blur, false, "Gears 1",
 REXCVAR_DEFINE_INT32(gow1_native_lines, 0, "Gears 1",
                      "Experiment (true 1080p): the game's own screen height in lines, 0 = 720 as on the console. 1080 "
                      "makes the game draw 1920x1080 itself (width = lines x 16 / 9, a multiple of 8). Needs "
-                     "--gow2_renderer_edram_extended=true")
+                     "--gow2_renderer_edram_extended=true. To-do list 25 Nov: 240-719 too - a smaller screen for a true upscale (FSR / DLSS) at any output, with "
+                     "--gow2_renderer_resolution_scale and --gow2_upscale_mode")
     .range(0, 1440);
 namespace {
 uint32_t Gow1NativeLines() {
   static const uint32_t lines = [] {
     const int v = REXCVAR_GET(gow1_native_lines);
-    return v <= 720 ? 0u : uint32_t(v + 7) / 8u * 8u;
+    return (v < 240 || v == 720) ? 0u : uint32_t(v + 7) / 8u * 8u;   // to-do list 25 Nov (true FSR / DLSS at every output): 240-719 too
   }();
   return lines;
 }
@@ -462,7 +463,8 @@ bool Gow1UiSizeCodeOk(const uint8_t* base) {
 bool Gow1UiOutIsScreen(const uint8_t* base, uint32_t out) {
   if (!ue3::native_viewport::InHeap(out) || !ue3::obj::Readable(out, 8)) return false;
   const float w = Gow1LoadF(base, out), h = Gow1LoadF(base, out + 4);
-  return std::fabs(h - float(Gow1NativeLines())) < 0.5f && w > 1280.5f && w < 8192.0f;
+  const bool up = Gow1NativeLines() > 720u;   // to-do list 25 Nov: below 720 lines the screen is narrower than 1280
+  return std::fabs(h - float(Gow1NativeLines())) < 0.5f && (up ? w > 1280.5f : w >= 320.0f && w < 1279.5f) && w < 8192.0f;
 }
 }  // namespace
 extern "C" void __imp__sub_82304590(PPCContext& __restrict ctx, uint8_t* base);
@@ -493,7 +495,9 @@ extern "C" void sub_82304590(PPCContext& __restrict ctx, uint8_t* base) {
   if (!ue3::native_viewport::InHeap(out)) return;
   const float w0 = Gow1LoadF(base, out), h0 = Gow1LoadF(base, out + 4);
   const float k = float(Gow1NativeLines()) / 720.0f;
-  const float w1 = w0 > 1280.5f ? std::round(w0 / k) : w0, h1 = h0 > 720.5f ? std::round(h0 / k) : h0;
+  const bool up = k > 1.0f;   // to-do list 25 Nov: a smaller screen scales up the same way
+  const float w1 = (up ? w0 > 1280.5f : w0 < 1279.5f) ? std::round(w0 / k) : w0;
+  const float h1 = (up ? h0 > 720.5f : h0 < 719.5f) ? std::round(h0 / k) : h0;
   Gow1StoreF(base, out, w1);
   Gow1StoreF(base, out + 4, h1);
   static std::atomic<bool> told{false};
@@ -544,7 +548,7 @@ extern "C" void sub_82306D00(PPCContext& __restrict ctx, uint8_t* base) {
   float saved[8] = {};
   // the layout hook must have recognised its output (g_ui_size_out 4 / 5): otherwise the scenes still lay out in
   // screen pixels and must not be scaled
-  if (Gow1NativeLines() > 720u && REXCVAR_GET(gow1_native_ui_layout720) && g_ui_size_out.load(std::memory_order_relaxed) > 0 &&
+  if (Gow1NativeLines() && Gow1NativeLines() != 720u && REXCVAR_GET(gow1_native_ui_layout720) && g_ui_size_out.load(std::memory_order_relaxed) > 0 &&
       t_ui_render_depth == 0 && Gow1UiRenderCodeOk(base) && ue3::native_viewport::InHeap(canvas) &&
       ue3::obj::Readable(canvas, 24)) {
     const uint32_t data = ue3::native_viewport::Load32(base, canvas + 12), count = ue3::native_viewport::Load32(base, canvas + 16);
@@ -982,7 +986,7 @@ REXCVAR_DEFINE_BOOL(gow1_native_hud_layout720, true, "Gears1",
 namespace {
 uint32_t gow1_HudLines() {
   const int32_t v = REXCVAR_GET(gow1_native_lines);
-  return (v > 720 && v <= 4320) ? uint32_t(v) : 0u;
+  return (v >= 240 && v != 720 && v <= 4320) ? uint32_t(v) : 0u;   // to-do list 25 Nov (true FSR / DLSS at every output): 240-719 too
 }
 }  // namespace
 namespace {
@@ -1008,7 +1012,7 @@ extern "C" void __imp__sub_8233B1B0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_8233B1B0(PPCContext& __restrict ctx, uint8_t* base) {  // UCanvas::Update
   const uint32_t canvas = ctx.r3.u32;
   const uint32_t lines = gow1_HudLines();
-  if (uint32_t(ctx.lr) == kgow1_HudUpdateRet && lines > 720u && REXCVAR_GET(gow1_native_hud_layout720) &&
+  if (uint32_t(ctx.lr) == kgow1_HudUpdateRet && lines && lines != 720u && REXCVAR_GET(gow1_native_hud_layout720) &&
       ue3::native_viewport::InHeap(canvas) && ue3::obj::Readable(canvas + 108u, 8)) {
     const uint32_t w0 = ue3::native_viewport::Load32(base, canvas + 108u), h0 = ue3::native_viewport::Load32(base, canvas + 112u);
     if (w0 >= 64u && w0 <= 16384u && h0 >= 64u && h0 <= 16384u) {

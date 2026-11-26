@@ -222,6 +222,18 @@ inline Availability scene_mode_choice_available(int m, int out, bool perf1080 = 
                          (out == 2 || out == 4 ? " Performance works here." : "");
     return a;
 }
+// To-do list 25 Nov (Shagg 26 Nov: true FSR / DLSS on every platform and at every resolution): the renderer's scales are
+// whole numbers, so a scene smaller than the output needs a whole-number pair. With an exe whose game screen can be
+// smaller than 720 lines, any output O works: the game draws O / out lines, the scene is drawn at `in` times that and the
+// output at `out` times (Quality 2 / 3, Performance 1 / 2, Ultra performance 1 / 3). 1080p Quality: 360 lines, scene
+// 1280x720, output 1920x1080. ok = false when the plain pairs (scene_mode_fits, 4K Performance from 1080 lines) apply or
+// the lines would be below 240.
+struct TrueUpscale { bool ok = false; int lines = 0, in = 0, out = 0, output_lines = 0; };
+int output_lines(Game g, const Settings& s, const Environment& env);   // the picture's height in lines (720 x scale, 1080 ...)
+TrueUpscale true_upscale_plan(Game g, int mode, const Settings& s, const Environment& env);
+// the scene really is smaller than the output (a plain pair or true_upscale_plan); not: the upscaler only anti-aliases
+bool scene_mode_real(Game g, int mode, const Settings& s, const Environment& env);
+Availability scene_mode_choice_available(Game g, int mode, const Settings& s, const Environment& env);
 // proton049: under Proton / Wine, a single choice that can't work there, with its one-line reason (always ok on
 // Windows): exclusive fullscreen, NVIDIA DLSS without an NVIDIA RTX card, DLSS frame generation.
 Availability wine_choice_available(const Option& o, int index, const Environment& env);

@@ -829,6 +829,39 @@ bool performance_1080_base(Game g, const Settings& s, const Environment& e) {
     const bool wide = uw && s.b("Ultrawide") && available(*uw, g, effective_version(g, s, e), s, e).ok;
     return !wide || cap_exe(e, "the wide picture is scaled the same way");
 }
+int output_lines(Game g, const Settings& s, const Environment& e) {
+    const int r = s.i("Resolution");
+    if (r == 5) return 1080;   // the 1080p choice (true lines or upscaled 720p: the picture is 1080 lines either way)
+    if (r == 6) return 768;
+    if (r == 7) return 900;
+    return 720 * expected_render_scale(g, s, e);
+}
+TrueUpscale true_upscale_plan(Game g, int m, const Settings& s, const Environment& e) {
+    TrueUpscale t;
+    if (m < 1 || m > 3) return t;
+    // an exe whose game screen goes below 720 lines (its native-lines description says so), with what 1080 lines need
+    if (!cap_exe(e, "a smaller screen for a true upscale") || !performance_1080_base(g, s, e)) return t;
+    const int out_scale = expected_render_scale(g, s, e);
+    const bool plain = s.i("Resolution") <= 3 && scene_mode_fits(m, out_scale, m == 2 && out_scale == 3);
+    if (plain) return t;   // the existing whole-number pair (or 4K Performance from 1080 lines) already upscales
+    t.in = m == 1 ? 2 : 1;
+    t.out = m == 1 ? 3 : m == 2 ? 2 : 3;
+    t.output_lines = output_lines(g, s, e);
+    if (t.output_lines % t.out) return t;
+    t.lines = t.output_lines / t.out;
+    if (t.lines < 240 || t.lines == 720) return t;   // (720: the plain pair)
+    t.ok = true;
+    return t;
+}
+bool scene_mode_real(Game g, int m, const Settings& s, const Environment& e) {
+    if (m < 1 || m > 3) return false;
+    const int out = expected_render_scale(g, s, e);
+    return (s.i("Resolution") <= 3 && scene_mode_fits(m, out, performance_1080_base(g, s, e))) || true_upscale_plan(g, m, s, e).ok;
+}
+Availability scene_mode_choice_available(Game g, int m, const Settings& s, const Environment& e) {
+    if (scene_mode_real(g, m, s, e)) return Availability{};
+    return scene_mode_choice_available(m, expected_render_scale(g, s, e), performance_1080_base(g, s, e));
+}
 namespace {
 
 std::vector<std::string> gpu_list(const Environment& env) {
@@ -2186,6 +2219,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     }
     // PS1 856 (patch 0142): scene resolution, with an upscaler that is really used
     bool perf1080 = false;     // 4K + Performance from the true-1080p base (below)
+    bool upscaled_true = false;   // to-do list 25 Nov: true_upscale_plan's lines were sent
     int scene_scale = scale;   // the scale the 3D scene is drawn at: lower than `scale` in an upscaling mode
     (void)scene_scale;   // 26 Nov: only XeGTAO (removed) read it
     {
@@ -2203,8 +2237,26 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                             "picture is 2x of that (3840x2160), so the upscaler gets a 1920x1080 scene");
             perf1080 = true;
             scene_scale = 1;
-        } else if (aa >= 2 && aa <= 4 && avail("SceneMode") && scene_mode_fits(m, scale)) {
+        } else if (aa >= 2 && aa <= 4 && avail("SceneMode") && s.i("Resolution") <= 3 && scene_mode_fits(m, scale)) {
             scene_scale = m == 1 ? 2 : m == 2 ? scale / 2 : 1;   // Quality 3x -> 2x, Performance 2x -> 1x / 4x -> 2x, Ultra 3x -> 1x
+        } else if (aa >= 2 && aa <= 4 && avail("SceneMode")) {
+            // to-do list 25 Nov: any other output - the game draws fewer lines, so the pair is whole again (true_upscale_plan)
+            const TrueUpscale t = true_upscale_plan(g, m, s, env);
+            if (t.ok) {
+                const std::string nl = std::string("--") + k_nativeLines[gi] + "=";
+                a.erase(std::remove_if(a.begin(), a.end(), [&](const std::string& x) {
+                            return x.rfind("--gow2_renderer_resolution_scale=", 0) == 0 || x.rfind(nl, 0) == 0 ||
+                                   x.rfind("--gow2_present_native_size=", 0) == 0 || x.rfind("--gow2_present_upscale_filter=", 0) == 0 ||
+                                   x.rfind("--gow2_present_sharpen=", 0) == 0 || x.rfind("--gow2_renderer_edram_extended=", 0) == 0;
+                        }), a.end());
+                a.insert(a.end(), { "--gow2_renderer_resolution_scale=" + std::to_string(t.out), nl + std::to_string(t.lines),
+                                    "--gow2_renderer_edram_extended=true", "--gow2_present_native_size=true" });
+                notes.push_back("launcher: true upscale - the game draws " + std::to_string(t.lines) + " lines; the scene is " +
+                                std::to_string(t.in) + "x of that (" + std::to_string(t.lines * t.in) + " lines) and the picture " +
+                                std::to_string(t.out) + "x (" + std::to_string(t.output_lines) + " lines)");
+                scene_scale = t.in;
+                upscaled_true = true;
+            }
         }
         // to-do 18 (GitHub #98): with the scene at full size the upscaler only anti-aliases (DLSS = DLAA, FSR =
         // native AA) - say so, so nobody expects more frames from it
@@ -2219,7 +2271,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // #345: "Match my monitor" too, with the scale the game will pick (4K: 3x, so Performance there was DLAA unsaid).
         if (aa >= 2 && aa <= 4 && avail("SceneMode") && m > 0 && m < 4) {
             const int out = expected_render_scale(g, s, env);
-            const bool fits = scene_mode_fits(m, out, perf1080);
+            const bool fits = (s.i("Resolution") <= 3 && scene_mode_fits(m, out, perf1080)) || upscaled_true;
             if (!fits) {
                 static const char* const mname[4] = { "", "Quality", "Performance", "Ultra performance" };
                 notes.push_back(std::string("launcher: Scene resolution ") + mname[m] + " has no whole-number scene size at render "
