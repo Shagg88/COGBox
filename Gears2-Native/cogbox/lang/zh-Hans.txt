@@ -1671,3 +1671,6 @@ game progress = 游戏进度
 # Shagg 24 Nov: Dynamic shadows (Gears 3)
 Dynamic shadows = 动态阴影
 The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay. = 角色和物体的移动阴影。关：完全没有 —— 在阴影拖慢游戏的地方（较弱的显卡、Steam Deck）帧率大幅提升，但画面更平。关卡的固定阴影保留。
+# to-do list 25 Nov: About > Discord community
+Discord community = Discord 社区
+The COGBox Discord: people to play with, help and news. Opens in your web browser. = COGBox 的 Discord：找人一起玩、获取帮助和消息。在网页浏览器中打开。

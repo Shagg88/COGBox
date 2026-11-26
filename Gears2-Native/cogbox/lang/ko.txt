@@ -1671,3 +1671,6 @@ game progress = 게임 진행 상황
 # Shagg 24 Nov: Dynamic shadows (Gears 3)
 Dynamic shadows = 동적 그림자
 The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay. = 캐릭터와 물체의 움직이는 그림자. 끔: 전혀 없음 - 그림자 때문에 게임이 느려지는 곳(성능이 낮은 그래픽 카드, Steam Deck)에서 프레임 속도가 크게 오르지만 화면이 더 평평해 보입니다. 레벨의 고정 그림자는 남습니다.
+# to-do list 25 Nov: About > Discord community
+Discord community = Discord 커뮤니티
+The COGBox Discord: people to play with, help and news. Opens in your web browser. = COGBox Discord: 함께 플레이할 사람, 도움말, 소식. 웹 브라우저에서 열립니다.

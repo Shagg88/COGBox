@@ -1666,3 +1666,6 @@ game progress = Spielfortschritt
 # Shagg 24 Nov: Dynamic shadows (Gears 3)
 Dynamic shadows = Dynamische Schatten
 The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay. = Die beweglichen Schatten von Figuren und Objekten. Aus: gar keine - deutlich mehr Bilder pro Sekunde, wo Schatten das Spiel bremsen (schwache Grafikkarten, Steam Deck), mit flacherem Aussehen. Die festen Schatten der Level bleiben.
+# to-do list 25 Nov: About > Discord community
+Discord community = Discord-Community
+The COGBox Discord: people to play with, help and news. Opens in your web browser. = Der COGBox-Discord: Mitspieler, Hilfe und Neuigkeiten. Öffnet sich im Webbrowser.

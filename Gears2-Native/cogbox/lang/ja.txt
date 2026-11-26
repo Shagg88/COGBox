@@ -1671,3 +1671,6 @@ game progress = ゲームの進行状況
 # Shagg 24 Nov: Dynamic shadows (Gears 3)
 Dynamic shadows = 動的な影
 The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay. = キャラクターや物体の動く影。オフ：影なし - 影がゲームを重くしている場面（非力なグラフィックカード、Steam Deck）でフレームレートが大きく上がりますが、見た目は平坦になります。ステージの固定の影は残ります。
+# to-do list 25 Nov: About > Discord community
+Discord community = Discord コミュニティ
+The COGBox Discord: people to play with, help and news. Opens in your web browser. = COGBox の Discord：一緒に遊ぶ仲間、ヘルプ、ニュース。Web ブラウザーで開きます。

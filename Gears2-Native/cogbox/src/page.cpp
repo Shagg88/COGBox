@@ -1888,6 +1888,9 @@ static void about_tab(App &a, int g)
         }
     } else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates is off.");
     else lamp_line(update_checked() ? 1 : 0, update_checked() ? "COGBox " COGBOX_VERSION " - the latest (or the update server couldn't be reached)." : "COGBox " COGBOX_VERSION " - checking for updates...");
+    // to-do list 25 Nov (Discord, first step): the community link the README has, in one place (no account, no SDK)
+    if (small_button("Discord community")) shell_open("https://discord.gg/Y6qGbzBKQZ");
+    ui_tip("The COGBox Discord: people to play with, help and news. Opens in your web browser.");
 
     // ---- proton049: LINUX / STEAM DECK - what COGBox found, and the recommended settings
     if (a.wine) {
