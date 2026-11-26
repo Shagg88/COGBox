@@ -847,13 +847,14 @@ TrueUpscale true_upscale_plan(Game g, int m, const Settings& s, const Environmen
     t.in = m == 1 ? 2 : 1;
     t.out = m == 1 ? 3 : m == 2 ? 2 : 3;
     t.output_lines = output_lines(g, s, e);
-    if (t.output_lines % t.out) return t;
-    t.lines = t.output_lines / t.out;
-    if (t.lines < 240 || t.lines == 720) return t;   // (720: the plain pair)
     // Job b2397e (1080p Performance, 540 lines): the games round the screen's lines up to a multiple of 8 (544) and only
     // keep a 16:9 screen when its width is exactly 16/9 of that (968x544 is not: Gears 2's UI went 4:3, 736x544, and
-    // the upscaler never found the scene). Both hold only for multiples of 72 (360, 432, 504 ...).
-    if (t.lines % 72) return t;
+    // the upscaler never found the scene). Both hold only for multiples of 72 (360, 432, 504 ...). So the game draws
+    // the first such count whose picture (lines x out) is at least the output - the upscaler still gets its exact pair
+    // (1080p Performance: 576 lines, scene 1024x576 -> 2048x1152) and the presenter resamples the last few per cent to
+    // the window (--gow2_present_native_size): 1152 -> 1080.
+    t.lines = ((t.output_lines + t.out - 1) / t.out + 71) / 72 * 72;
+    if (t.lines < 240 || t.lines >= 720) return t;   // (720: the plain pair; more is no smaller screen)
     t.ok = true;
     return t;
 }
@@ -2257,7 +2258,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                                     "--gow2_renderer_edram_extended=true", "--gow2_present_native_size=true" });
                 notes.push_back("launcher: true upscale - the game draws " + std::to_string(t.lines) + " lines; the scene is " +
                                 std::to_string(t.in) + "x of that (" + std::to_string(t.lines * t.in) + " lines) and the picture " +
-                                std::to_string(t.out) + "x (" + std::to_string(t.output_lines) + " lines)");
+                                std::to_string(t.out) + "x (" + std::to_string(t.lines * t.out) + " lines" +
+                                (t.lines * t.out == t.output_lines ? std::string(")") : ", resampled to " + std::to_string(t.output_lines) + ")"));
                 scene_scale = t.in;
                 upscaled_true = true;
             }
