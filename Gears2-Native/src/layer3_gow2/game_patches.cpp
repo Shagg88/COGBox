@@ -660,13 +660,17 @@ REXCVAR_DEFINE_INT32(gow2_native_lines, 0, "Gears2",
                      "Experiment (true 1080p): the game's own screen height in lines, 0 = 720 as on the console. 1080 "
                      "makes the game draw 1920x1080 itself (width = lines x 16 / 9, a multiple of 8). Needs "
                      "--gow2_renderer_edram_extended=true. With --gow2_ultrawide the wide picture is scaled the same way "
-                     "(1280x550 becomes 1920x826)")
+                     "(1280x550 becomes 1920x826). To-do list 25 Nov: 240-719 too - a smaller screen for a true upscale (FSR / DLSS) "
+                     "at any output, with --gow2_renderer_resolution_scale and --gow2_upscale_mode")
     .range(0, 1440);
 namespace {
 uint32_t Gow2NativeLines() {
   static const uint32_t lines = [] {
     const int v = REXCVAR_GET(gow2_native_lines);
-    if (v <= 720) return 0u;   // 0.6.6: also with --gow2_ultrawide (the wide height is scaled by lines / 720)
+    // to-do list 25 Nov (true FSR / DLSS at every output): below 720 too (240 at least) - a smaller game screen that the
+    // render-resolution scale then multiplies, so the upscaler gets a whole-number pair at any output (1080p Quality:
+    // 360 lines, scene 2x = 1280x720, output 3x = 1920x1080). 0.6.6: also with --gow2_ultrawide (height x lines / 720)
+    if (v < 240 || v == 720) return 0u;
     return uint32_t(v + 7) / 8u * 8u;
   }();
   return lines;
@@ -847,7 +851,10 @@ extern "C" void GOW2_UI_VIEWPORT_SIZE(PPCContext& __restrict ctx, uint8_t* base)
   if (Gow2NativeLines() && ctx.r3.u32 != 0 && out && REXCVAR_GET(gow2_native_ui_layout720)) {
     const float w0 = uicentre::LoadF(base, out), h0 = uicentre::LoadF(base, out + 4);
     const float k = float(Gow2NativeLines()) / 720.0f;
-    const float w1 = w0 > 1280.5f ? std::round(w0 / k) : w0, h1 = h0 > 720.5f ? std::round(h0 / k) : h0;
+    // (to-do list 25 Nov: below 720 lines the size is smaller than the console's - scaled up the same way)
+    const bool up = k > 1.0f;
+    const float w1 = (up ? w0 > 1280.5f : w0 < 1279.5f) ? std::round(w0 / k) : w0;
+    const float h1 = (up ? h0 > 720.5f : h0 < 719.5f) ? std::round(h0 / k) : h0;
     uicentre::StoreF(base, out, w1);
     uicentre::StoreF(base, out + 4, h1);
     static std::atomic<bool> told{false};
@@ -1254,7 +1261,7 @@ REXCVAR_DEFINE_BOOL(gow2_native_hud_layout720, true, "Gears2",
 namespace {
 uint32_t gow2_HudLines() {
   const int32_t v = REXCVAR_GET(gow2_native_lines);
-  return (v > 720 && v <= 4320) ? uint32_t(v) : 0u;
+  return (v >= 240 && v != 720 && v <= 4320) ? uint32_t(v) : 0u;   // to-do list 25 Nov: below 720 too
 }
 }  // namespace
 namespace {
@@ -1280,7 +1287,7 @@ extern "C" void __imp__sub_8263EAE0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_8263EAE0(PPCContext& __restrict ctx, uint8_t* base) {  // UCanvas::Update
   const uint32_t canvas = ctx.r3.u32;
   const uint32_t lines = gow2_HudLines();
-  if (uint32_t(ctx.lr) == kgow2_HudUpdateRet && lines > 720u && REXCVAR_GET(gow2_native_hud_layout720) &&
+  if (uint32_t(ctx.lr) == kgow2_HudUpdateRet && lines && lines != 720u && REXCVAR_GET(gow2_native_hud_layout720) &&
       ue3::native_viewport::InHeap(canvas) && ue3::obj::Readable(canvas + 100u, 8)) {
     const uint32_t w0 = ue3::native_viewport::Load32(base, canvas + 100u), h0 = ue3::native_viewport::Load32(base, canvas + 104u);
     if (w0 >= 64u && w0 <= 16384u && h0 >= 64u && h0 <= 16384u) {

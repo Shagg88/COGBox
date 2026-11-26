@@ -1705,6 +1705,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   void OnSwap(const RegisterFile& regs, uint32_t frontbuffer_ptr, uint32_t fb_width, uint32_t fb_height) override {
     // #399: the scene's height floor from this frame's front buffer (guest rows)
     scene_min_height_ = fb_height >= 240 && fb_height < kSceneMinHeight ? fb_height : kSceneMinHeight;
+    {  // to-do list 25 Nov: a screen below 1280 wide (native lines under 720)
+      const bool small = fb_width >= 320 && fb_width < kSceneFullWidth && fb_height >= 180 && fb_height < kSceneFullHeight;
+      scene_min_width_ = small ? fb_width * 4u / 5u : kSceneMinWidth;
+      scene_full_w_ = small ? fb_width : kSceneFullWidth;
+      scene_full_h_ = small ? fb_height : kSceneFullHeight;
+    }
     box_memo_.valid = false;  // O6
     XENOS_SITE(1);
     if (!backend_) return;
@@ -5006,7 +5012,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const int32_t every = REXCVAR_GET(gow2_renderer_camera_log);
     if (every <= 0 || camera_log_lines_ >= 2000 || (frame_ + 1) % uint64_t(every) != 0 || camera_log_frame_ == frame_ + 1)
       return;
-    if (!depth || !depth_writes || depth->guest_width < kSceneMinWidth || depth->guest_height < 300) return;
+    if (!depth || !depth_writes || depth->guest_width < SceneMinWidth() || depth->guest_height < std::min(300u, SceneMinHeight())) return;   // (to-do list 25 Nov: a 240-line screen)
     if (!(vsg.Reads(0) && vsg.Reads(1) && vsg.Reads(2) && vsg.Reads(3))) return;
     float c[16];
     std::memcpy(c, &r[kRegFloatConstVs], sizeof(c));
@@ -5122,6 +5128,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // GitHub #323: the Gears games' full scene (720p, guest pixels) - the size an SDK upscaler grows to when a frame
   // exceeds the one it was made for (upscale::FitCreationSize).
   static constexpr uint32_t kSceneFullWidth = 1280, kSceneFullHeight = 720;
+  // To-do list 25 Nov (true FSR / DLSS at every output): a game screen narrower than the console's 1280 (--gowN_native_lines
+  // below 720: 640x360 drawn at 2x for a 1080p Quality upscale) has a smaller scene - the width floor and the upscaler's
+  // full size follow the front buffer then (4/5 of its width, as 1024 of 1280). Unchanged for 1280 and wider screens.
+  uint32_t scene_min_width_ = kSceneMinWidth;
+  uint32_t scene_full_w_ = kSceneFullWidth, scene_full_h_ = kSceneFullHeight;
+  uint32_t SceneMinWidth() const { return scene_min_width_; }
   // r83 L2: frames in a row that must fit a smaller size before the upscaler is re-created for it
   // (upscale::UpdateCreationSize; doubles each time a shrink is undone).
   static constexpr uint32_t kCreationShrinkFrames = 600;
@@ -5264,7 +5276,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint64_t fg_slot_clock_ = 0;
   bool fg_wanted_ = false;  // patch 0147: --gow2_frame_generation=fsr and the build has it
   // Patch 0148 (--gow2_frame_generation_hudless): the frame as it was just before the HUD. Per frame, after the scene
-  // colour resolve: a full-screen opaque quad into a target at least kSceneMinWidth wide arms it (the last post pass,
+  // colour resolve: a full-screen opaque quad into a target at least SceneMinWidth() wide arms it (the last post pass,
   // e.g. tone mapping); the first blended draw into that target after it (the HUD's first element) copies the target
   // (hl_snap_). When that target is resolved, the copy is resolved too, the same way, into a destination of our own
   // (hl_sources_); the swap that shows the real resolve runs the same present passes on the copy (hl_image_), and
@@ -5765,12 +5777,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // depth get the jitter besides the camera draws - 1: also those whose vertex shader does not read c0-c3, 2: also
     // those with other c0-c3. A depth prepass drawn jittered and a base pass drawn unjittered fail UE3's depth-equal
     // test in patches (black / missing surfaces).
-    if (up_vp_auto_ && depth_writes && depth->guest_width >= kSceneMinWidth && depth->guest_height >= SceneMinHeight()) {
+    if (up_vp_auto_ && depth_writes && depth->guest_width >= SceneMinWidth() && depth->guest_height >= SceneMinHeight()) {
       ++up_scene_draws_seen_;
       if (ObjectRowsIdentity(r, vsg)) up_identity_seen_ = true;
     }
     if (up_vp_base_ < 0) {  // job 715: find the camera matrix on the first scene draw that has one
-      if (!depth_writes || depth->guest_width < kSceneMinWidth || depth->guest_height < SceneMinHeight()) return;
+      if (!depth_writes || depth->guest_width < SceneMinWidth() || depth->guest_height < SceneMinHeight()) return;
       FindCameraMatrix(r, vsg);
       if (up_vp_base_ < 0) return;
     }
@@ -5816,7 +5828,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const double det = handedness != 0 ? CameraDeterminant(c) : 0.0;
       const bool mirrored = handedness != 0 && std::isfinite(det) && det * double(handedness) < 0.0;
       if (mirrored) ++up_mirror_draws_;
-      if (!depth_writes || depth->guest_width < kSceneMinWidth || depth->guest_height < SceneMinHeight() ||
+      if (!depth_writes || depth->guest_width < SceneMinWidth() || depth->guest_height < SceneMinHeight() ||
           (up_vp_auto_ && !rows_camera && !ObjectRowsIdentity(r, vsg)) || !perspective || mirrored) {  // job 716
         // Job 726 (job 725's captures: the lighting on stone changed frame to frame in the INPUT): Gears 1 draws its
         // objects into the scene depth before the first level-geometry draw, so they were drawn unjittered while the
@@ -5965,7 +5977,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const bool u1010102 = (up_scene_formats_ & 2u) && rt.format == gpu::Format::kR10G10B10A2Unorm;
     return (f16 || u1010102) &&
            info.x0 == 0 && info.y0 == 0 &&
-           info.width_div_8 * 8 >= kSceneMinWidth && info.height_div_8 * 8 >= SceneMinHeight();
+           info.width_div_8 * 8 >= SceneMinWidth() && info.height_div_8 * 8 >= SceneMinHeight();
   }
 
   // Notes/80 s.6: the scene depth for the upscaler and the motion pass, copied at the game's scene depth resolve. Gears 2
@@ -6820,7 +6832,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                                                                             : RM::kPadded;
     if (mode == RM::kRecreate || up_fix_rs_ != rt.scale || up_fix_os_ != os) up_fix_ = {};  // this frame's size
     const rr::upscale::CreationChange fix_change = rr::upscale::UpdateCreationSize(
-        up_fix_, w, h, kSceneFullWidth, kSceneFullHeight, mode == RM::kRecreate ? 0u : kCreationShrinkFrames);
+        up_fix_, w, h, scene_full_w_, scene_full_h_, mode == RM::kRecreate ? 0u : kCreationShrinkFrames);
     up_fix_rs_ = rt.scale, up_fix_os_ = os;
     const uint32_t cw = up_fix_.w * rt.scale, ch = up_fix_.h * rt.scale;  // the creation's render size
     const uint32_t cow = up_fix_.w * os, coh = up_fix_.h * os;            // and output size
@@ -7143,7 +7155,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const bool quad = prim == 0x08 || (index_count > 0 && index_count <= 6);  // review: a non-indexed draw (0) is not a quad
     const bool covers = ps.scissor.x == 0 && ps.scissor.y == 0 && uint64_t(ps.scissor.width) * 10 >= uint64_t(c->width) * 9 &&
                         uint64_t(ps.scissor.height) * 10 >= uint64_t(c->height) * 9;
-    const bool wide = c->guest_width >= kSceneMinWidth;
+    const bool wide = c->guest_width >= SceneMinWidth();
     // Each property counted on its own (864fac9 counted them as a chain: 'blended' was only after quad and covering).
     if (!wide) ++hl_st_.narrow;
     if (!quad) ++hl_st_.no_quad;
@@ -14129,7 +14141,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         resolve_source = ssil_out_;  // the upscaler stopped after SSIL ran: the copy still gets it
       }
       if (up_scale_in_) up_flip_after_resolve_ = true;  // patch 0141: the rest of the frame at the output scale
-    } else if (up_active_ && !up_scene_done_ && info.width_div_8 * 8 >= kSceneMinWidth && up_diag_lines_ < 12) {
+    } else if (up_active_ && !up_scene_done_ && info.width_div_8 * 8 >= SceneMinWidth() && up_diag_lines_ < 12) {
       ++up_diag_lines_;  // Gears 3 job 054: a full-width colour resolve that did not start the upscaler, and why
       REXLOG_INFO("gow2_upscaler: frame {} copy {}: full-width colour resolve not used: camera {} msaa {} format {} "
                   "(scene needs {}) at {},{} {}x{} scale {}", frame_ + 1, copy, up_camera_ ? 1 : 0, ms_src ? 1 : 0,
