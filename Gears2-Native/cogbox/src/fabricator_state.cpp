@@ -105,7 +105,13 @@ std::string sha256_file(const std::string &path)
         std::vector<unsigned char> buf(1 << 20);
         DWORD n = 0;
         bool good = true;
-        while (good && ReadFile(f, buf.data(), (DWORD)buf.size(), &n, nullptr) && n) good = BCryptHashData(h, buf.data(), n, 0) == 0;
+        // to-do list 25 Nov (P1): a failed ReadFile ended the loop like the end of the file - the fingerprint of only
+        // part of the zip was kept. A read error now gives no fingerprint.
+        while (good) {
+            if (!ReadFile(f, buf.data(), (DWORD)buf.size(), &n, nullptr)) { good = false; break; }
+            if (n == 0) break;
+            good = BCryptHashData(h, buf.data(), n, 0) == 0;
+        }
         unsigned char d[32];
         if (good && BCryptFinishHash(h, d, 32, 0) == 0) {
             char hex[65];
@@ -160,6 +166,12 @@ void run_add(const std::shared_ptr<FabJob> &j)
     j->problems = p;
     if (p.empty()) j->sha256 = sha256_file(j->zip);
     if (j->progress.cancel) { drop_temp(*j); j->phase = FabJob::Cancelled; return; }   // Cancel pressed while it checked
+    if (p.empty() && j->sha256.empty()) {   // to-do list 25 Nov (P1): the zip could not be read to the end
+        drop_temp(*j);
+        j->problems = { "the zip could not be read to the end (its fingerprint could not be made)" };
+        j->phase = FabJob::Failed;
+        return;
+    }
     j->phase = FabJob::Checked;
 }
 

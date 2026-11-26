@@ -1645,3 +1645,4 @@ Some of your saves could not be moved back - nothing was deleted, they are in = 
 The saves could not be put in place, and some files could not be moved back (is the game or another program using them?). Nothing was deleted - what was there before is in = Non è stato possibile mettere a posto i salvataggi e alcuni file non sono stati rimessi a posto (li sta usando il gioco o un altro programma?). Non è stato eliminato nulla: ciò che c'era prima è in
 and the imported copies are in = e le copie importate sono in
 , both in the saves folder. = , entrambe nella cartella dei salvataggi.
+the zip could not be read to the end (its fingerprint could not be made) = lo zip non è stato letto fino in fondo (non è stato possibile calcolarne l'impronta)
