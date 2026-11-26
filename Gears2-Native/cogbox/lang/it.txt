@@ -1665,3 +1665,6 @@ no profile folder (older Xenia) = nessuna cartella profilo (Xenia vecchio)
 Profile {1} = Profilo {1}
 {1} save(s) = {1} salvataggio/i
 game progress = progressi di gioco
+# Shagg 24 Nov: Dynamic shadows (Gears 3)
+Dynamic shadows = Ombre dinamiche
+The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay. = Le ombre in movimento di personaggi e oggetti. No: nessuna - molti più fotogrammi al secondo dove le ombre rallentano il gioco (schede video deboli, Steam Deck), con un aspetto più piatto. Le ombre fisse dei livelli restano.

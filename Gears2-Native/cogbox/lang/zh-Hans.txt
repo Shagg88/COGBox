@@ -1668,3 +1668,6 @@ no profile folder (older Xenia) = 无配置文件夹（旧版 Xenia）
 Profile {1} = 配置文件 {1}
 {1} save(s) = {1} 个存档
 game progress = 游戏进度
+# Shagg 24 Nov: Dynamic shadows (Gears 3)
+Dynamic shadows = 动态阴影
+The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay. = 角色和物体的移动阴影。关：完全没有 —— 在阴影拖慢游戏的地方（较弱的显卡、Steam Deck）帧率大幅提升，但画面更平。关卡的固定阴影保留。

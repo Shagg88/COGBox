@@ -1851,3 +1851,6 @@ no profile folder (older Xenia) = nincs profilmappa (régebbi Xenia)
 Profile {1} = {1} profil
 {1} save(s) = {1} mentés
 game progress = játékelőrehaladás
+# Shagg 24 Nov: Dynamic shadows (Gears 3)
+Dynamic shadows = Dinamikus árnyékok
+The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay. = A szereplők és tárgyak mozgó árnyékai. Ki: egyáltalán nincsenek – jóval magasabb képkockasebesség ott, ahol az árnyékok lassítják a játékot (gyengébb videokártyák, Steam Deck), laposabb látvánnyal. A pályák rögzített árnyékai megmaradnak.
