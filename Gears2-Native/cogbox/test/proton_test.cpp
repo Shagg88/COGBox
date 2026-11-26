@@ -40,6 +40,11 @@ int main()
     EQ(proton::to_wine("'/home/deck/My Games'", ""), "Z:\\home\\deck\\My Games");
     EQ(proton::to_wine("file:///home/deck/My%20Games/Gears%202", ""), "Z:\\home\\deck\\My Games\\Gears 2");
     EQ(proton::to_wine("file://localhost/home/deck/x", ""), "Z:\\home\\deck\\x");
+    // to-do list 25 Nov: localhost in any case; another host's path is never taken as this machine's
+    EQ(proton::to_wine("file://LocalHost/home/deck/x", ""), "Z:\\home\\deck\\x");
+    EQ(proton::to_wine("file://nas/home/deck/x", ""), "");
+    CHECK(proton::is_remote_uri("file://nas/home/deck/x") && !proton::is_remote_uri("file://localhost/x") &&
+          !proton::is_remote_uri("file:///home/x") && !proton::is_remote_uri("/home/x"));
     EQ(proton::to_wine("C:\\Games\\Gears", ""), "C:\\Games\\Gears");
     EQ(proton::to_wine("Z:/home/deck", ""), "Z:\\home\\deck");
     EQ(proton::to_wine("Games\\Gears", ""), "");

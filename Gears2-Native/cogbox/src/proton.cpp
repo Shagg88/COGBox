@@ -149,7 +149,7 @@ std::vector<std::string> report_lines(const Info &i)
 {
     std::vector<std::string> v;
     if (!i.wine) return v;
-    v.push_back(std::string(i.hostSystem == "Darwin" ? "Mac (CrossOver): " : "Linux / Steam Deck: ") + summary(i));   // 0.6.2 review
+    v.push_back(std::string(i.hostSystem == "Darwin" ? "macOS / Wine: " : "Linux / Steam Deck: ") + summary(i));   // 0.6.2 review; to-do list 25 Nov: Darwin is the host, not proof of CrossOver / D3DMetal
     v.push_back("Wine: " + i.wineVersion + (i.wineBuild.empty() ? "" : " (build " + i.wineBuild + ")") +
                 (i.hostSystem.empty() ? "" : ", host " + i.hostSystem + " " + i.hostRelease));
     v.push_back(std::string("Proton: ") + (i.proton ? (i.protonVersion.empty() ? "yes (version not visible)" : i.protonVersion) : "no (plain Wine)"));
@@ -168,9 +168,12 @@ std::string clean_pasted(const std::string &s0)
     while (s.size() >= 2 && (s.front() == '"' || s.front() == '\'') && s.back() == s.front()) s = trim(s.substr(1, s.size() - 2));
     if (lower(s.substr(0, 7)) == "file://") {
         s = s.substr(7);
-        if (!s.empty() && s[0] != '/') {   // file://host/path: the host is dropped ("localhost" or empty)
+        if (!s.empty() && s[0] != '/') {   // file://host/path: only "localhost" (any case) is this machine
+            // to-do list 25 Nov: another host's path is not taken as a local one - a same-named local file would have been
+            // installed instead (is_remote_uri lets the paste box say why)
             const size_t sl = s.find('/');
-            s = sl == std::string::npos ? "" : s.substr(sl);
+            if (sl == std::string::npos || lower(s.substr(0, sl)) != "localhost") return std::string();
+            s = s.substr(sl);
         }
         std::string d;   // %xx decoding
         for (size_t k = 0; k < s.size(); k++) {
@@ -182,6 +185,17 @@ std::string clean_pasted(const std::string &s0)
         s = d;
     }
     return s;
+}
+
+bool is_remote_uri(const std::string &s0)
+{
+    std::string s = first_line(s0);
+    while (s.size() >= 2 && (s.front() == '"' || s.front() == '\'') && s.back() == s.front()) s = trim(s.substr(1, s.size() - 2));
+    if (lower(s.substr(0, 7)) != "file://") return false;
+    s = s.substr(7);
+    if (s.empty() || s[0] == '/') return false;
+    const size_t sl = s.find('/');
+    return lower(s.substr(0, sl)) != "localhost";
 }
 
 bool looks_unix(const std::string &s) { return !s.empty() && (s[0] == '/' || s == "~" || s.rfind("~/", 0) == 0); }

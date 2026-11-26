@@ -59,7 +59,7 @@ void report_share(App &a, int g, const std::string &zip, const std::string &what
     const std::string title = std::string(d.name) + ": " + (what.empty() ? "describe the problem here" : what.substr(0, 80));
     const std::string body = std::string("**What happened:** \n\n**Where in the game (chapter / menu / loading):** \n\n**Does it happen every time?** \n\n---\n") +
         "Game: " + d.name + "\nCOGBox: " COGBOX_VERSION "\nGraphics: " + (gpus.empty() ? "unknown" : gpus) +
-        (a.wine ? std::string(a.mac ? "\nMac (CrossOver): " : "\nLinux / Steam Deck: ") + proton::summary(a.proton) : std::string()) +   // proton049
+        (a.wine ? std::string(a.mac ? "\nmacOS / Wine: " : "\nLinux / Steam Deck: ") + proton::summary(a.proton) : std::string()) +   // proton049
         (what.empty() ? "" : "\nThe launcher's reading: " + what) +
         "\n\nPlease attach the report zip (" + zip.substr(zip.find_last_of('\\') + 1) + ") before you submit.\n";
     shell_select(zip);

@@ -163,7 +163,7 @@ To keep it after a restart, save it as a setting file (once):
 ## Mac (CrossOver, experimental)
 
 Players run COGBox on a Mac with Apple Silicon through CrossOver (community-tested; we have no Mac to test on). The
-games use DirectX 12 through CrossOver's D3DMetal by themselves - Vulkan does not work there. If you hear a constant heavy bass hum (in the games and the launcher's music), open
+games need DirectX 12 (leave COGBox's Graphics API on DirectX 12 - Vulkan does not work there). In CrossOver 26, if a game doesn't start with the bottle's Graphics set to Auto, set it to D3DMetal and start it again; please include your CrossOver version and that setting in a report. If you hear a constant heavy bass hum (in the games and the launcher's music), open
 **Audio MIDI Setup** on the Mac and set your output device to **96,000 Hz** (or 88,200 Hz): at 44,100 or 48,000 Hz
 CrossOver's audio adds the hum (found by L33tRonin, GitHub #261).
 

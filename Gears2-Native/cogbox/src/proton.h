@@ -52,6 +52,7 @@ std::vector<std::string> report_lines(const Info &i);
 // ---- paths ----------------------------------------------------------------------------------------------------------
 // A pasted path made plain: spaces / newlines and surrounding quotes trimmed, file:// URLs decoded (%20 -> space)
 std::string clean_pasted(const std::string &s);
+bool is_remote_uri(const std::string &s);   // to-do list 25 Nov: a file:// URI of another host (not "localhost")
 bool looks_unix(const std::string &s);   // "/...", "~", "~/..." (after clean_pasted)
 // A Linux path as Wine sees it: "/home/deck/Games" -> "Z:\home\deck\Games", "~/x" -> home + "/x". A Windows path
 // ("C:\...", "Z:/...") is returned cleaned (slashes turned). "" when it is neither.

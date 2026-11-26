@@ -213,7 +213,10 @@ void linux_copy_buttons(App &a, float wrap_x1)
         const std::string text = c ? c : "";
         if (c) SDL_free(c);
         const std::string w = proton::to_wine(text, a.proton.home);
-        if (proton::clean_pasted(text).empty()) set_message(a, a.mac ? "Copy a folder's or disc image's path first (for example /Users/you/Games/Gears of War 2)."
+        if (proton::is_remote_uri(text))   // to-do list 25 Nov: never a same-named local file instead
+            set_message(a, "That path is on another computer (a file:// link with a host name). Copy the path of a folder on this "
+                           "machine, or of the share where it is mounted here.", true);
+        else if (proton::clean_pasted(text).empty()) set_message(a, a.mac ? "Copy a folder's or disc image's path first (for example /Users/you/Games/Gears of War 2)."
                                                                 : "Copy a folder's or disc image's path first (for example /home/deck/Games/Gears of War 2).", true);
         else if (w.empty()) set_message(a, "That isn't a folder path: " + proton::clean_pasted(text), true);
         else add_path(a, w);
