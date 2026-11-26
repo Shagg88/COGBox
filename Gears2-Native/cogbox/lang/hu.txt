@@ -1839,3 +1839,7 @@ Auto = Automatikus
 Keyboard & mouse = Billentyűzet és egér
 nothing left = nincs eszköz
 What this player uses in split-screen: a controller, or the keyboard and mouse. Auto takes what nobody chose - keyboard and mouse first, then controllers in order - and shows what it will be (Player 1 on Auto gets the keyboard and mouse; pick a controller for Player 1 and the next Auto player gets them). A device can drive one player: choosing it again takes it from the earlier player. Your choice is kept if a controller is unplugged; plug it in again and it is used. = Mit használ ez a játékos osztott képernyős módban: kontrollert, vagy billentyűzetet és egeret. Az Automatikus azt választja, amit még senki nem foglalt le – először a billentyűzetet és egeret, majd sorrendben a kontrollereket –, és jelzi is, mi lesz a kiosztás (az Automatikuson lévő 1. játékos kapja a billentyűzetet és egeret; ha az 1. játékosnak kontrollert választasz, a következő Automatikus játékos kapja meg azokat). Egy eszköz egy játékost irányíthat: ha újra kiválasztod, elveszi a korábbi játékostól. A választásod megmarad, ha kihúznak egy kontrollert; ha visszadugod, ismét azt fogja használni.
+# to-do list 25 Nov: the hardware recommendation suggests the frame-rate limit, it doesn't apply it
+Anti-aliasing: SMAA = Élsimítás: SMAA
+Suggested frame rate limit: = Javasolt képkockasebesség-korlát:
+(not changed - it stays your own choice). = (nem változik – a saját választásod marad).

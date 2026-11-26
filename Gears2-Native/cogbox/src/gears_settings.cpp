@@ -1593,15 +1593,16 @@ bool exe_for_update(Game g, Version ver, const Environment& env) {   // PS1 442-
 // ---- Presets (PS1 573-592) ------------------------------------------------------------------------------------------
 void apply_preset(Settings& s, int p) {
     if (p < 0 || p >= 3) return;   // PS1 576: Custom changes nothing
-    struct P { int res, fps, aa; bool aniso, tri, mip; int pool, draw; bool blur, dof, flare; int shake, fov; };
+    // to-do list 25 Nov: no frame-rate field - the cap is its own setting and a preset never sets it
+    struct P { int res, aa; bool aniso, tri, mip; int pool, draw; bool blur, dof, flare; int shake, fov; };
     static const P v[3] = {        // PS1 579-581
-        { 0, 0, 0, false, false, false, 0, 0, true, true, true, 0, 100 },
-        { 1, 3, 1, true, true, true, 1, 1, true, true, true, 0, 100 },   // fps: FrameCap indices (3 = 60, 5 = 120)
-        { 1, 5, 1, true, true, true, 2, 2, true, true, true, 0, 100 },   // 0.6.6: 2x (was Match my monitor)
+        { 0, 0, false, false, false, 0, 0, true, true, true, 0, 100 },
+        { 1, 1, true, true, true, 1, 1, true, true, true, 0, 100 },
+        { 1, 1, true, true, true, 2, 2, true, true, true, 0, 100 },   // 0.6.6: 2x (was Match my monitor)
     };
     const P& x = v[p];
     s.set("Preset", p);
-    // 0.4.6 (Shagg 4 Nov): the frame-rate limit (x.fps) is its own setting - the presets leave it alone
+    // 0.4.6 (Shagg 4 Nov): the frame-rate limit is its own setting - the presets leave it alone
     s.set("Resolution", x.res); s.set("AAMode", x.aa); s.set("Aniso", x.aniso);
     s.set("Trilinear", x.tri); s.set("MipFade", x.mip); s.set("Pool", x.pool); s.set("DrawDist", x.draw);
     s.set("MotionBlur", x.blur); s.set("DoF", x.dof); s.set("Shake", x.shake); s.set("Fov", x.fov);
@@ -2973,6 +2974,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // Gears 1: no frame-rate limit until gow1.exe has gow1_max_fps (can() "framecap") - then the game's own rate
         const int fps = avail("FrameCap") ? std::max(0, std::min(k_fpsCapCount - 1, s.i("FrameCap"))) : 0;
         int cap = k_fpsCaps[fps];
+        const int selected_cap = cap;   // to-do list 25 Nov: logged below with what the game is given
         const bool vsync = on("Vsync");
         if (vsync && fps >= 1) {
             const int hz = env.refresh_hz;
@@ -2990,6 +2992,11 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             notes.push_back("launcher: frame generation on -> the game renders at most " + std::to_string(cap) + " fps (" +
                             std::to_string(cap * fgFactor) + " on screen)");
         }
+        // to-do list 25 Nov (pacing reports): every launch records the chosen cap and what the game is given, with
+        // vsync off too - the args (extra-args.txt comes later) stay what was really passed
+        notes.push_back("launcher: frame pacing selected_cap=" + std::to_string(selected_cap) + " launch_engine_cap=" +
+                        std::to_string(cap) + " refresh_hz=" + std::to_string(env.refresh_hz) + " vsync=" + (vsync ? "1" : "0") +
+                        " framegen_multiplier=" + std::to_string(fgOn ? fgFactor : 1));
         if (vsync) {
             a.push_back("--d3d12_present_vsync=true");
             // 0.3.0 (Shagg 14:09, Gears 1 on Vulkan ran past its cap): the SDK's Vulkan presenter picks IMMEDIATE (no vsync)

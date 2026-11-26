@@ -1656,3 +1656,7 @@ A pop-up in the game when a friend comes online. Invites and friend requests alw
 Notify me when a friend starts a game = フレンドがゲームを始めたら通知する
 A pop-up in the game when a friend starts playing. Invites and friend requests always show. Takes effect the next time a game starts. = フレンドがプレイを始めたときにゲーム内でポップアップを表示します。招待とフレンド申請は常に表示されます。次にゲームを起動したときから有効です。
 The camera sway while walking or standing still (the camera follows the character's body), and the small extra shake in combat (also while roadie-running). Less halves the game's own; Off removes it. Roadie run has its own option. = 歩行中や立ち止まっているときのカメラの揺れ（カメラがキャラクターの体の動きに追従します）と、戦闘中のわずかな追加の揺れ（ロードランニング中も含む）。少なめはゲーム本来の揺れを半分にし、オフは揺れをなくします。ロードランニングには別の設定があります。
+# to-do list 25 Nov: the hardware recommendation suggests the frame-rate limit, it doesn't apply it
+Anti-aliasing: SMAA = アンチエイリアス: SMAA
+Suggested frame rate limit: = 推奨フレームレート制限:
+(not changed - it stays your own choice). = （変更されません。あなた自身の設定のままです）。

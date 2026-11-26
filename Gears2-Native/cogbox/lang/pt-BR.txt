@@ -1653,3 +1653,7 @@ A pop-up in the game when a friend comes online. Invites and friend requests alw
 Notify me when a friend starts a game = Avisar quando um amigo iniciar um jogo
 A pop-up in the game when a friend starts playing. Invites and friend requests always show. Takes effect the next time a game starts. = Um aviso no jogo quando um amigo começa a jogar. Convites e pedidos de amizade sempre aparecem. Vale a partir da próxima vez que um jogo for iniciado.
 The camera sway while walking or standing still (the camera follows the character's body), and the small extra shake in combat (also while roadie-running). Less halves the game's own; Off removes it. Roadie run has its own option. = O balanço da câmera ao caminhar ou ficar parado (a câmera acompanha o corpo do personagem) e o pequeno tremor extra em combate (também na corrida roadie). Menos reduz pela metade o balanço original do jogo; Desligado o remove. A corrida roadie tem sua própria opção.
+# to-do list 25 Nov: the hardware recommendation suggests the frame-rate limit, it doesn't apply it
+Anti-aliasing: SMAA = Antisserrilhamento: SMAA
+Suggested frame rate limit: = Limite de taxa de quadros sugerido:
+(not changed - it stays your own choice). = (não é alterado - continua sendo sua escolha).

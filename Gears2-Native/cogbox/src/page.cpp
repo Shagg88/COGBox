@@ -1647,7 +1647,8 @@ static AutoPlan auto_plan(App &a, int g)
     int fps = p.tier == 2 ? (hz >= 115 ? 5 : 3) : p.tier == 1 ? (hz >= 115 ? 5 : 3) : (deck ? 2 : 3);
     if (p.tier == 1 && res == 1 && sh > 1080) fps = 3;   // mid cards at 1440p: 60
     int pool = p.vramMB >= 8000 ? 2 : 1;                   // Large (256 MB) / Standard
-    p.set = { { "AAMode", 1 }, { "Resolution", res }, { "FrameCap", fps }, { "Vsync", 1 }, { "Pool", pool },
+    // to-do list 25 Nov: the frame-rate limit is the player's own setting, as with the presets - suggested, not applied
+    p.set = { { "AAMode", 1 }, { "Resolution", res }, { "Vsync", 1 }, { "Pool", pool },
               { "Aniso", p.tier >= 1 ? 1 : 0 }, { "Trilinear", 1 }, { "FrameGen", 0 }, { "Preset", 3 } };
     if (!a.env[g].wine) p.set.push_back({ "Api", 0 });     // DirectX 12; under Wine / Proton the API is left as it is
     if (const auto *ro = gs::find_option((gs::Game)g, "RealOcclusion")) p.set.push_back({ "RealOcclusion", (int)ro->def });   // job 666: the game's default (on in Gears 3 / Judgment)
@@ -1660,10 +1661,10 @@ static AutoPlan auto_plan(App &a, int g)
     snprintf(b, sizeof b, "Found: %s (%u MB video memory), screen %dx%d at %d Hz%s - %s.\n\n", p.gpu.empty() ? "an unknown graphics card" : p.gpu.c_str(),
              p.vramMB, sw, sh, hz, a.env[g].wine ? ", Wine / Proton" : "", tierName[p.tier]);
     p.text = b;
-    p.text += std::string("Render resolution: ") + resName[res] + "\nAnti-aliasing: SMAA\nFrame rate limit: " + fpsText +
-              "\nVsync: on\nTexture memory: " + (pool == 2 ? "Large (256 MB)" : "Standard") + "\nSharper textures (16x anisotropic): " +
+    p.text += std::string("Render resolution: ") + resName[res] + "\nAnti-aliasing: SMAA\nVsync: on\nTexture memory: " + (pool == 2 ? "Large (256 MB)" : "Standard") + "\nSharper textures (16x anisotropic): " +
               (p.tier >= 1 ? "on" : "off") + "\nSmooth texture detail steps (trilinear): on\nFrame generation: off" +
-              (a.env[g].wine ? "" : "\nGraphics API: DirectX 12") + "\n\nGameplay and controls are not changed. Apply?";
+              (a.env[g].wine ? "" : "\nGraphics API: DirectX 12") + "\n\nSuggested frame rate limit: " + fpsText +
+              " (not changed - it stays your own choice).\nGameplay and controls are not changed. Apply?";
     return p;
 }
 

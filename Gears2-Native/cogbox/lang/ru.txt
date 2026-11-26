@@ -1660,3 +1660,7 @@ A pop-up in the game when a friend comes online. Invites and friend requests alw
 Notify me when a friend starts a game = Уведомлять, когда друг запускает игру
 A pop-up in the game when a friend starts playing. Invites and friend requests always show. Takes effect the next time a game starts. = Уведомление в игре, когда друг начинает играть. Приглашения и запросы в друзья показываются всегда. Действует со следующего запуска игры.
 The camera sway while walking or standing still (the camera follows the character's body), and the small extra shake in combat (also while roadie-running). Less halves the game's own; Off removes it. Roadie run has its own option. = Покачивание камеры при ходьбе и на месте (камера следует за телом персонажа) и небольшая дополнительная тряска в бою (в том числе при беге рядового). Меньше вдвое уменьшает покачивание игры; Выкл. убирает его. У бега рядового своя настройка.
+# to-do list 25 Nov: the hardware recommendation suggests the frame-rate limit, it doesn't apply it
+Anti-aliasing: SMAA = Сглаживание: SMAA
+Suggested frame rate limit: = Рекомендуемое ограничение частоты кадров:
+(not changed - it stays your own choice). = (не меняется - остаётся вашим выбором).
