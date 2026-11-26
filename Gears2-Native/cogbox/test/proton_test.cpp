@@ -248,7 +248,7 @@ int main()
         for (int g = 0; g < gs::kGameCount; g++) {
             const auto r = gs::proton_recommended((gs::Game)g, deck);
             std::map<std::string, double> m(r.begin(), r.end());
-            CHECK(m["Api"] == 1 && m["Fullscreen"] == 1 && m["FrameCap"] == 3 && m["PromptStyle"] == 4 && m.count("Mnk") && m["Mnk"] == 0);
+            CHECK(m["Api"] == 0 && m["WineApi"] == 0 && m["Fullscreen"] == 1 && m["FrameCap"] == 3 && m["PromptStyle"] == 4 && m.count("Mnk") && m["Mnk"] == 0);
             CHECK(m["AAMode"] == 1);   // no FSR-on-Vulkan files in this environment -> SMAA
             for (const auto &kv : r) {
                 const gs::Option *o = gs::find_option((gs::Game)g, kv.first);
