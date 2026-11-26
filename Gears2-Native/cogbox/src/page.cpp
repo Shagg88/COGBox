@@ -1196,6 +1196,9 @@ static double step_snap(double x, double v, double mn, double mx, double st)
     return std::max(mn, std::min(mx, mn + k * st));
 }
 
+struct AutoPlan { std::string gpu; unsigned vramMB = 0; int tier = 0; std::vector<std::pair<std::string, int>> set; std::string text; };
+static AutoPlan auto_plan(App &a, int g);   // below (Detect best settings, shown beside the presets)
+
 static void option_row(App &a, int g, const gs::Option &o)
 {
     gs::Game G = (gs::Game)g;
@@ -1435,6 +1438,11 @@ static void option_row(App &a, int g, const gs::Option &o)
     }
     if (av.ok) side_stop_note();   // GitHub #479
     if (!av.ok) ImGui::EndDisabled();
+    // Shagg 29 Oct; GitHub #488: "Detect best settings" sits with the graphics presets it is one of (it was above the tab)
+    if (o.id == "Preset" && small_button("Detect best settings")) {
+        AutoPlan p = auto_plan(a, g);
+        ask(a, "autoset", g, "Detect best settings", p.text, { "Apply", "Cancel" });
+    }
     if (o.id == "FrameGen" && av.ok && gs::fg_vk_nvidia_warning(a.cur[g], a.env[g]))   // vkfreeze049
         ui_note(gs::k_fgVkNvidiaWarning, col::amber);
     // #345 (Shagg 17 Nov): a Scene resolution the render resolution can't divide only anti-aliases - say so under the
@@ -1590,7 +1598,6 @@ static void confirm_works(App &a, int g, bool update)
 // Shagg 29 Oct: "Detect best settings" (Graphics tab) - the main graphics card's name and video memory (DXGI), the
 // screen's size and refresh rate, and Wine / Proton decide a tier; the changes are listed and applied only on Apply.
 // SMAA for every tier (the anti-aliasing that works well today). Gameplay and controls are not touched.
-struct AutoPlan { std::string gpu; unsigned vramMB = 0; int tier = 0; std::vector<std::pair<std::string, int>> set; std::string text; };
 
 static void main_gpu_memory(std::string &name, unsigned &mb)
 {
@@ -2284,13 +2291,6 @@ void page_draw(App &a, ImVec2 size)
     if (a.tab < k_tabSocial) {
         gs::Tab want = (gs::Tab)a.tab;
         int shown = 0;
-        if (want == gs::Tab::Graphics) {   // Shagg 29 Oct
-            if (small_button("Detect best settings")) {
-                AutoPlan p = auto_plan(a, g);
-                ask(a, "autoset", g, "Detect best settings", p.text, { "Apply", "Cancel" });
-            }
-            ImGui::Dummy(ImVec2(0, S(4)));
-        }
         // grouped under a few headings (k_groups). An option not in the table shows in its tab's first group, so a
         // new option in gears_settings is never hidden.
         {   // SDK patch 117: look for controllers again each time the Gameplay tab opens
