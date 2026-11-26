@@ -1261,8 +1261,11 @@ void GowjUltrawideTargetHeight(PPCRegister& r30) {
 // call before 0x827F33AC's block is used again near the function's end: `lwz r7,0(r14)`, `li r6,12`), which no longer
 // fits when the targets follow a much smaller picture - Gears 3 trapped there (its #330, job 1907). Keep the 16:9
 // capacity (1280 x 736 x 4, the size 0.6.5 allocated) so the targets can follow the picture's height.
+// Job b2397e: the same with fewer lines than 720 (--gowj_native_lines 360, true 1080p Quality): the trap came at the
+// first gameplay frame (RHICreateSharedMemory's check, guest 0x82998E04).
 void GowjUltrawideSharedMemory(PPCRegister& r5) {
-  if (!REXCVAR_GET(gowj_ultrawide) || REXCVAR_GET(gowj_aspect_targets_720)) return;
+  const bool fewer = GowjNativeLines() && GowjNativeLines() < 720;
+  if ((!REXCVAR_GET(gowj_ultrawide) && !fewer) || REXCVAR_GET(gowj_aspect_targets_720)) return;
   constexpr uint32_t kStock720 = 1280u * 736u * 4u;  // 0x398000
   static bool l = false;
   if (r5.u32 >= kStock720) {

@@ -344,8 +344,11 @@ void Gow3UltrawideSizeCheck(PPCRegister& r30) {
 // otherwise. At 16:9 the block is 1280x736x4 = 0x398000; with the targets following a picture under ~616 rows
 // (every shape wider than ~2.08:1) it is smaller, and job 1907 trapped at the first scene render (~25 s in). Keep the
 // 16:9 capacity (the size 0.6.2 allocated) so the targets can follow H (GitHub #330). Block 1 has its own shadow term.
+// Job b2397e: the same trap with fewer lines than 720 (--gow3_native_lines 360, true 1080p Quality): the targets follow
+// the smaller screen, so the block shrinks below the shadow texture - the game stopped presenting after its first frame.
 void Gow3UltrawideSharedMemory(PPCRegister& r5) {
-  if (!Wide() || REXCVAR_GET(gow3_aspect_targets_720)) return;
+  const bool fewer = Gow3NativeLines() && Gow3NativeLines() < 720;
+  if ((!Wide() && !fewer) || REXCVAR_GET(gow3_aspect_targets_720)) return;
   constexpr uint32_t kStock720 = 1280u * 736u * 4u;  // 0x398000
   if (r5.u32 >= kStock720) return;
   GOW3_LOG_ONCE("gow3_aspect: scene shared memory block 2 0x{:X} -> 0x{:X} (the 1120x688 shadow depth texture lives "
