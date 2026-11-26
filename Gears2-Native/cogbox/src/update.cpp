@@ -480,7 +480,7 @@ static bool fail(const std::string &why)
     return false;
 }
 
-// TODO 25 Nov (P0, update recovery): <COGBox>\CogBox-update.journal exists from just before the first file is replaced
+// to-do list 25 Nov (P0, update recovery): <COGBox>\CogBox-update.journal exists from just before the first file is replaced
 // until the update finished or was put back completely. While it is there the files an update replaced
 // (<name>.old-cogbox) are the only copies of the release that worked: update_tidy keeps them (and puts back any whose
 // file is missing) and no new install starts, which would replace those copies with whatever is there now.
@@ -573,7 +573,7 @@ static bool unpack(const std::wstring &archive, const std::string &ext)
     if (!has_launcher) return fail("The update doesn't hold CogBox.exe - nothing was changed.");
     ulog("unpacking %u entries", count);
 
-    // TODO 25 Nov (P0): the undo puts each original straight back over the new file (one rename) and checks it; the
+    // to-do list 25 Nov (P0): the undo puts each original straight back over the new file (one rename) and checks it; the
     // failure is published only after the undo (fail() lets a retry start); the journal keeps the originals safe when
     // something couldn't be put back.
     struct Done { std::wstring target; bool had_old; std::string rel; };
@@ -710,7 +710,7 @@ void update_install_start(const std::string &version)
 {
     if (g_istate == 1 || g_istate == 2 || g_istate == 3) return;
     g_exe_dir = exe_dir_here();
-    if (GetFileAttributesW(journal_path(g_exe_dir).c_str()) != INVALID_FILE_ATTRIBUTES) {   // TODO 25 Nov (P0)
+    if (GetFileAttributesW(journal_path(g_exe_dir).c_str()) != INVALID_FILE_ATTRIBUTES) {   // to-do list 25 Nov (P0)
         fail("An earlier update didn't finish - its kept copies (*.old-cogbox) would be lost. Download COGBox from its page "
              "and unpack it over this folder.");
         return;
@@ -768,7 +768,7 @@ int update_check_only(const std::string &current, const std::wstring &logPath)
     return rc;
 }
 
-// TODO 25 Nov (P0): every program file this folder's SHA256SUMS.txt lists is there with that content (the release is
+// to-do list 25 Nov (P0): every program file this folder's SHA256SUMS.txt lists is there with that content (the release is
 // whole - an update that finished after all, or a release unpacked over the folder by hand)
 static bool release_whole(const std::wstring &dir)
 {
@@ -809,7 +809,7 @@ static bool release_whole(const std::wstring &dir)
     return listed > 0;
 }
 
-static bool g_tidy_keep_old = false;   // TODO 25 Nov (P0): an unfinished update - its .old-cogbox copies stay
+static bool g_tidy_keep_old = false;   // to-do list 25 Nov (P0): an unfinished update - its .old-cogbox copies stay
 
 // the files the last update replaced, left as <name>.old-cogbox while the old launcher still ran them
 static void tidy(const std::wstring &dir, int depth)
@@ -859,7 +859,7 @@ int update_tidy()
     const std::wstring dir = exe_dir_here();
     int result = 0;
     g_tidy_keep_old = false;
-    if (GetFileAttributesW(journal_path(dir).c_str()) != INVALID_FILE_ATTRIBUTES) {   // TODO 25 Nov (P0)
+    if (GetFileAttributesW(journal_path(dir).c_str()) != INVALID_FILE_ATTRIBUTES) {   // to-do list 25 Nov (P0)
         ulog("update journal found: an update didn't finish (or couldn't put everything back)");
         if (release_whole(dir)) {
             DeleteFileW(journal_path(dir).c_str());

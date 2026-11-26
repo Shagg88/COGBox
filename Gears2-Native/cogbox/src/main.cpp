@@ -956,7 +956,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         }
     }
     refresh_pads(a);
-    if (update_tidy() == 2)   // TODO 25 Nov (P0): an update didn't finish
+    if (update_tidy() == 2)   // to-do list 25 Nov (P0): an update didn't finish
         set_message(a, "An earlier COGBox update didn't finish. The files it replaced are kept (*.old-cogbox). Download COGBox "
                        "from its page and unpack it over the COGBox folder.", true);
     if (a.ini.geti("Updates", "Check", 1) && !getenv("COGBOX_SHOT")) {

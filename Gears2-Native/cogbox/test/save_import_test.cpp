@@ -172,6 +172,63 @@ int main() {
             assert(fs::is_symlink(u / "E0300000ABCDEF03/4D5308AB"));
         }
     }
+    // to-do list 25 Nov (P0): a rename fails while saves go in. (a) Everything moved back: "Nothing was changed", no folder
+    // left. (b) Moving one back fails too: nothing is deleted, the error says where the files are (not "Nothing was
+    // changed"), and the backup and the imported copies stay.
+    {
+        auto setup = [&](const fs::path &u, const fs::path &src) {
+            put(u / "B13EBABEBABEBABE/4D5308AB/00000001/Keep/k.sav", "mine");
+            put(u / "4D5308AB/profile/User/63E83FFF", "MYPROG");
+            put(src / "content/4D5308AB/00000001/Keep/k.sav", "new");
+            put(src / "content/4D5308AB/profile/User/63E83FFF", "NEWPROG");
+        };
+        // renames: 1 my save -> backup, 2 the new save in, 3 my setting -> backup, 4 the new setting in (fails here)
+        const fs::path ua = t / "undo-a/user";
+        setup(ua, t / "undo-a/src");
+        int n = 0;
+        save_import::set_rename_hook_for_tests([&](const fs::path &, const fs::path &) { return ++n != 4; });
+        r = save_import::Result{};
+        ok = save_import::import(t / "undo-a/src", title, ua, "u1", r);
+        save_import::set_rename_hook_for_tests({});
+        assert(!ok && r.error.find("Nothing was changed") != std::string::npos);
+        assert(get(ua / "B13EBABEBABEBABE/4D5308AB/00000001/Keep/k.sav") == "mine");
+        assert(get(ua / "4D5308AB/profile/User/63E83FFF") == "MYPROG");
+        assert(!fs::exists(ua / "_import-u1") && !fs::exists(ua / "_saves-before-import-u1"));
+        // (b): the undo puts my setting back (5), then moving the new save back out to the work folder fails (6)
+        const fs::path ub = t / "undo-b/user";
+        setup(ub, t / "undo-b/src");
+        n = 0;
+        save_import::set_rename_hook_for_tests([&](const fs::path &, const fs::path &) { ++n; return n != 4 && n != 6; });
+        r = save_import::Result{};
+        ok = save_import::import(t / "undo-b/src", title, ub, "u2", r);
+        save_import::set_rename_hook_for_tests({});
+        assert(!ok);
+        assert(r.error.find("Nothing was changed") == std::string::npos);
+        assert(r.error.find("Nothing was deleted") != std::string::npos);
+        assert(r.error.find("_saves-before-import-u2") != std::string::npos && r.error.find("_import-u2") != std::string::npos);
+        assert(r.backup_dir == ub / "_saves-before-import-u2");
+        assert(get(ub / "_saves-before-import-u2/00000001/Keep/k.sav") == "mine");      // my save: kept in the backup
+        assert(get(ub / "B13EBABEBABEBABE/4D5308AB/00000001/Keep/k.sav") == "new");    // the new one stayed in place
+        assert(get(ub / "4D5308AB/profile/User/63E83FFF") == "MYPROG");                 // my setting: moved back
+        assert(fs::exists(ub / "_import-u2"));                                          // the work folder stays
+        // the misplaced-save import: moving the second one fails, and moving the first back fails too - it stays in the
+        // holding folder, and the error says so
+        const fs::path um = t / "undo-m/user";
+        put(um / "E0300000ABCDEF01/4D5308AB/00000001/A/a.sav", "aaa");
+        put(um / "4D5308AB/00000001/B/b.sav", "bbb");
+        assert(save_import::find_misplaced(um, { title }).size() == 2);
+        n = 0;
+        save_import::set_rename_hook_for_tests([&](const fs::path &, const fs::path &) { ++n; return n != 2 && n != 3; });
+        r = save_import::Result{};
+        ok = save_import::import_misplaced(um, title, "k1", r);
+        save_import::set_rename_hook_for_tests({});
+        assert(!ok && r.error.find("_saves-found-user-k1") != std::string::npos && r.error.find("Nothing was changed") == std::string::npos);
+        int seen = 0;
+        for (const fs::path &root : { um, t / "undo-m/_saves-found-user-k1" })
+            for (fs::recursive_directory_iterator it(root), end; it != end; ++it)
+                if (it->is_regular_file()) { const std::string c = get(it->path()); if (c == "aaa" || c == "bbb") ++seen; }
+        assert(seen == 2);   // both saves still there, nothing lost
+    }
     // 4. a GPD that is not one
     std::vector<std::pair<uint32_t, std::string>> out;
     assert(!save_import::gpd_title_settings(reinterpret_cast<const uint8_t *>("nope"), 4, out));

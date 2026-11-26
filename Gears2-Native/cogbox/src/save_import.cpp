@@ -276,23 +276,38 @@ bool remove_empty_dirs(const fs::path &dir) {
     for (const fs::path &k : kids) if (!(is_folder(k) && remove_empty_dirs(k))) empty = false;
     return empty && fs::remove(dir, ec) && !ec;
 }
+// to-do list 25 Nov (P0): tests make a chosen rename fail (set_rename_hook_for_tests); null = the real one
+std::function<bool(const fs::path &, const fs::path &)> g_rename_hook;
+void do_rename(const fs::path &from, const fs::path &to, std::error_code &ec) {
+    if (g_rename_hook && !g_rename_hook(from, to)) { ec = std::make_error_code(std::errc::permission_denied); return; }
+    fs::rename(from, to, ec);
+}
 bool move(const fs::path &from, const fs::path &to, std::vector<Moved> &done) {
     std::error_code ec;
     fs::create_directories(to.parent_path(), ec);
-    fs::rename(from, to, ec);
+    do_rename(from, to, ec);
     if (ec) return false;
     done.push_back({from, to});
     return true;
 }
-void undo(std::vector<Moved> &done) {
-    for (auto it = done.rbegin(); it != done.rend(); ++it) {
+// to-do list 25 Nov (P0): 0.6.9's undo ignored a move that could not be made back and the callers then said "Nothing was
+// changed" (and removed the work folder). Now it stops at the first one (an earlier move may depend on its place) and
+// says so; the moves not undone stay listed, and the callers keep every folder involved and say where the files are.
+bool undo(std::vector<Moved> &done) {
+    while (!done.empty()) {
         std::error_code ec;
-        fs::rename(it->to, it->from, ec);
+        do_rename(done.back().to, done.back().from, ec);
+        if (ec) return false;
+        done.pop_back();
     }
-    done.clear();
+    return true;
 }
 
 }  // namespace
+
+void set_rename_hook_for_tests(std::function<bool(const std::filesystem::path &, const std::filesystem::path &)> hook) {
+    g_rename_hook = std::move(hook);
+}
 
 static bool import_from(const fs::path &source, uint32_t title_id, const fs::path &user_dir, const std::string &stamp, Result &r,
                         const std::vector<fs::path> &own_dirs, const std::vector<uint32_t> &region_titles, bool loose_top);
@@ -375,7 +390,11 @@ bool import_misplaced(const fs::path &user_dir, uint32_t title_id, const std::st
         const fs::path rel = f.lexically_relative(user_dir);
         if (rel.empty() || *rel.begin() == "..") continue;
         if (!move(f, hold / rel, done)) {
-            undo(done);
+            if (!undo(done)) {   // to-do list 25 Nov (P0): nothing is deleted - the files not moved back are in `hold`
+                r.error = "The saves could not be moved, and some could not be moved back (is the game or another program "
+                          "using them?). Nothing was deleted - they are in " + name_of(hold) + ", beside the saves folder.";
+                return false;
+            }
             remove_empty_dirs(hold);  // review r1945: the folders the moves made
             r.error = "The saves could not be moved (is the game or another program using them?). Nothing was changed.";
             return false;
@@ -383,7 +402,11 @@ bool import_misplaced(const fs::path &user_dir, uint32_t title_id, const std::st
     }
     if (!import_from(hold, title_id, user_dir, stamp, r, own_dirs, region_titles, true)) {
         const std::string why = r.error;
-        undo(done);   // everything back where it was
+        if (!undo(done)) {   // to-do list 25 Nov (P0)
+            r.error = why + " Some of your saves could not be moved back - nothing was deleted, they are in " + name_of(hold) +
+                      ", beside the saves folder.";
+            return false;
+        }
         remove_empty_dirs(hold);  // the folders the moves made (empty again); a file left in it keeps it
         r.error = why;
         return false;
@@ -484,10 +507,17 @@ static bool import_from(const fs::path &source, uint32_t title_id, const fs::pat
         ++r.settings;
     }
     if (!ok) {
-        undo(done);  // everything back where it was
-        fs::remove_all(w.stage, ec);
         r.names.clear();
         r.settings = 0;
+        if (!undo(done)) {   // to-do list 25 Nov (P0): keep both folders, say where things are
+            if (there(backup)) r.backup_dir = backup;
+            r.error = "The saves could not be put in place, and some files could not be moved back (is the game or another "
+                      "program using them?). Nothing was deleted - what was there before is in " + name_of(backup) +
+                      " and the imported copies are in " + name_of(w.stage) + ", both in the saves folder.";
+            return false;
+        }
+        fs::remove_all(w.stage, ec);
+        remove_empty_dirs(backup);  // (the folders the moves made, empty again)
         r.error = "The saves could not be put in place (is the game or another program using them?). Nothing was changed.";
         return false;
     }

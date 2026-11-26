@@ -22,7 +22,7 @@ const char *update_page();
 void update_install_start(const std::string &version);
 // 0 idle, 1 downloading, 2 unpacking, 3 done (restart), -1 failed (error says why); progress 0 to 1
 int update_install_state(float *progress, std::string *error);
-// at start: removes what the last update left behind. TODO 25 Nov (P0): returns 2 when an update didn't finish and the
+// at start: removes what the last update left behind. to-do list 25 Nov (P0): returns 2 when an update didn't finish and the
 // release here isn't whole - the files it replaced (*.old-cogbox) are kept (those whose file is gone are put back) and
 // the player is told to unpack the release over the folder; 1 when such an update is found whole after all; else 0.
 int update_tidy();

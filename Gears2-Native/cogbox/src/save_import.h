@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,9 @@ std::vector<std::filesystem::path> find_misplaced(const std::filesystem::path &u
 // fails, everything is moved back. False + r.error when nothing was found or the import failed.
 bool import_misplaced(const std::filesystem::path &user_dir, uint32_t title_id, const std::string &stamp, Result &r,
                       const std::vector<std::filesystem::path> &own_dirs = {}, const std::vector<uint32_t> &region_titles = {});
+// Tests only (to-do list 25 Nov, P0): every rename the import makes asks hook(from, to) first; false = that rename fails.
+// An empty function puts the real renames back.
+void set_rename_hook_for_tests(std::function<bool(const std::filesystem::path &, const std::filesystem::path &)> hook);
 // The title-specific settings (id, bytes) of a GPD file's bytes. False if it is not an XDBF file.
 bool gpd_title_settings(const uint8_t *d, size_t n, std::vector<std::pair<uint32_t, std::string>> &out);
 
