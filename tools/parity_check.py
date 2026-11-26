@@ -7,7 +7,8 @@ against docs/parity.md:
   - listed under "Only where it applies" (with a reason)  -> fine
   - listed under "Gaps to close"                         -> reported as an open gap
   - not listed anywhere                                  -> reported as UNREVIEWED (a new one-game feature)
-Exit code 1 when anything is unreviewed, so a build or test job can refuse to pass.
+Exit code 1 when anything is unreviewed, or (to-do list 25 Nov) when a game the "Has it" column lists no longer has
+the feature, so a build or test job can refuse to pass.
 
 Usage: python3 tools/parity_check.py [repo root]
 """
@@ -67,7 +68,12 @@ def collect(root):
     return found
 
 
-def listed(root):
+SHORT = {"G1": "Gears 1", "G2": "Gears 2", "G3": "Gears 3", "J": "Judgment"}
+
+
+def listed(root, membership=None):
+    """Name -> section of every `name` row in docs/parity.md. membership (to-do list 25 Nov): name -> the set of games
+    its "Has it" column lists (G1 G2 G3 J), for rows whose column is only such names (a prose or grouped column is skipped)."""
     path = os.path.join(root, "docs", "parity.md")
     section, out = None, {}
     with open(path, encoding="utf-8") as fh:
@@ -77,6 +83,11 @@ def listed(root):
             m = re.match(r"\|\s*`([^`]+)`", line)
             if m and section:
                 out[m.group(1)] = section
+                if membership is not None:
+                    cols = [c.strip() for c in line.strip().strip("|").split("|")]
+                    has = cols[1].split() if len(cols) > 1 else []
+                    if has and all(h in SHORT for h in has):
+                        membership[m.group(1)] = {SHORT[h] for h in has}
     return out
 
 
@@ -125,8 +136,22 @@ def launcher_unknown(root):
 
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    found, doc = collect(root), listed(root)
+    membership = {}
+    found, doc = collect(root), listed(root, membership)
     gaps, unreviewed, on_hold = [], [], []
+    # to-do list 25 Nov: a game the table says has a feature must still have it - a documented row used to hide a game
+    # losing it (and a feature gone from all four left the list without a word); a game that gained it is a doc update
+    regressions, doc_updates = [], []
+    for name, expected in sorted(membership.items()):
+        actual = found.get(name, set())
+        lost = [g for g in GAMES if g in expected and g not in actual]
+        gained = [g for g in GAMES if g in actual and g not in expected]
+        if lost:
+            regressions.append(f"{name}: the table says {', '.join(g for g in GAMES if g in expected)}; gone from {', '.join(lost)}")
+        if gained and len(actual) < len(GAMES):
+            doc_updates.append(f"{name}: now also in {', '.join(gained)} - update the Has it column")
+        elif gained:
+            doc_updates.append(f"{name}: now in all four games - the row can go")
     for name, games in sorted(found.items()):
         if len(games) == len(GAMES):
             continue
@@ -146,7 +171,11 @@ def main():
         print("  UNREVIEWED:", u)
     for w in launcher_unknown(root):
         print("  LAUNCHER:", w)
-    return 1 if unreviewed else 0
+    for r in regressions:
+        print("  REGRESSION:", r)
+    for d in doc_updates:
+        print("  DOC:", d)
+    return 1 if unreviewed or regressions else 0
 
 
 if __name__ == "__main__":

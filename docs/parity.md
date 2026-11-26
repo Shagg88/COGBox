@@ -122,7 +122,7 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `option log_bot_classes` | G3 | |
 | `option log_file_opens` | G3 | |
 | `option path_choice_mouse` | G3 | G3 path choice |
-| `option split_vertical` | G3 | G3 split screen |
+| `option split_vertical` | G3 J | G3 and Judgment split screen |
 | `option squad_slot_log` | G3 | |
 | `option ue3_dump_settings` | G3 | |
 | `option ue3_exec_each_level` | G3 | |
