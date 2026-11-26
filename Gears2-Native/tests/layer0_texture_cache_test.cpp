@@ -5,14 +5,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <unordered_map>
+#include <thread>
 #include <vector>
 
+#include <rex/cvar.h>
 #include <rex/hash.h>
 #include <xenos/dev_tools.h>
 #include <xenos/renderer/gpu.h>
@@ -24,6 +27,8 @@
 
 // Stub for guest_watch.cpp's diagnostic log when observer_hub.cpp is not linked into gn_tests.
 uint64_t XenosSwapCount() { return 0; }
+
+REXCVAR_DECLARE(bool, gow2_texture_pack_async);  // GitHub #481 (texture_cache.cpp)
 
 namespace {
 
@@ -423,6 +428,9 @@ TEST_CASE("HDR scene effects: allocation arithmetic enforces the fixed budget", 
 // content; kept (counted) when nothing shows it, reused when the content comes back, freed only when the cap needs it.
 TEST_CASE("texture_cache: a pack texture is read once and shared across guest addresses", "[texture_cache][texture_pack]") {
   namespace fs = std::filesystem;
+  // GitHub #481: this test is about the file read on the render thread at first use (the async read has its own test)
+  REXCVAR_SET(gow2_texture_pack_async, false);
+  struct Restore { ~Restore() { REXCVAR_SET(gow2_texture_pack_async, true); } } restore;
   ClearDynamicOverlays();
   const fs::path tmp = fs::temp_directory_path() / "gn_tests_pack341";
   std::error_code ec;
@@ -531,6 +539,99 @@ TEST_CASE("texture_cache: a pack texture is read once and shared across guest ad
   CHECK(backend.created.size() == created_8 + 1);
   CHECK(backend.created.back().desc.width == 1024);
   CHECK(views[0].texture == backend.created.back().handle);
+
+  SetTexturePacksForTests("", "");
+  ClearDynamicOverlays();
+  fs::remove_all(tmp, ec);
+}
+
+// GitHub #481 (0.6.8's 4 ms texture-load budget + 4x packs: white stand-ins for seconds): the pack file is read on a
+// worker thread; the guest texture is drawn meanwhile (never a stand-in), then the file's texture replaces it; another
+// address with the same content shares that texture at once. A slot that remembered the guest texture never keeps it.
+TEST_CASE("texture_cache: a pack file is read on a worker and the guest texture shows until then", "[texture_cache][texture_pack]") {
+  namespace fs = std::filesystem;
+  REXCVAR_SET(gow2_texture_pack_async, true);
+  ClearDynamicOverlays();
+  const fs::path tmp = fs::temp_directory_path() / "gn_tests_pack481";
+  std::error_code ec;
+  fs::remove_all(tmp, ec);
+  const fs::path dump = tmp / "dump", pack = tmp / "pack";
+  auto utf8 = [](const fs::path& p) {
+    const auto u = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u.data()), u.size());
+  };
+  fs::create_directories(pack, ec);
+
+  constexpr uint32_t kW = 256, kH = 256, kBytes = (kW / 4) * (kH / 4) * 16;
+  constexpr uint32_t kA = 0x10000, kB = 0x40000;
+  std::vector<uint8_t> guest(0x80000, 0);
+  std::vector<uint8_t> content(kBytes);
+  for (size_t i = 0; i < content.size(); ++i) content[i] = uint8_t(i * 7 + 3);
+  std::memcpy(guest.data() + kA, content.data(), kBytes);
+  std::memcpy(guest.data() + kB, content.data(), kBytes);
+  uint32_t fa[192] = {}, fb[192] = {};
+  MakeLinearDxt5Fetch(fa, kA, kW, kH);
+  MakeLinearDxt5Fetch(fb, kB, kW, kH);
+  gpu::TextureView views[96] = {};
+  gpu::SamplerDesc samplers[32] = {};
+
+  SetTexturePacksForTests("", utf8(dump));  // the pack's name for this content, as a pack maker gets it
+  {
+    MockBackend backend;
+    GuestWatch watch(nullptr);
+    TextureCache cache(backend, guest.data(), watch);
+    REQUIRE(cache.Bind(fa, 1u, 0u, 0u, 1, views, samplers) == 0);
+  }
+  std::string name;
+  for (const auto& f : fs::directory_iterator(dump, ec)) name = f.path().filename().string();
+  REQUIRE(name.size() > 17);
+  std::vector<uint8_t> big(size_t(1024 / 4) * (1024 / 4) * 16, 0x6B);
+  const std::vector<uint8_t> dds = texpack::WriteDds(gpu::Format::kBC3, 1024, 1024, big.data(), big.size());
+  REQUIRE(!dds.empty());
+  { std::ofstream out(pack / (name.substr(0, 16) + "_4x.dds"), std::ios::binary); out.write(reinterpret_cast<const char*>(dds.data()), std::streamsize(dds.size())); }
+  SetTexturePacksForTests(utf8(pack), "");
+
+  MockBackend backend;
+  GuestWatch watch(nullptr);
+  TextureCache cache(backend, guest.data(), watch);
+  cache.SetHostMemoryCap(64ull << 20);
+
+  // 1. First bind: the guest's own 256x256 texture, no stand-in, the file not uploaded yet.
+  REQUIRE(cache.Bind(fa, 1u, 0u, 0u, 1, views, samplers) == 0);
+  REQUIRE(backend.created.size() == 1);
+  CHECK(backend.created[0].desc.width == 256);
+  const gpu::TextureHandle guest_tex = views[0].texture;
+  CHECK(guest_tex == backend.created[0].handle);
+  cache.EndFrame(1);
+
+  // 2. Later frames: once the worker has read the file, the 1024x1024 texture takes its place (the slot does not keep
+  //    the guest texture) and the guest texture is released.
+  bool switched = false;
+  uint64_t f = 2;
+  for (; f < 1000 && !switched; ++f) {
+    REQUIRE(cache.Bind(fa, 1u, 0u, 0u, f, views, samplers) == 0);
+    switched = views[0].texture != guest_tex;
+    cache.EndFrame(f);
+    if (!switched) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  REQUIRE(switched);
+  CHECK(backend.created.back().desc.width == 1024);
+  const gpu::TextureHandle shared = views[0].texture;
+  CHECK(shared == backend.created.back().handle);
+  CHECK(std::find(backend.destroyed.begin(), backend.destroyed.end(), guest_tex) != backend.destroyed.end());
+  REQUIRE(cache.Bind(fa, 1u, 0u, 0u, f, views, samplers) == 0);  // and it stays
+  CHECK(views[0].texture == shared);
+  CHECK(cache.Stats().textures == 1);
+  CHECK(cache.Stats().host_bytes == big.size());  // the file's texture only (the guest texture's bytes went with it)
+
+  // 3. Address B, same content: the file's texture at once - no guest texture first, no new texture, no upload.
+  const size_t created = backend.created.size(), uploads = backend.uploads.size();
+  REQUIRE(cache.Bind(fb, 1u, 0u, 0u, f + 1, views, samplers) == 0);
+  CHECK(views[0].texture == shared);
+  CHECK(backend.created.size() == created);
+  CHECK(backend.uploads.size() == uploads);
+  CHECK(cache.Stats().textures == 2);             // two entries show it
+  CHECK(cache.Stats().host_bytes == big.size());  // counted once
 
   SetTexturePacksForTests("", "");
   ClearDynamicOverlays();

@@ -55,6 +55,10 @@ REXCVAR_DEFINE_DOUBLE(gow2_texture_phase_log_ms, 0.0, "Gears2",
                       "Diagnostic (job 299): log a frame whose texture loads took longer than this many ms, split into "
                       "phases - page watch arming, page hashing, host texture creation, GPU-path copy + untile, CPU-path "
                       "untile, CPU-path upload. 0 = off");
+REXCVAR_DEFINE_BOOL(gow2_texture_pack_async, true, "Gears2",
+                    "GitHub #481: texture-pack DDS files are read on 2 worker threads; the game's own texture is drawn "
+                    "until the file is in memory, then it is replaced (within the texture-load budget). false = read on "
+                    "the render thread at first use, as in 0.6.9 (a 4x pack file can take the whole budget)");
 
 namespace {
 // 0.5.1: run fn(begin, end) over [0, rows) on a few threads when the level is big (rows * cols blocks >= 64K); else inline.
@@ -796,8 +800,17 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
     // 0.6.2 (#311): a slot whose texture's load did not complete goes through Lookup again (which loads it again).
     bool slot_load_failed = false;
     if (sc.valid)
-      for (const Entry* se : sc.entries)
-        if (se && (se->load_failed || se->deferred)) slot_load_failed = true;  // 23 Nov: held back = look again
+      for (uint32_t kind = 0; kind < 3; ++kind) {
+        const Entry* se = sc.entries[kind];
+        if (!se) continue;
+        if (se->load_failed || se->deferred) slot_load_failed = true;  // 23 Nov: held back = look again
+        // GitHub #481: a pack file being read - Lookup takes it once it's in memory (the slot paths below skip Lookup)
+        if (se->pack_wait) slot_load_failed = true;
+        // GitHub #481 (review of the 25 Nov TODO): the entry's texture is no longer the one this slot remembered - another slot
+        // loaded a held-back entry, or a pack file replaced it. The old view would name a released texture.
+        if (se->texture && se->failure.empty() && ((sc.kinds >> kind) & 1) && sc.views[kind].texture != se->texture)
+          slot_load_failed = true;
+      }
     // 19 Nov (review of 12 Nov, P5; job 2106: ~700 slot lookups a frame after ~17 watch-epoch changes a frame): the
     // slot's result was made at an older epoch - a write or resolve SOMEWHERE since. If its own textures' pages were
     // not written (the same version test Lookup makes) the result still holds: no map lookups, no sampler and view
@@ -1070,6 +1083,26 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
     e.checked_frame = frame;
     e.callbacks_at_check = epoch_before;
     return done(e, "reload: its last load did not complete");
+  }
+  // GitHub #481: its pack file has been read on a worker (or another entry already made that texture) - load it into
+  // this entry now, within the frame's texture-load budget; until then the guest texture it holds is drawn, never a
+  // stand-in. Load hashes the guest bytes again, so content that changed meanwhile takes its own file (or none).
+  // (Not in the frame it was loaded: another slot of this Bind may already use the texture the upgrade replaces.)
+  if (e.pack_wait && !preloading_ && e.loaded_frame != frame && PackReadState(e.pack_wait) == PackPoll::kReady) {
+    const double budget = REXCVAR_GET(gow2_renderer_texture_load_budget_ms);
+    if (budget <= 0.0 || frame_load_ms_ < budget) {
+      const uint64_t epoch_before = watch_.Epoch();
+      const auto load_t0 = std::chrono::steady_clock::now();
+      e.loaded_frame = frame;
+      Load(e, tf, host_kind);
+      frame_load_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_t0).count();
+      if (e.pack_hash) ++pack_upgrades_;
+      e.verify_hash = 0;
+      e.checked_frame = frame;
+      e.callbacks_at_check = epoch_before;
+      if (probe_base) e.probe_load_hash = GuestHash(e);
+      return done(e, "reload: its texture-pack file was read");
+    }
   }
   g_swap.Init();
   const uint64_t ov_gen = OverlayGeneration();
@@ -1505,6 +1538,7 @@ void TextureCache::EndFrame(uint64_t frame) {
       scaled_evicted_total_ += dropped;
     }
   }
+  if ((frame % 30u) == 0) SweepPackReads();  // GitHub #481
   // 0.6.4 (#341): texture pack counters, when they move (at most every 30 s)
   if ((frame % 1800u) == 0 && (pack_reads_ != pack_logged_reads_ || pack_reuses_ != pack_logged_reuses_) &&
       (pack_reads_ || pack_reuses_)) {
@@ -1512,10 +1546,17 @@ void TextureCache::EndFrame(uint64_t frame) {
     pack_logged_reuses_ = pack_reuses_;
     uint64_t kept = 0, kept_bytes = 0;
     for (const auto& [_, sh] : pack_shared_) if (!sh.refs) { ++kept; kept_bytes += sh.bytes; }
+    size_t queued = 0, in_memory = 0;
+    {
+      std::lock_guard<std::mutex> lock(pack_io_mutex_);
+      queued = pack_io_queue_.size();
+      in_memory = size_t(pack_io_bytes_ >> 20);
+    }
     REXLOG_INFO("gow2_texture_pack: frame {}: {} file(s) read, {} reuse(s) without a read, {} shared texture(s) ({} "
-                "unused, {} MB), {} freed | cache {} of {} MB",
+                "unused, {} MB), {} freed | cache {} of {} MB | files taken from the reader threads {}, guest textures "
+                "switched to their file {}, waiting to be read {}, read and not yet taken {} MB (GitHub #481)",
                 frame, pack_reads_, pack_reuses_, pack_shared_.size(), kept, kept_bytes >> 20, pack_freed_,
-                stats_.host_bytes >> 20, cap_bytes_ >> 20);
+                stats_.host_bytes >> 20, cap_bytes_ >> 20, pack_async_reads_, pack_upgrades_, queued, in_memory);
   }
   if (!cap_bytes_) {  // review r1938: no cap - pack textures nothing shows are freed at once (as before sharing)
     FreeUnusedPacks(0);
@@ -1641,6 +1682,7 @@ void TextureCache::Load(Entry& e, const uint32_t* tf, uint32_t host_kind) {
   PhaseScope phase_load(g_phase.load);  // job 299
   PhaseScope load_time(stats_.load_ms);  // 0.4.5 texture-time research
   ++g_phase.loads;
+  e.pack_wait = 0;  // GitHub #481: set again by LoadFromPack when this content's pack file is still being read
   const uint32_t format = Bits(tf[1], 0, 6), endian = Bits(tf[1], 6, 2);
   const HostFormat hf = Host(format);
   if (hf.convert == Convert::kNone) {
@@ -2419,6 +2461,145 @@ void TextureCache::DestroyHost(Entry& e) {
   for (SlotCache& sc : slot_cache_) sc.valid = false;
 }
 
+// ---- GitHub #481: texture-pack files read on worker threads ----
+TextureCache::~TextureCache() {
+  {
+    std::lock_guard<std::mutex> lock(pack_io_mutex_);
+    pack_io_stop_ = true;
+    pack_io_queue_.clear();
+  }
+  pack_io_cv_.notify_all();
+  for (std::thread& t : pack_io_threads_)
+    if (t.joinable()) t.join();
+}
+
+#ifdef _WIN32
+extern "C" {  // (as shader_cache.cpp: the two Win32 calls declared here; windows.h is not pulled into this file)
+__declspec(dllimport) void* __stdcall GetCurrentThread();
+__declspec(dllimport) int __stdcall SetThreadPriority(void* thread, int priority);
+}
+#endif
+void TextureCache::PackWorker() {
+#ifdef _WIN32
+  SetThreadPriority(GetCurrentThread(), -1);  // BELOW_NORMAL: disk work, the game's threads come first
+#endif
+  for (;;) {
+    std::pair<uint64_t, std::filesystem::path> job;
+    {
+      std::unique_lock<std::mutex> lock(pack_io_mutex_);
+      // Read ahead at most kPackReadAheadBytes of files the render thread hasn't taken yet (it takes them within the
+      // texture-load budget, a few a frame); the rest wait in the queue.
+      pack_io_cv_.wait(lock, [&] { return pack_io_stop_ || (!pack_io_queue_.empty() && pack_io_bytes_ < kPackReadAheadBytes); });
+      if (pack_io_stop_) return;
+      job = std::move(pack_io_queue_.front());
+      pack_io_queue_.pop_front();
+      auto it = pack_io_.find(job.first);
+      if (it == pack_io_.end()) continue;  // forgotten meanwhile (SweepPackReads)
+      if (std::chrono::steady_clock::now() - it->second.asked > std::chrono::seconds(2)) {
+        pack_io_.erase(it);  // nothing has asked for it for 2 s: not read (asked again if an entry still needs it)
+        continue;
+      }
+    }
+    std::shared_ptr<texpack::DdsImage> image;
+    std::string why;
+    bool ok = false;
+    try {
+      image = std::make_shared<texpack::DdsImage>();
+      ok = texpack::ReadDds(job.second, *image, why) && texpack::FitsUpload(*image, why);
+    } catch (const std::exception& ex) {  // (bad_alloc on a huge file: refused like any unreadable one)
+      ok = false;
+      why = std::string("read failed: ") + ex.what();
+    }
+    std::lock_guard<std::mutex> lock(pack_io_mutex_);
+    auto it = pack_io_.find(job.first);
+    if (it == pack_io_.end()) continue;  // forgotten meanwhile (SweepPackReads)
+    PackRead& r = it->second;
+    r.done = true;
+    if (ok) {
+      r.image = std::move(image);
+      pack_io_bytes_ += r.image->data.size();
+    } else {
+      r.why = why.empty() ? std::string("read failed") : why;
+    }
+  }
+}
+
+TextureCache::PackPoll TextureCache::TakePackRead(uint64_t hash, const std::filesystem::path& file,
+                                                   std::shared_ptr<texpack::DdsImage>& image, std::string& why) {
+  std::unique_lock<std::mutex> lock(pack_io_mutex_);
+  auto it = pack_io_.find(hash);
+  if (it == pack_io_.end()) {
+    if (pack_io_threads_.empty()) {
+      try {
+        for (int i = 0; i < 2; ++i) pack_io_threads_.emplace_back([this] { PackWorker(); });
+      } catch (const std::exception& ex) {  // no threads (out of resources): read on the render thread, as before
+        if (pack_io_threads_.empty()) {
+          pack_io_broken_ = true;
+          REXLOG_WARN("gow2_texture_pack: no reader thread ({}) - pack files are read at first use", ex.what());
+          return PackPoll::kInline;
+        }
+      }
+    }
+    PackRead fresh;
+    fresh.asked = std::chrono::steady_clock::now();
+    pack_io_.emplace(hash, std::move(fresh));
+    pack_io_queue_.emplace_back(hash, file);
+    lock.unlock();
+    pack_io_cv_.notify_one();
+    return PackPoll::kPending;
+  }
+  if (!it->second.done) return PackPoll::kPending;
+  const bool ready = it->second.image != nullptr;
+  if (ready) {
+    image = std::move(it->second.image);
+    pack_io_bytes_ -= std::min<uint64_t>(pack_io_bytes_, image->data.size());
+  } else {
+    why = it->second.why;
+  }
+  pack_io_.erase(it);
+  lock.unlock();
+  if (ready) pack_io_cv_.notify_all();  // room to read ahead again
+  return ready ? PackPoll::kReady : PackPoll::kFailed;
+}
+
+TextureCache::PackPoll TextureCache::PackReadState(uint64_t hash) {
+  if (pack_shared_.count(hash)) return PackPoll::kReady;  // another entry already made the texture: sharing costs nothing
+  std::unique_lock<std::mutex> lock(pack_io_mutex_);
+  auto it = pack_io_.find(hash);
+  if (it != pack_io_.end()) {
+    it->second.asked = std::chrono::steady_clock::now();  // still wanted
+    return it->second.done ? PackPoll::kReady : PackPoll::kPending;
+  }
+  // Dropped (nobody asked for 2 s while this entry wasn't drawn) or taken by an entry whose texture creation failed: ask
+  // again here - no guest reload meanwhile.
+  lock.unlock();
+  const std::filesystem::path* file = g_swap.FindPack(hash);
+  if (!file) return PackPoll::kReady;  // (no file any more: Load sorts it out)
+  std::shared_ptr<texpack::DdsImage> unused;
+  std::string why;
+  const PackPoll asked = TakePackRead(hash, *file, unused, why);
+  return asked == PackPoll::kPending ? PackPoll::kPending : PackPoll::kReady;
+}
+
+void TextureCache::SweepPackReads() {
+  bool freed = false;
+  {
+    std::lock_guard<std::mutex> lock(pack_io_mutex_);
+    if (pack_io_.empty()) return;
+    const auto old = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+    for (auto it = pack_io_.begin(); it != pack_io_.end();) {
+      if (it->second.done && it->second.asked < old) {
+        if (it->second.image) pack_io_bytes_ -= std::min<uint64_t>(pack_io_bytes_, it->second.image->data.size());
+        it = pack_io_.erase(it);
+        freed = true;
+      } else {
+        ++it;
+      }
+    }
+  }
+  if (freed) pack_io_cv_.notify_all();
+}
+
 bool TextureCache::LoadFromPack(Entry& e, const uint32_t* tf, const std::filesystem::path& file, uint64_t hash, uint32_t w,
                                 uint32_t h, uint32_t mips, uint32_t base_start, uint32_t base_length, uint32_t mip_start,
                                 uint32_t mip_length) {
@@ -2489,10 +2670,27 @@ bool TextureCache::LoadFromPack(Entry& e, const uint32_t* tf, const std::filesys
     ++pack_reuses_;
     return true;
   }
-  texpack::DdsImage img;
+  texpack::DdsImage img_here;
+  std::shared_ptr<texpack::DdsImage> img_read;
   std::string why;
-  if (!texpack::ReadDds(file, img, why) || !texpack::FitsGuest(w, h, mips, img, why) || !texpack::FitsUpload(img, why))
+  PackPoll poll = PackPoll::kInline;
+  if (REXCVAR_GET(gow2_texture_pack_async) && !pack_io_broken_) {  // GitHub #481: read on a worker; the guest texture shows meanwhile
+    poll = TakePackRead(hash, file, img_read, why);
+    if (poll == PackPoll::kPending) {
+      e.pack_wait = hash;  // Lookup loads the file into this entry once it is read
+      return false;
+    }
+    if (poll == PackPoll::kFailed) return refuse(why, true);
+    if (poll == PackPoll::kReady) {
+      ++pack_async_reads_;
+      if (!texpack::FitsGuest(w, h, mips, *img_read, why)) return refuse(why, true);  // (ReadDds + FitsUpload ran there)
+    }
+  }
+  if (poll == PackPoll::kInline &&
+      (!texpack::ReadDds(file, img_here, why) || !texpack::FitsGuest(w, h, mips, img_here, why) ||
+       !texpack::FitsUpload(img_here, why)))
     return refuse(why, true);  // r95 M3: FitsUpload - a level the upload ring refuses would fail and retry 16 times
+  const texpack::DdsImage& img = img_read ? *img_read : img_here;
   bool created = false;
   bool counted = true;  // 0.6.4 (#341): e.host_bytes is in stats_ already (false: a new entry, which Lookup counts after Load)
   if (!e.texture || e.pack_hash != hash) {

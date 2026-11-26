@@ -14,17 +14,23 @@
 // texture_load_dxt3a / texture_load_ctx1 shaders. Our code (MIT) otherwise.
 #pragma once
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include <xenos/renderer/gpu.h>
 #include <xenos/renderer/guest_watch.h>
+#include <xenos/renderer/texture_pack.h>  // GitHub #481: DdsImage (pack files read on worker threads)
 
 namespace xenos::renderer {
 
@@ -101,6 +107,9 @@ class TextureCache {
  public:
   TextureCache(gpu::Backend& backend, const uint8_t* guest_physical_base, GuestWatch& watch)
       : backend_(backend), guest_(guest_physical_base), watch_(watch) {}
+  ~TextureCache();  // GitHub #481: stops the pack-file reader threads
+  TextureCache(const TextureCache&) = delete;
+  TextureCache& operator=(const TextureCache&) = delete;
   // `fetch` = the 192 fetch-constant dwords (register 0x4800 on). Fills views (index = binding register t0-t95) and
   // samplers (s0-s31) for the slots in the three masks. Returns the number of slots that got a stand-in.
   uint32_t Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t slots_cube, uint32_t slots_3d, uint64_t frame,
@@ -316,6 +325,9 @@ class TextureCache {
     // 0.6.4 (GitHub #341): `texture` is the shared host texture of pack_hash (pack_shared_), not this entry's own: never
     // destroyed through this entry (ReleasePack); host_bytes is 0 (the shared texture's bytes are counted once).
     bool pack_shared = false;
+    // GitHub #481: the content hash whose pack file is being read on a worker thread; meanwhile `texture` is the guest's
+    // own picture. Lookup loads the pack file into it once the read is done. 0 = nothing waiting.
+    uint64_t pack_wait = 0;
   };
   // Stage 7: the scaled entry for a 2D fetch constant if its texture is held by a current scaled resolve, else null.
   Entry* LookupScaled(const uint32_t* tf);
@@ -356,6 +368,38 @@ class TextureCache {
   void ReleasePack(Entry& e);
   // Destroys shared pack textures no entry uses, least recently used first, until HostBytes <= target (0: all of them).
   void FreeUnusedPacks(uint64_t target);
+  // GitHub #481 (0.6.8's 4 ms texture-load budget + 4x packs: each pack file read on the render thread used the whole
+  // budget, so the other new textures waited as white stand-ins for seconds, then landed together). Pack files are read
+  // on worker threads now (--gow2_texture_pack_async); the guest texture shows until the file is in memory.
+  struct PackRead {
+    std::shared_ptr<texpack::DdsImage> image;  // done and readable
+    std::string why;                           // done and refused (with image null)
+    bool done = false;
+    // last time an entry waiting for it asked (Lookup, every bind): a read nobody asked for in 2 s is not made, and a
+    // result nobody asked for in 2 s is dropped (its entry went or got other content) - the read-ahead cap never fills
+    // with files nothing waits for (review 26 Nov)
+    std::chrono::steady_clock::time_point asked{};
+  };
+  enum class PackPoll { kPending, kReady, kFailed, kInline };  // kInline: no reader thread - read it here
+  // Asks for `file` (unless already asked) and says where its read stands; kReady / kFailed hand the result over (image
+  // or why) and forget it.
+  PackPoll TakePackRead(uint64_t hash, const std::filesystem::path& file, std::shared_ptr<texpack::DdsImage>& image,
+                        std::string& why);
+  // Lookup's question for an entry waiting for `hash` (it also marks the read as still wanted): kReady = load it now
+  // (read, or the texture already shared); kPending = not yet (asked again here when it had been dropped).
+  PackPoll PackReadState(uint64_t hash);
+  void PackWorker();
+  void SweepPackReads();  // EndFrame: results nobody asked for in 2 s go (their entry was evicted or got other content)
+  std::mutex pack_io_mutex_;
+  std::condition_variable pack_io_cv_;
+  std::deque<std::pair<uint64_t, std::filesystem::path>> pack_io_queue_;
+  std::unordered_map<uint64_t, PackRead> pack_io_;
+  std::vector<std::thread> pack_io_threads_;
+  bool pack_io_stop_ = false;
+  bool pack_io_broken_ = false;  // the reader threads could not start: files are read at first use (render thread only)
+  uint64_t pack_io_bytes_ = 0;  // bytes of done, unclaimed images (workers wait above kPackReadAheadBytes)
+  static constexpr uint64_t kPackReadAheadBytes = 512ull << 20;
+  uint64_t pack_async_reads_ = 0, pack_upgrades_ = 0;  // stats: files read on workers, entries switched to their file
 
   gpu::Backend& backend_;
   const uint8_t* guest_;

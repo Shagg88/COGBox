@@ -12961,7 +12961,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                 "driver ({:.0f} ms driver time in all); library saved",
                 made, total, rcp_n_.queued, rcp_n_.known, rcp_n_.failed, rcp_waiting_.size(), MsSince(prepare_t0_) / 1000.0,
                 prepare_files_.load(), bs.pipelines_built_async, bs.pipeline_async_ms);
-    // GitHub #443 (TODO 25 Nov): finishing with a few pipelines still in the driver is not "done" - those few are built
+    // GitHub #443 (to-do list 25 Nov): finishing with a few pipelines still in the driver is not "done" - those few are built
     // on the next play and can hitch there once. "deferred" + how many, so the launcher says so instead of promising
     // chapters without any building.
     if (left)
