@@ -442,17 +442,11 @@ std::vector<Option> make_options(Game g) {
     // 1440p): no AO 4.86 ms a frame, high 5.36-5.46, high at half resolution 5.11, ultra 5.90, CACAO high 6.08.
     add(choice("AO", "Ambient occlusion", Tab::Graphics, PG, { "Off", "Default", "On", "XeGTAO (ultra)", "CACAO" },
                         1,   // Default: the game as it shipped
-               "The soft shadowing in corners, creases and where things touch. Default: the game as it shipped. On: a "
-               "modern version (Intel's XeGTAO) in place of the game's own low-resolution one - exact contact shadows "
-               "instead of blobs, characters included. It costs little: about a quarter to half a millisecond a frame "
-               "at 1440p on an RTX 3080 Ti in our tests.", 0), "ao");
-    // Screen-space indirect lighting (--gow2_ssil, ssil_shaders.h): one bounce of light from nearby lit surfaces, opt-in;
-    // it works on XeGTAO's depth pyramid, so it needs Ambient occlusion: XeGTAO.
-    add(choice("Ssil", "Indirect lighting", Tab::Graphics, PG, { "Game's own", "SSIL (experimental)" }, 0,
-               "Light bounced from nearby lit surfaces: walls, floors and lamps brighten what is next to them, with some "
-               "colour bleeding. Most visible in lit interiors and city streets, subtle in open or dark areas. Needs Ambient "
-               "occlusion: On. Experimental: about 1 ms a frame at 4K on an RTX 5090 in our tests, more on slower cards. "
-               "Game's own: the original.", 0), "ssil");
+               "The soft shadowing in corners, creases and where things touch. Default: the game's own, as it shipped. "
+               "Off: none - a little faster.", 0), "ao");
+    // Shagg 26 Nov 14:24 ("I think we should just remove XEGTAO"): XeGTAO (On, 2) is no longer offered - its cost at
+    // high render resolutions became a problem. Store::view turns a saved On / Ultra / CACAO into Default; the indexes
+    // keep their meaning. Indirect lighting (SSIL) ran on XeGTAO's depth pyramid and goes with it.
     // Notes/80 s.16 (Gears2-Native): PCSS for Gears 3's dynamic shadows (--gow2_pcss), Gears 3 only, opt-in.
     add(choice("SoftShadows", "Soft shadows", Tab::Graphics, PG, { "Game's own", "PCSS High (experimental)", "PCSS Ultra (experimental)" }, 0,
                "Contact-hardening soft shadows (PCSS) for the dynamic shadows of characters and moving objects: sharp where a "
@@ -1137,12 +1131,8 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (!kAudioMenuIdsKnown[gi]) return no(not_yet(gi, "the game's slider ids are not found yet"));
     } else if (f == "mute") {
         if (!cap_exe(env, std::string(k_procNames[gi]) + "_mute_unfocused")) return no(not_yet(gi, "needs its next build"));
-    } else if (f == "ao") {   // notes/80: Gears 2 and Gears 3 (s.9); notes/81: Judgment, with the fog anchor its exe sets; Gears 1 (s.14)
-        // job 1272d: the short cvar name is not in gowj.exe as plain text - its description is (Gears 1: the scene-copy anchor's)
-        const char* mark = g == Game::Judgment ? "AO passes that the chain detection does not"
-                         : g == Game::Gears1   ? "has no fog pass to anchor ours"
-                                               : "gow2_ao_quality";
-        if (!cap_exe(env, mark)) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "ao") {   // 26 Nov: Off / Default only (XeGTAO removed) - the game's own [SystemSettings] AmbientOcclusion
+        if (g == Game::Gears1) return no("Gears 1 has no ambient occlusion of its own.");
     } else if (f == "realocclusion") {   // PR #43: Gears 3 and Judgment; GitHub #75: Gears 2 too
         // an older Gears 2 exe without strict queries would only warn - keep the box greyed out for it
         if (g == Game::Gears2 && !cap_exe(env, "gow2_renderer_queries")) return no(not_yet(0, "needs its next build"));
@@ -1409,9 +1399,6 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
         on = linesChoice && !trueLines;
         if (linesChoice && trueLines) { a.ok = false; a.why = "Not needed: this resolution is drawn by the game itself."; return a; }
     }
-    else if (o.id == "Ssil" && s.i("AO") != 2 && s.i("AO") != 3) {                    // SSIL runs on XeGTAO's depth pyramid
-        a.ok = false; a.why = "Needs Ambient occlusion: On."; return a;
-    }
     else if (o.id.compare(0, 12, "PlayerDevice") == 0 && o.id.size() == 13)       // per-player devices, from 2 players (as played)
         on = played_players(g, s) >= 1 && o.id[12] - '0' <= played_players(g, s) + 1;
     else if (o.id == "SplitLayout") on = played_players(g, s) == 1;   // GitHub #136: 2 players only (#443: as played)
@@ -1463,7 +1450,7 @@ std::vector<int> choice_order(const Option& o, size_t count) {
     // 0.2.1: Render resolution lists 1080p in size order; the saved value is still the original index
     if (o.id == "Resolution" && count == 8) ord = { 0, 6, 7, 5, 1, 2, 3 };   // 0.6.6: Match my monitor (4) no longer offered; #436: 768p / 900p by size
     if (o.id == "WindowSize" && count == 7) ord = { 0, 1, 6, 2, 3, 4, 5 };   // GitHub #436: 1366 x 768 by size
-    if (o.id == "AO" && count == 5) ord = { 0, 1, 2 };   // 0.6.7: Off / Default / On (GitHub #406; 0.6.6 had dropped Off)
+    if (o.id == "AO" && count == 5) ord = { 0, 1 };   // 0.6.7: Off is back (GitHub #406); 26 Nov: On (XeGTAO) removed
     if (o.id == "AAMode" && count == 6) ord = { 0, 1, 2, 3, 5 };       // 0.6.6: choice 4 dropped
     return ord;
 }
@@ -1486,25 +1473,11 @@ std::string tooltip_for(const Option& o, Game g, const Availability& a, const En
                "On Vulkan, DLSS is not available and FSR is experimental (\"FSR on Vulkan (experimental)\"); otherwise SMAA is used, "
                "frame generation is AMD FSR only (experimental), "
                "and Reflex / Anti-Lag are off. If something looks wrong, make a problem report and send it to us.";
-    if (o.id == "AO")   // 0.6.7, GitHub #406: Off is back
-        base += "\nOff: no ambient occlusion at all.";
-    if (o.id == "AO" && g == Game::Judgment)   // notes/81
-        base += "\nJudgment: On replaces the game's own AO, which can flicker with DLSS.";
     if (o.id == "DoF" && g == Game::Gears1)   // GitHub #179
         base += "\nGears 1: off turns off the game's blur pass, which the bloom uses too - the glow is softer.";
-    if (o.id == "AO" && g == Game::Gears1)   // notes/80 s.14
-        base += "\nGears 1: the game has no AO of its own - On adds it under the level's lighting, so lit areas keep their light.";
-    if (o.id == "Ssil") {
-        base += "\nWith DLSS, FSR or SMAA T2x it is smoother: each frame's bounce is averaged with the frames before, and "
-                "light can bounce more than once.";
-        if (g == Game::Gears3)
-            base += "\nGears 3 draws its scene in low dynamic range, so the bounce from bright lights is gentler than in the other games.";
-    }
     if (o.id == "SoftShadows")   // notes/80 s.16
         base += "\nUltra's finer shadow maps follow the scene's render size: with DLSS Ultra Performance the scene is drawn at "
                 "720p and Ultra only adds samples; with DLAA or Quality it pays off.";
-    if (o.id == "AO" && g == Game::Gears3)   // notes/80 s.9
-        base += "\nGears 3: most levels have their shading baked in and no real-time AO - On adds a gentle contact shading there and replaces the game's own where a level has it.";
     if (o.id == "AAMode") {   // PS1 345
         std::string gpu = gpu_main(env);
         base += "\nYour graphics card: " + (gpu.empty() ? std::string("not detected") : gpu);
@@ -1781,8 +1754,8 @@ Settings Store::view(Game g, const Environment& env) const {
     // GitHub #443 / #403: 3 or 4 players (2 / 3) are no longer offered - the games stop at their two-profile limit
     if (s.i("Players") > 1) s.set("Players", 1);
     // 0.6.6: Ambient occlusion was Default / On. 0.6.7 (GitHub #406, Shagg 21 Nov): Off (0) is offered again, so a
-    // saved Off stays Off; a saved Ultra or CACAO still becomes On
-    if (s.i("AO") >= 3) s.set("AO", 2);
+    // saved Off stays Off. 26 Nov (Shagg): XeGTAO removed - a saved On / Ultra / CACAO becomes Default (the game's own)
+    if (s.i("AO") >= 2) s.set("AO", 1);
     if ((g == Game::Gears1 || g == Game::Judgment) && !own_show_fps(env) && s.i("FpsMode") == 3) s.set("FpsMode", 0); // PS1 475
     if (g == Game::Gears1 && !gears1_lang(s.i("Lang"))) s.set("Lang", 0);   // a language Gears 1 has no text for
     return s;
@@ -2214,6 +2187,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // PS1 856 (patch 0142): scene resolution, with an upscaler that is really used
     bool perf1080 = false;     // 4K + Performance from the true-1080p base (below)
     int scene_scale = scale;   // the scale the 3D scene is drawn at: lower than `scale` in an upscaling mode
+    (void)scene_scale;   // 26 Nov: only XeGTAO (removed) read it
     {
         static const char* const modes[4] = { "", "--gow2_upscale_mode=quality", "--gow2_upscale_mode=performance", "--gow2_upscale_mode=ultra" };
         int m = s.i("SceneMode");
@@ -2328,29 +2302,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         for (const auto& k : k_speed) if (cap_exe(env, k[0])) a.push_back(k[1]);
         if (!vk && cap_exe(env, "gow2_present_gamma_to_smaa")) a.push_back("--gow2_present_gamma_to_smaa=true");   // D3D12 only
     }
-    // Notes/80: XeGTAO (2 high, 3 ultra); notes/81: CACAO (4); 0 Off goes through the game's own [SystemSettings] below,
-    // 1 changes nothing
-    if (avail("AO") && s.i("AO") >= 2) {
-        {   // 0.6.6: CACAO (4) is dropped - Store::view turns a saved 4 into On, and the launcher never asks for it
-            a.push_back("--gow2_ao=gtao");
-            {
-                a.push_back(s.i("AO") == 3 ? "--gow2_ao_quality=ultra" : "--gow2_ao_quality=high");
-                // Shagg's to-do 1(d) (XeGTAO ~5 ms/frame): High denoises twice (medium); Ultra leaves it to the game's
-                // automatic choice (#204: 2 without DLSS / FSR, by the scene scale with one)
-                // 0.6.6: On = high at half resolution where the build has it (job 2169: half the cost, the game picture
-                // 0.16 / 255 apart on average) - as measured there, with the build's own denoise; otherwise as before
-                // Half resolution only for a scene of 2x or more. XeGTAO runs at the scene's size; at 1x
-                // (720p, 1080p, and the 1x scene of Performance at 1440p / 4K or Ultra performance) its half is 640x360
-                // or 960x540 - smeared, with patches that crawl from frame to frame - and the full-size pass is cheap
-                // there. Those get the full-size High as before 0.6.6.
-                if (s.i("AO") == 2 && cap_exe(env, "gow2_ao_half") && scene_scale >= 2) a.push_back("--gow2_ao_half=true");
-                else if (s.i("AO") == 2) a.push_back("--gow2_ao_denoise=2");
-            }
-        }
-    }
-    // Screen-space indirect lighting, with XeGTAO only (its defaults: strength 1.5, local albedo, temporal and bounces with
-    // an upscaler, the adaptive scale)
-    if (avail("Ssil") && s.i("Ssil") == 1 && avail("AO") && (s.i("AO") == 2 || s.i("AO") == 3)) a.push_back("--gow2_ssil=true");
+    // 26 Nov (Shagg): XeGTAO (notes/80) and SSIL are no longer turned on by the launcher - Ambient occlusion is the game's
+    // own (Default) or none (Off, through [SystemSettings] below); the exes keep their switches for tests
     // Notes/80 s.16: PCSS presets (Gears 3)
     if (avail("SoftShadows") && s.i("SoftShadows") >= 1) a.push_back(s.i("SoftShadows") == 2 ? "--gow2_pcss=ultra" : "--gow2_pcss=high");
     // PS1 858: 16x anisotropic
@@ -2452,7 +2405,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             }
         }
         // Notes/80; notes/81: Judgment's own AO goes whenever ours is on - ours is added, not swapped in
-        if (avail("AO") && g != Game::Gears1 && (s.i("AO") == 0 || (g == Game::Judgment && s.i("AO") >= 2)))  // Gears 1 has none
+        if (avail("AO") && g != Game::Gears1 && s.i("AO") == 0)  // Gears 1 has none
             ini.push_back(ei + "|SystemSettings|AmbientOcclusion=False");
         if (avail("Fov") && s.i("Fov") != 100) {
             std::string k = fmt_double(static_cast<double>(s.i("Fov")) / 100);

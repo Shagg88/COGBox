@@ -1674,3 +1674,6 @@ The moving shadows of characters and objects. Off: none at all - a large frame-r
 # to-do list 25 Nov: About > Discord community
 Discord community = Discord 커뮤니티
 The COGBox Discord: people to play with, help and news. Opens in your web browser. = COGBox Discord: 함께 플레이할 사람, 도움말, 소식. 웹 브라우저에서 열립니다.
+# 26 Nov: Ambient occlusion without XeGTAO
+The soft shadowing in corners, creases and where things touch. Default: the game's own, as it shipped. Off: none - a little faster. = 모서리, 주름, 물체가 맞닿는 곳의 부드러운 음영. 기본값: 출시 때 그대로의 게임 자체 음영. 끔: 없음 - 조금 더 빠릅니다.
+Gears 1 has no ambient occlusion of its own. = Gears 1에는 자체 앰비언트 오클루전이 없습니다.

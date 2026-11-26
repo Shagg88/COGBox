@@ -1672,3 +1672,6 @@ The moving shadows of characters and objects. Off: none at all - a large frame-r
 # to-do list 25 Nov: About > Discord community
 Discord community = Communauté Discord
 The COGBox Discord: people to play with, help and news. Opens in your web browser. = Le Discord de COGBox : des joueurs avec qui jouer, de l'aide et des nouvelles. S'ouvre dans le navigateur.
+# 26 Nov: Ambient occlusion without XeGTAO
+The soft shadowing in corners, creases and where things touch. Default: the game's own, as it shipped. Off: none - a little faster. = L'ombrage doux dans les coins, les plis et là où les objets se touchent. Par défaut : celui du jeu, d'origine. Non : aucun - un peu plus rapide.
+Gears 1 has no ambient occlusion of its own. = Gears 1 n'a pas d'occlusion ambiante propre.
