@@ -336,7 +336,15 @@ static std::string prepared_key(App &a, int g)
 {
     const std::string fp = report_graphics_fingerprint();
     if (fp.empty()) return std::string();
-    return std::string(gs::runs_vulkan(a.cur[g], a.env[g]) ? "vulkan: " : "d3d12: ") + fp;
+    std::string key = std::string(gs::runs_vulkan(a.cur[g], a.env[g]) ? "vulkan: " : "d3d12: ") + fp;
+    // to-do list 25 Nov (Deck): under Wine / Proton the compatibility stack builds the pipelines too (vkd3d-proton, its
+    // cache) - a new Wine or Proton version says "prepare again" once; the caches themselves are never removed. (Not on a
+    // Mac: CrossOver's version is not part of the key.) An unknown version keeps the key as before.
+    if (a.proton.wine && a.proton.hostSystem != "Darwin") {
+        if (!a.proton.wineVersion.empty()) key += "|wine=" + a.proton.wineVersion;
+        if (!a.proton.protonVersion.empty()) key += "|proton=" + a.proton.protonVersion;
+    }
+    return key;
 }
 
 void play_start(App &a, int g, bool prepare)
@@ -615,6 +623,7 @@ void play_start(App &a, int g, bool prepare)
     a.run.prepare = prepare;
     a.run.logLevel = logLevel;
     a.run.autoWineDx = !prepare && a.env[g].wine && !a.env[g].mac && a.cur[g].i("Api") == 0 && a.cur[g].i("WineApi") == 0;   // 0.6.8 (#443)
+    a.run.joinCode = prepare ? std::string() : joinCode;
     if (prepare) return;   // job 641: the launcher stays up and shows the progress
     a.ini.seti("LastPlayed", d.key, a.run.started);
     a.ini.save();
@@ -737,7 +746,18 @@ void play_poll(App &a)
     // exit code 3 (the October Steam Deck failure, GitHub #15) - this game moves to Vulkan (remembered) and starts again
     // (review r2380: exit code 3 is also abort() / terminate - a crash that wrote a dump is a crash, not a renderer that couldn't start)
     const bool dumped = a.run.crashDump && a.run.crashDump->state == CrashDumpStatus::kWritten;
-    if (a.run.autoWineDx && known && code == 3 && secs < 30 && !dumped && a.cur[g].i("WineApi") == 0) {
+    // to-do list 25 Nov (Deck): exit code 3 is also any early abort - a game whose renderer already drew frames (its
+    // 300-frame summary line is in the log) did start on DirectX 12, so it is not moved to Vulkan for that; the crash keeps
+    // its own diagnostics. The Join of the first start (if any) goes with the retry.
+    bool drew = false;
+    if (a.run.autoWineDx && known && code == 3 && secs < 30 && !dumped) {
+        std::string glog;
+        drew = read_file(join(a.run.logDir, d.logName), glog, 64u << 20) && glog.find("gow2_renderer: frames ") != std::string::npos;
+        if (drew)
+            append_line(join(a.run.logDir, "args.txt"), "launcher: exit code 3 after the renderer drew frames - DirectX 12 did start; "
+                                                        "kept (not moved to Vulkan)");
+    }
+    if (a.run.autoWineDx && known && code == 3 && secs < 30 && !dumped && !drew && a.cur[g].i("WineApi") == 0) {
         a.cur[g].set("WineApi", 1);
         a.dirty[g] = true;
         settings_save(a, g);
@@ -746,10 +766,13 @@ void play_poll(App &a)
         set_message(a, std::string(d.name) + ": DirectX 12 closed as the game started on this machine - COGBox switched this game "
                        "to Vulkan and started it again. You can change it in Graphics > Graphics API on Proton / Wine.", false);
         a.run.autoWineDx = false;
+        a.joinLobby[g] = a.run.joinCode;   // to-do list 25 Nov: the retry joins the same lobby (play_start takes it again)
+        a.run.joinCode.clear();
         play_start(a, g);
         return;
     }
     a.run.autoWineDx = false;
+    a.run.joinCode.clear();
     // docs/logging.md: Everything is for one play (it is slow and writes a lot) - back to Detailed for every game
     if (a.run.logLevel == 2) {
         for (int k = 0; k < G_COUNT; k++) if (a.cur[k].i("LogLevel") == 2) { a.cur[k].set("LogLevel", 1); a.dirty[k] = true; }
