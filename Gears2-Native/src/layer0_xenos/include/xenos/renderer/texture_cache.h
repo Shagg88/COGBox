@@ -361,6 +361,7 @@ class TextureCache {
   bool preloading_ = false;     // 23 Nov: inside Preload (no load-budget hold-back)
   uint64_t preload_hits_ = 0;
   double frame_load_ms_ = 0.0;      // 23 Nov: time spent loading new textures this frame (load budget)
+  uint64_t budget_frame_ = ~0ull;  // b2397c: the frame frame_load_ms_ counts (Bind starts it again on a new frame)
   uint32_t deferred_this_frame_ = 0;  // new textures held back this frame
   uint64_t deferred_total_ = 0;
   uint64_t pack_reads_ = 0, pack_reuses_ = 0, pack_freed_ = 0, pack_logged_reads_ = ~0ull, pack_logged_reuses_ = ~0ull;

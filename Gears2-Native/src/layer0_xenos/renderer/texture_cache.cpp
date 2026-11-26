@@ -781,6 +781,9 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
   PhaseScope bind_time(stats_.bind_ms);  // 0.4.5 texture-time research
   uint32_t stand_ins = 0;
   last_scaled_mask_ = 0;
+  // b2397c (gn_tests): the texture-load budget is per frame - a Bind of a new frame starts it again even when EndFrame
+  // was not called in between (the tests never call it, so one big load held back every later new texture)
+  if (frame != budget_frame_) { frame_load_ms_ = 0.0; budget_frame_ = frame; }
   const uint64_t epoch = watch_.Epoch();
   if (epoch != last_bind_epoch_) {  // patch 0137
     ++stats_.epoch_changes;
