@@ -159,7 +159,7 @@ bool g_audioOk = false;        // 0.6.2: the device opened once (g_stream is clo
 SDL_Mutex *g_lock = nullptr;
 SDL_Condition *g_wake = nullptr;
 SDL_Thread *g_reader = nullptr;
-bool g_initTried = false, g_quit = false;
+bool g_quit = false;
 Track *g_cur = nullptr, *g_old = nullptr;
 float g_gainCur = 0, g_gainOld = 0, g_volume = 0.42f;
 bool g_enabled = true, g_paused = false;
@@ -228,19 +228,31 @@ int SDLCALL reader(void *)
     return 0;
 }
 
+// to-do list 25 Nov (P2): 0.6.9 tried once - a first start with no playback device (headphones plugged in later, a remote
+// session) meant no music until COGBox was restarted, and a reader thread that failed to start still counted as ready.
+// Now "ready" = the reader runs (tried again every 2 s); the device itself is opened by music_update, which already
+// retries every 2 s and closes it while silent.
 bool music_init()
 {
-    if (g_initTried) return g_audioOk;
-    g_initTried = true;
+    if (g_audioOk) return true;
+    static Uint64 nextAttempt = 0;
+    const Uint64 now = SDL_GetTicks();
+    if (now < nextAttempt) return false;
+    nextAttempt = now + 2000;
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
+    g_quit = false;
     g_lock = SDL_CreateMutex();
     g_wake = SDL_CreateCondition();
-    SDL_AudioSpec spec{ SDL_AUDIO_S16, 2, kRate };
-    g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, nullptr);
-    if (!g_stream) return false;
+    if (g_lock && g_wake) g_reader = SDL_CreateThread(reader, "music", nullptr);
+    if (!g_reader) {
+        if (g_wake) SDL_DestroyCondition(g_wake);
+        if (g_lock) SDL_DestroyMutex(g_lock);
+        g_wake = nullptr;
+        g_lock = nullptr;
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        return false;
+    }
     g_audioOk = true;
-    g_reader = SDL_CreateThread(reader, "music", nullptr);
-    SDL_ResumeAudioStreamDevice(g_stream);
     return true;
 }
 
@@ -356,6 +368,8 @@ void music_stop()
     if (g_lock) SDL_DestroyMutex(g_lock);
     g_wake = nullptr;
     g_lock = nullptr;
+    if (g_audioOk) SDL_QuitSubSystem(SDL_INIT_AUDIO);   // (music_init's reference)
+    g_audioOk = false;
 }
 
 // GitHub #425: the AUDIO tab's Output device list - SDL's playback devices by name, the names the game's own SDL lists

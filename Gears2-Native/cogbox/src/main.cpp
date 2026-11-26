@@ -117,7 +117,14 @@ static bool zip_folder_to(const std::string &dir, const std::string &zipPath, st
         stack.pop_back();
         WIN32_FIND_DATAW fd;
         HANDLE f = FindFirstFileW(widen(join(join(dir, rel), "*")).c_str(), &fd);
-        if (f == INVALID_HANDLE_VALUE) continue;
+        if (f == INVALID_HANDLE_VALUE) {
+            // to-do list 25 Nov (P0): a folder that can't be listed made a "successful" backup without its saves
+            const DWORD e = GetLastError();
+            if (e == ERROR_FILE_NOT_FOUND) continue;   // nothing in it
+            ok = false;
+            err = "couldn't list " + (rel.empty() ? std::string("the saves folder") : rel) + " (Windows error " + std::to_string(e) + ")";
+            break;
+        }
         do {
             std::string n = narrow(fd.cFileName);
             if (n == "." || n == "..") continue;
@@ -131,6 +138,13 @@ static bool zip_folder_to(const std::string &dir, const std::string &zipPath, st
             ok = mz_zip_writer_add_mem(&z, zn.c_str(), data.data(), data.size(), MZ_DEFAULT_COMPRESSION) != 0;
             if (ok) files++;
         } while (ok && FindNextFileW(f, &fd));
+        if (ok) {   // to-do list 25 Nov (P0): FindNextFileW also stops on a read error - only "no more files" is the end
+            const DWORD e = GetLastError();
+            if (e != ERROR_NO_MORE_FILES) {
+                ok = false;
+                err = "couldn't list all of " + (rel.empty() ? std::string("the saves folder") : rel) + " (Windows error " + std::to_string(e) + ")";
+            }
+        }
         FindClose(f);
     }
     if (ok) ok = mz_zip_writer_finalize_archive(&z) != 0;
