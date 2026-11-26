@@ -55,15 +55,25 @@ class FrameLimiter {
 
  private:
 #ifdef _WIN32
-  struct Timer { HANDLE h = nullptr; bool high_res = false; };
+  // to-do list 25 Nov (maintenance): the thread's timer is closed when the thread ends (0.6.9 kept one handle per thread
+  // that ever waited, for the rest of the process)
+  struct Timer {
+    HANDLE h = nullptr;
+    bool high_res = false;
+    Timer() {
+      constexpr DWORD kAccess = TIMER_MODIFY_STATE | SYNCHRONIZE;
+      h = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, kAccess);
+      high_res = h != nullptr;
+      if (!h) h = CreateWaitableTimerExW(nullptr, nullptr, 0, kAccess);
+    }
+    ~Timer() {
+      if (h) CloseHandle(h);
+    }
+    Timer(const Timer&) = delete;
+    Timer& operator=(const Timer&) = delete;
+  };
   static Timer& ThreadTimer() {
-    static thread_local Timer t = [] {
-      Timer r;
-      r.h = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
-      r.high_res = r.h != nullptr;
-      if (!r.h) r.h = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
-      return r;
-    }();
+    static thread_local Timer t;
     return t;
   }
   static bool HighResTimer() { return ThreadTimer().high_res; }
@@ -71,15 +81,18 @@ class FrameLimiter {
   static bool HighResTimer() { return false; }
 #endif
   static void SleepFor(std::chrono::steady_clock::duration d) {
+    const auto deadline = std::chrono::steady_clock::now() + d;
 #ifdef _WIN32
     const HANDLE timer = ThreadTimer().h;
     if (timer) {
       LARGE_INTEGER due;
-      due.QuadPart = -int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count() / 100);  // relative, 100 ns
-      if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) { WaitForSingleObject(timer, INFINITE); return; }
+      // relative, 100 ns units (at least 1: 0 would be an absolute time)
+      due.QuadPart = -(std::max)(int64_t(1), int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count() / 100));
+      // to-do list 25 Nov: a failed wait falls back to sleeping the rest (0.6.9 returned at once - no pacing that frame)
+      if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) && WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0) return;
     }
 #endif
-    std::this_thread::sleep_for(d);
+    std::this_thread::sleep_until(deadline);
   }
   std::chrono::steady_clock::time_point next_{};
   double fps_ = 0.0;
