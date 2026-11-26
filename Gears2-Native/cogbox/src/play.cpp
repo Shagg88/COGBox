@@ -688,7 +688,13 @@ void play_poll(App &a)
         a.run.prepare = false;
         std::string prog;
         read_file(join(game_shader_dir(g), "prepare-progress.txt"), prog, 4096);
-        const bool done = prog.find(" done ") != std::string::npos;
+        // GitHub #443: " deferred " = finished with a few pipelines still in the graphics driver (built on the next play);
+        // the 5th field says how many. Both count as prepared.
+        unsigned long long pDone = 0, pTotal = 0, pSecs = 0, pLeft = 0;
+        char pState[32] = {};
+        sscanf(prog.c_str(), "%llu %llu %31s %llu %llu", &pDone, &pTotal, pState, &pSecs, &pLeft);
+        const bool deferred = !strcmp(pState, "deferred");
+        const bool done = !strcmp(pState, "done") || deferred;
         append_line(join(a.run.logDir, "args.txt"), "launcher: prepare all shaders ended after " + std::to_string(secs) + " s, exit code " +
                                                         (known ? hex32(code) : std::string("unknown")) + ", progress " + prog);
         const bool thenPlay = a.prepThenPlay[g];
@@ -697,13 +703,22 @@ void play_poll(App &a)
             const std::string fp = prepared_key(a, g);
             if (!fp.empty()) write_file(join(game_shader_dir(g), "prepared-for.txt"), fp);
         }
+        if (done && deferred && known && code == 0)
+            append_line(join(a.run.logDir, "args.txt"), "launcher: prepared, " + std::to_string(pLeft) +
+                                                            " pipeline(s) left in the graphics driver - built on the next play (GitHub #443)");
         if (done && known && code == 0 && thenPlay) {   // 0.6.5: asked at Play - the game starts now
             refresh_games(a, false);
             a.coldPrepOk[g] = true;
             play_start(a, g);
             return;
         }
-        if (done && known && code == 0)
+        if (done && deferred && known && code == 0)
+            ask(a, "info", g, "Shaders prepared",
+                trf("{1}'s shaders are ready ({2} min {3} s), except {4} that the graphics driver was still building. They "
+                    "finish in the background the first time you play, which can cause a short stutter once. Do this again "
+                    "after a graphics driver update or a new COGBox release.",
+                    { d.name, std::to_string(secs / 60), std::to_string(secs % 60), std::to_string(pLeft) }), { "OK" });
+        else if (done && known && code == 0)
             ask(a, "info", g, "Shaders prepared",
                 std::string(d.name) + "'s shaders are ready (" + std::to_string(secs / 60) + " min " + std::to_string(secs % 60) +
                 " s). Chapters will now start without building them. Do this again after a graphics driver update or a new "

@@ -683,7 +683,7 @@ static void prepare_section(App &a, int g)
             sscanf(prog.c_str(), "%llu %llu %31s %llu", (unsigned long long *)&done, (unsigned long long *)&total, state, (unsigned long long *)&secs);
         const float f = total ? std::min(1.0f, float(double(done) / double(total))) : 0.0f;
         const std::string what = !strcmp(state, "reading") ? "reading the game's packages and building"
-                                 : !strcmp(state, "saving") ? "saving" : !strcmp(state, "done") ? "done" : "building";
+                                 : !strcmp(state, "saving") ? "saving" : (!strcmp(state, "done") || !strcmp(state, "deferred")) ? "done" : "building";
         char line[200];
         snprintf(line, sizeof line, "%s - %llu of %llu (%d%%), %llu min %02llu s", what.c_str(), (unsigned long long)done,
                  (unsigned long long)total, int(f * 100.0f), (unsigned long long)(secs / 60), (unsigned long long)(secs % 60));

@@ -12941,9 +12941,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: prepare all: {} pipeline(s) still in the graphics driver after 30 s without progress - "
                   "finishing now; they are built in the background on the next play (GitHub #443)", left);
     prepare_last_made_ = made;
-    auto write = [&](uint64_t done, const char* state) {
+    // "<done> <total> <state> <seconds>[ <pipelines left>]" - the launcher reads it (page.cpp's bar, play.cpp's result)
+    auto write = [&](uint64_t done, const char* state, uint64_t still_left = 0) {
       std::ofstream f(cache_->Dir() / "prepare-progress.txt", std::ios::trunc);
-      f << done << ' ' << total << ' ' << state << ' ' << uint64_t(MsSince(prepare_t0_) / 1000.0) << '\n';
+      f << done << ' ' << total << ' ' << state << ' ' << uint64_t(MsSince(prepare_t0_) / 1000.0);
+      if (still_left) f << ' ' << still_left;
+      f << '\n';
     };
     if (now - prepare_written_ >= std::chrono::milliseconds(500)) {
       write(std::min(made, total), reading ? "reading" : "building");
@@ -12958,7 +12961,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                 "driver ({:.0f} ms driver time in all); library saved",
                 made, total, rcp_n_.queued, rcp_n_.known, rcp_n_.failed, rcp_waiting_.size(), MsSince(prepare_t0_) / 1000.0,
                 prepare_files_.load(), bs.pipelines_built_async, bs.pipeline_async_ms);
-    write(total, "done");
+    // GitHub #443 (TODO 25 Nov): finishing with a few pipelines still in the driver is not "done" - those few are built
+    // on the next play and can hitch there once. "deferred" + how many, so the launcher says so instead of promising
+    // chapters without any building.
+    if (left)
+      write(std::min(made, total), "deferred", left);
+    else
+      write(total, "done");
     std::fflush(nullptr);
     std::_Exit(0);  // like prepare_only: nothing of the process needs a clean shutdown
   }
