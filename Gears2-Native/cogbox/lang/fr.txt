@@ -1647,3 +1647,4 @@ The saves could not be put in place, and some files could not be moved back (is 
 and the imported copies are in = et les copies importées sont dans
 , both in the saves folder. = , tous deux dans le dossier des sauvegardes.
 the zip could not be read to the end (its fingerprint could not be made) = le zip n'a pas pu être lu jusqu'au bout (son empreinte n'a pas pu être calculée)
+Steam Deck / Steam Controller = Steam Deck / Steam Controller

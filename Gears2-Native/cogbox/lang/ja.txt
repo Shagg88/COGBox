@@ -1649,3 +1649,4 @@ The saves could not be put in place, and some files could not be moved back (is 
 and the imported copies are in = 、インポートしたコピーの場所:
 , both in the saves folder. = (どちらもセーブフォルダー内)。
 the zip could not be read to the end (its fingerprint could not be made) = zip を最後まで読み込めませんでした (フィンガープリントを作成できませんでした)
+Steam Deck / Steam Controller = Steam Deck / Steam コントローラー
