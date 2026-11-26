@@ -833,8 +833,7 @@ class VulkanBackend final : public Backend {
           if (pending) { ++stats_.pipelines_pending_draws; *pending = true; }
           return 0;
         }
-        while (!p.ready.load(std::memory_order_acquire)) std::this_thread::yield();
-        return p.failed.load() ? 0 : handle;
+        return WaitPipelineResult(p, -1.0) ? handle : 0;  // to-do list 25 Nov: sleeps (was a yield loop)
       }
     }
     ++pipeline_misses_;
@@ -924,12 +923,7 @@ class VulkanBackend final : public Backend {
           job_cv_.notify_one();
         }
       }
-      const auto t0 = std::chrono::steady_clock::now();
-      while (!p.ready.load(std::memory_order_acquire)) {
-        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= max_ms) return false;
-        std::this_thread::yield();
-      }
-      return !p.failed.load();
+      return WaitPipelineResult(p, max_ms);   // to-do list 25 Nov: sleeps until ready or max_ms (was a yield loop)
     }
     return false;
   }
@@ -1217,9 +1211,14 @@ class VulkanBackend final : public Backend {
     if (schg) dirty_samplers_ = true;
     if (!vchg && !schg) ++stats_.texture_tables_reused;
   }
+  uint64_t TextureLoadDrops() const override { return texture_load_drops_; }
   void UploadTexture(TextureHandle h, uint32_t mip, uint32_t layer, const void* data, uint32_t row_bytes, uint32_t rows,
                      uint32_t slices) override {
-    if (!Valid(h) || !Record() || !data) return;
+    if (!Valid(h) || !data) return;
+    // to-do list 25 Nov (Deck / Vulkan): a valid upload that can't be recorded now (or, below, finds the upload ring full)
+    // is dropped for this time only - counted, as D3D12 counts its drops, so the texture cache loads it again later
+    // instead of keeping a half-filled texture (texture_cache.cpp FailLoad, #311)
+    if (!Record()) { ++texture_load_drops_; return; }
     Texture& t = textures_[h];
     const FormatInfo fi = Info(t.desc.format);
     if (mip >= std::max(1u, t.desc.mips)) { ++stats_.texture_uploads_refused; LogUploadRefusal(t, mip, layer, row_bytes, 0, rows, "mip"); return; }
@@ -1240,7 +1239,7 @@ class VulkanBackend final : public Backend {
     if (row_bytes < tight) LogUploadRefusal(t, mip, layer, row_bytes, tight, src_rows, "short rows (copied, not refused)");
     const uint64_t size = uint64_t(tight) * rows * slices;
     uint64_t at = 0;
-    if (!RingAlloc(size, std::max(16u, fi.block_bytes), at)) { LogUploadRefusal(t, mip, layer, row_bytes, tight, src_rows, "upload ring"); return; }
+    if (!RingAlloc(size, std::max(16u, fi.block_bytes), at)) { ++texture_load_drops_; LogUploadRefusal(t, mip, layer, row_bytes, tight, src_rows, "upload ring"); return; }
     const uint8_t* src = static_cast<const uint8_t*>(data);
     const uint32_t copy = std::min(row_bytes, tight);
     for (uint32_t s = 0; s < slices; ++s)
@@ -2308,7 +2307,7 @@ class VulkanBackend final : public Backend {
         if (rc == VK_SUCCESS && cached) {
           gpl_cache_hits_.fetch_add(1);
           p.pipeline = cached;
-          p.ready.store(true, std::memory_order_release);
+          PublishPipelineReady(p);
           return;
         }
         if (cached) vk_.vkDestroyPipeline(device_, cached, nullptr);
@@ -2329,7 +2328,7 @@ class VulkanBackend final : public Backend {
         p.dyn.stencil_back = ds.back;
         p.linked = true;
         p.pipeline = linked;
-        p.ready.store(true, std::memory_order_release);
+        PublishPipelineReady(p);
         if (cache_control_ && pipeline_cache_vk_ && !workers_.empty()) {  // 0.6.5: the optimised one for the next start, after live work
           PipelineJob fill = job;
           fill.cache_fill = true;
@@ -2366,7 +2365,7 @@ class VulkanBackend final : public Backend {
       REXLOG_ERROR("gow2_renderer: Vulkan: {} (vs {} ps {} gs {} topology {} targets {} depth {})", VkErr("vkCreateGraphicsPipelines", r),
                    d.vs, d.ps, d.gs, uint32_t(d.topology), d.color_count, uint32_t(d.depth_format));
     }
-    p.ready.store(true, std::memory_order_release);
+    PublishPipelineReady(p);
   }
   // ---- 0.6.2: graphics pipeline libraries (BackendOptions::vk_pipeline_libraries) ----
   // One library per key, built once: the first asker builds it (outside the lock), the others wait for it.
@@ -4562,6 +4561,7 @@ class VulkanBackend final : public Backend {
   std::deque<Deferred> deferred_;
   std::vector<const char*> not_done_;
   BackendStats stats_;
+  uint64_t texture_load_drops_ = 0;  // to-do list 25 Nov: see TextureLoadDrops (UploadTexture)
   // Stage V2.
   struct IndexBuffer { bool live = false; Buffer buffer; };
   struct DescriptorPool { VkDescriptorPool pool = VK_NULL_HANDLE; uint64_t fence = 0; };
@@ -4724,6 +4724,30 @@ class VulkanBackend final : public Backend {
   size_t worker_count_ = 1;
   uint64_t jobs_busy_ = 0;
   std::mutex job_mutex_;
+  // to-do list 25 Nov (Proton / Deck CPU): a pipeline's ready flag is published under this mutex and waiters sleep on the
+  // condition (the bounded waits spun on yield, competing with the worker building the pipeline on a small CPU). One
+  // condition for all pipelines: an unrelated completion wakes a waiter, whose predicate checks its own pipeline. Never
+  // held around a driver call.
+  std::mutex pipeline_done_mutex_;
+  std::condition_variable pipeline_done_cv_;
+  void PublishPipelineReady(Pipeline& p) {
+    {
+      std::lock_guard<std::mutex> lock(pipeline_done_mutex_);
+      p.ready.store(true, std::memory_order_release);
+    }
+    pipeline_done_cv_.notify_all();
+  }
+  // max_ms < 0: until it is ready. False when not ready by then (or it failed).
+  bool WaitPipelineResult(Pipeline& p, double max_ms) {
+    if (!p.ready.load(std::memory_order_acquire)) {
+      std::unique_lock<std::mutex> lock(pipeline_done_mutex_);
+      auto done = [&] { return p.ready.load(std::memory_order_acquire); };
+      if (max_ms < 0.0) pipeline_done_cv_.wait(lock, done);
+      else if (!pipeline_done_cv_.wait_until(lock, std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(max_ms), done))
+        return false;
+    }
+    return !p.failed.load();
+  }
   std::condition_variable job_cv_;
   bool stop_workers_ = false;
   std::atomic<uint64_t> built_async_{0}, async_us_{0}, async_bytes_{0}, async_max_us_{0};

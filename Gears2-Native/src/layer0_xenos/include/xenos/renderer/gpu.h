@@ -732,7 +732,7 @@ class Backend {
   }
   // 0.6.2 (GitHub #311): a running total of texture-load operations the backend dropped (see BackendStats::tex_drop_*).
   // The texture cache reads it around a load: a load during which it grew did not complete, so its texture is not
-  // marked loaded. Backends that never drop silently (Vulkan) return 0.
+  // marked loaded. Vulkan counts its dropped uploads too since the 25 Nov to-do list (it returned 0).
   virtual uint64_t TextureLoadDrops() const { return 0; }
   // 0.6.2 (#311): gives a texture zero contents when its memory may hold another texture's bytes (D3D12: a placed
   // texture in a recycled, not-zeroed heap range; `force` also for a fresh range). True when a clear was recorded.

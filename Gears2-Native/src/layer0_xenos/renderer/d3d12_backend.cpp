@@ -1991,8 +1991,7 @@ class D3D12Backend final : public Backend {
           }
           return 0;
         }
-        while (!p.ready.load(std::memory_order_acquire)) std::this_thread::yield();  // a sync user of a pending one
-        return p.failed.load() ? 0 : handle;
+        return WaitPipelineResult(p, -1.0) ? handle : 0;  // a sync user of a pending one (to-do list 25 Nov: sleeps, was a yield loop)
       }
     }
     ++pipeline_misses_;  // patch 0058: new to this run
@@ -4909,7 +4908,7 @@ class D3D12Backend final : public Backend {
           SUCCEEDED(pipeline_library_->LoadGraphicsPipeline(job->library_name.c_str(), &job->desc, IID_PPV_ARGS(&pso)))) {
         p.pso = pso;
         loaded_async_.fetch_add(1, std::memory_order_relaxed);
-        p.ready.store(true, std::memory_order_release);
+        PublishPipelineReady(p);
         continue;
       }
       const auto t0 = std::chrono::steady_clock::now();
@@ -4941,7 +4940,7 @@ class D3D12Backend final : public Backend {
         p.failed.store(true);
         REXLOG_ERROR("gow2_renderer: {} (asynchronous)", Hr("CreateGraphicsPipelineState", hr));
       }
-      p.ready.store(true, std::memory_order_release);
+      PublishPipelineReady(p);
     }
   }
   void StopPipelineWorkers() {
@@ -5226,12 +5225,7 @@ class D3D12Backend final : public Backend {
       if (!(desc == d) || !handle) continue;
       Pipeline& p = pipelines_[handle];
       if (!pipeline_backlog_) PromoteBacklogJob(handle, p);
-      const auto t0 = std::chrono::steady_clock::now();
-      while (!p.ready.load(std::memory_order_acquire)) {
-        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= max_ms) return false;
-        std::this_thread::yield();
-      }
-      return !p.failed.load();
+      return WaitPipelineResult(p, max_ms);   // to-do list 25 Nov: sleeps until ready or max_ms (was a yield loop)
     }
     return false;
   }
@@ -5321,6 +5315,30 @@ class D3D12Backend final : public Backend {
     return warm_jobs_.size() + warm_busy_;
   }
   std::mutex job_mutex_;
+  // to-do list 25 Nov (Proton / Deck CPU): a pipeline's ready flag is published under this mutex and waiters sleep on the
+  // condition (the bounded waits spun on yield, competing with the worker building the pipeline on a small CPU). One
+  // condition for all pipelines: an unrelated completion wakes a waiter, whose predicate checks its own pipeline. Never
+  // held around a driver call.
+  std::mutex pipeline_done_mutex_;
+  std::condition_variable pipeline_done_cv_;
+  void PublishPipelineReady(Pipeline& p) {
+    {
+      std::lock_guard<std::mutex> lock(pipeline_done_mutex_);
+      p.ready.store(true, std::memory_order_release);
+    }
+    pipeline_done_cv_.notify_all();
+  }
+  // max_ms < 0: until it is ready. False when not ready by then (or it failed).
+  bool WaitPipelineResult(Pipeline& p, double max_ms) {
+    if (!p.ready.load(std::memory_order_acquire)) {
+      std::unique_lock<std::mutex> lock(pipeline_done_mutex_);
+      auto done = [&] { return p.ready.load(std::memory_order_acquire); };
+      if (max_ms < 0.0) pipeline_done_cv_.wait(lock, done);
+      else if (!pipeline_done_cv_.wait_until(lock, std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(max_ms), done))
+        return false;
+    }
+    return !p.failed.load();
+  }
   std::condition_variable job_cv_;
   bool stop_workers_ = false;
   std::unordered_map<uint64_t, std::vector<std::pair<GraphicsPipelineDesc, PipelineHandle>>> pipeline_cache_;
