@@ -2776,7 +2776,20 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // frames (before frame generation), its mean / max and the frames over 3x the running average and over 25 ms.
     uint64_t intervals = 0, hitches = 0;
     double interval_sum_ms = 0, interval_max_ms = 0;
+    // to-do list 25 Nov (#490: a 33 or 47 ms frame at 60 fps passed the 3x / 25 ms test unseen): the window's intervals,
+    // for p95 / p99 and the frames over 1.5x and 2.5x the window's median (the frame-rate the game holds)
+    std::vector<float> interval_ms;
   };
+  // "p95 a ms p99 b ms, over 1.5x c, over 2.5x d" for a window's intervals (empty: "")
+  static std::string IntervalSpread(std::vector<float>& v) {
+    if (v.size() < 8) return std::string();
+    std::sort(v.begin(), v.end());
+    const auto at = [&](double q) { return v[std::min(v.size() - 1, size_t(q * double(v.size() - 1) + 0.5))]; };
+    const float med = at(0.5);
+    size_t over15 = 0, over25 = 0;
+    for (float x : v) over15 += x > 1.5f * med, over25 += x > 2.5f * med;
+    return std::format(", p95 {:.2f} ms p99 {:.2f} ms, over 1.5x the median {}, over 2.5x {}", at(0.95), at(0.99), over15, over25);
+  }
   std::chrono::steady_clock::time_point last_swap_time_{};
   double swap_interval_avg_ms_ = 0;  // running average (1/32 weight) for the hitch test
   void RequestDisplay(const RegisterFile& regs, uint32_t fb_phys, uint32_t fb_width, uint32_t fb_height) {
@@ -2790,6 +2803,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         ds.interval_sum_ms += dt;
         ds.interval_max_ms = std::max(ds.interval_max_ms, dt);
         if (swap_interval_avg_ms_ > 0 && dt > 25.0 && dt > 3.0 * swap_interval_avg_ms_) ++ds.hitches;
+        if (ds.interval_ms.size() < 4096) ds.interval_ms.push_back(float(dt));
         swap_interval_avg_ms_ = swap_interval_avg_ms_ > 0 ? swap_interval_avg_ms_ + (dt - swap_interval_avg_ms_) / 32.0 : dt;
       }
       last_swap_time_ = swap_now;
@@ -4209,11 +4223,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const OursStats& o = ours_stats_;
       REXLOG_INFO("gow2_present: ours frames {}-{}: swaps {} | presented {} | refresh failed {} | gamma pass not run {} "
                   "| frame images delivered {} | no matching front-buffer copy {} | unpack passes left out so far: SMAA {}, "
-                  "presenter {} | game frame interval mean {:.2f} ms max {:.1f} ms, hitches {} (over 3x the average and 25 ms)",
+                  "presenter {} | game frame interval mean {:.2f} ms max {:.1f} ms, hitches {} (over 3x the average and 25 ms){}",
                   frame_ + 1 - uint64_t(log_every_), frame_, display_stats_.swaps, o.presented, o.refresh_failed,
                   o.not_presented, o.images, display_stats_.no_source, smaa_unpacks_skipped_, present_folds_,
                   display_stats_.intervals ? display_stats_.interval_sum_ms / double(display_stats_.intervals) : 0.0,
-                  display_stats_.interval_max_ms, display_stats_.hitches);
+                  display_stats_.interval_max_ms, display_stats_.hitches, IntervalSpread(display_stats_.interval_ms));
       ours_stats_ = {};
       display_stats_ = {};
       present_stats_ = {};

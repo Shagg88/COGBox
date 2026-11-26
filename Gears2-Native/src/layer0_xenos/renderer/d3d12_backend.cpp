@@ -1665,8 +1665,19 @@ class D3D12Backend final : public Backend {
       hr = device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, initial, clear_ptr, IID_PPV_ARGS(&t.resource));
     }
     if (FAILED(hr)) {
-      REXLOG_ERROR("gow2_renderer: {} ({}x{} format {})", Hr("CreateCommittedResource(texture)", hr), desc.width,
-                   desc.height, uint32_t(desc.format));
+      // to-do list 25 Nov (#473: 470 of these lines, the same 2560x4096 request again and again): the first 8 failures and
+      // then one in 64 are logged in full - with the video memory in use and the budget, the placed heaps' live bytes and
+      // the usage - and the rest counted (shown with the next one logged)
+      ++tex_create_failures_;
+      if (tex_create_failures_ <= 8 || (tex_create_failures_ % 64) == 0) {
+        uint64_t used = 0, budget = 0;
+        const bool vm = VideoMemory(&used, &budget);
+        REXLOG_ERROR("gow2_renderer: {} ({}x{}x{} format {}, {} mip(s), usage 0x{:X}) - failure {} | video memory {} | placed "
+                     "live {} MB in {} texture(s)", Hr("CreateCommittedResource(texture)", hr), desc.width, desc.height,
+                     desc.depth_or_layers, uint32_t(desc.format), desc.mips, uint32_t(desc.usage), tex_create_failures_,
+                     vm ? std::format("{} of {} MB", used >> 20, budget >> 20) : std::string("unknown"),
+                     placed_live_bytes_ >> 20, placed_live_count_);
+      }
       return 0;
     }
     t.state = initial;
@@ -4723,6 +4734,7 @@ class D3D12Backend final : public Backend {
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT scratch_fp_{};
   UINT scratch_sub_ = UINT_MAX;
   uint64_t load_drops_total_ = 0;  // 0.6.2 (#311): see TextureLoadDrops
+  uint64_t tex_create_failures_ = 0;  // to-do list 25 Nov (#473): texture creations the driver refused
   std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> zero_fps_;  // r38: ZeroTexture's footprints, reused
   static constexpr uint64_t kZeroBudgetPerFrame = 64ull << 20;  // r38: 64 MB (was 256) - bounded copy work per frame  // 0.6.2 (#311): zero-filled texture bytes per frame
   uint64_t zeroed_this_frame_ = 0;
