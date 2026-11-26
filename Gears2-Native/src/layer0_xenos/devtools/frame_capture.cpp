@@ -48,9 +48,20 @@ static bool WritePngWide(const std::filesystem::path& path, int w, int h, const 
   FILE* f = std::fopen(path.string().c_str(), "wb");
 #endif
   if (!f) return false;
-  const int ok = stbi_write_png_to_func([](void* c, void* d, int n) { std::fwrite(d, 1, size_t(n), static_cast<FILE*>(c)); }, f, w,
-                                        h, 3, rgb, w * 3);
-  return std::fclose(f) == 0 && ok != 0;
+  // to-do list 25 Nov (P2): a short write (disk full) was ignored - a broken PNG reported as saved
+  struct Out { FILE* file; bool complete; } out{f, true};
+  const int ok = stbi_write_png_to_func(
+      [](void* c, void* d, int n) {
+        Out& o = *static_cast<Out*>(c);
+        if (o.complete && std::fwrite(d, 1, size_t(n), o.file) != size_t(n)) o.complete = false;
+      },
+      &out, w, h, 3, rgb, w * 3);
+  const bool stream_ok = std::ferror(f) == 0;
+  const bool closed = std::fclose(f) == 0;
+  if (ok && out.complete && stream_ok && closed) return true;
+  std::error_code ec;
+  std::filesystem::remove(path, ec);  // no half-written picture left behind
+  return false;
 }
 
 REXCVAR_DEFINE_INT32(gow2_frame_shots, 0, "Gears2", "Save every Nth finished frame as PNG (0 = off)");

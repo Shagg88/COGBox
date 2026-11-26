@@ -3656,18 +3656,26 @@ class VulkanBackend final : public Backend {
             r = vk_.vkWaitSemaphores(device_, &wi, 5'000'000'000ull);
           }
         }
-        if (r == VK_TIMEOUT) {
-          REXLOG_ERROR("gow2_renderer: Vulkan shutdown - the GPU did not finish our work in 2 minutes; our objects are "
-                       "left as they are instead of destroyed while in use");
+        // to-do list 25 Nov (P1): only success or a lost device show our work has ended - any other result (a timeout,
+        // out of memory) leaves our objects as they are rather than destroying them while possibly in use
+        if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {
+          REXLOG_ERROR("gow2_renderer: Vulkan shutdown - the GPU's end of our work (value {}) was not confirmed (result {}); "
+                       "our objects are left as they are instead of destroyed while in use", submitted_, int(r));
           device_ = VK_NULL_HANDLE;
           instance_ = VK_NULL_HANDLE;  // external device: not ours either way
           ready_ = false;
           return;
         }
-        if (r != VK_SUCCESS) REXLOG_WARN("gow2_renderer: Vulkan shutdown wait returned {}", int(r));
       } else {
         const VkResult r = vk_.vkDeviceWaitIdle(device_);  // DEVICE_LOST: everything is finished, destroying is allowed
-        if (r != VK_SUCCESS) REXLOG_WARN("gow2_renderer: Vulkan shutdown vkDeviceWaitIdle returned {}", int(r));
+        if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {  // to-do list 25 Nov (P1): idle not confirmed - nothing freed
+          REXLOG_ERROR("gow2_renderer: Vulkan shutdown vkDeviceWaitIdle returned {}; the device and its objects are left "
+                       "as they are instead of destroyed while possibly in use", int(r));
+          device_ = VK_NULL_HANDLE;
+          instance_ = VK_NULL_HANDLE;
+          ready_ = false;
+          return;
+        }
       }
       if (present_pipeline_) vk_.vkDestroyPipeline(device_, present_pipeline_, nullptr);
       if (ts_pool_) vk_.vkDestroyQueryPool(device_, ts_pool_, nullptr);
