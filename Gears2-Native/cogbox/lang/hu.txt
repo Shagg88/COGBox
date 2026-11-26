@@ -1843,3 +1843,11 @@ What this player uses in split-screen: a controller, or the keyboard and mouse. 
 Anti-aliasing: SMAA = Élsimítás: SMAA
 Suggested frame rate limit: = Javasolt képkockasebesség-korlát:
 (not changed - it stays your own choice). = (nem változik – a saját választásod marad).
+# to-do list 25 Nov: Import saves - one profile of several
+Saves from more than one profile = Mentések több profilból
+This holds {1} saves or game progress of {2} profiles. Saves and game progress are taken from one profile, so they belong together - which one? = Itt {2} profil {1}-mentései vagy játékelőrehaladása található. A mentéseket és az előrehaladást egy profilból vesszük át, hogy összetartozzanak – melyikből?
+Import = Importálás
+no profile folder (older Xenia) = nincs profilmappa (régebbi Xenia)
+Profile {1} = {1} profil
+{1} save(s) = {1} mentés
+game progress = játékelőrehaladás

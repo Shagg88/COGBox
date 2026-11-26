@@ -249,6 +249,7 @@ static void answered(App &a)
         a.ini.save();
         if (m.answer == 0) shell_open(std::string("https://github.com/Shagg88/COGBox/releases"));
     }
+    else if (m.tag == "importprof") import_profile_answer(a, m);   // to-do list 25 Nov: Import saves, one profile
     else if (m.tag == "langpick") {   // 0.2.0: the language prompt - Automatic, then languages()
         const auto &L = languages();
         const std::string code = m.listSel <= 0 ? std::string("auto") : L[size_t(std::min<int>(m.listSel - 1, (int)L.size() - 1))].code;

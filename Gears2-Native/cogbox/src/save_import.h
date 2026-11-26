@@ -38,9 +38,24 @@ struct Result {
 // own_dirs: COGBox's other user folders of this game (other launcher profiles) - never searched as a source.
 // Saves go under the SDK's one profile (B13EBABEBABEBABE), whatever profile they came from.
 // region_titles: other title IDs of the same game (regional discs) whose saves are imported too, under title_id.
+// only_profile (to-do list 25 Nov): when not empty, only what belongs to that source profile (an id from list_profiles)
+// is imported - with several profiles in one source, the first one found used to win for each save and each progress
+// record separately, so a save and its progress could come from two different profiles.
 bool import(const std::filesystem::path &source, uint32_t title_id, const std::filesystem::path &user_dir,
             const std::string &stamp, Result &r, const std::vector<std::filesystem::path> &own_dirs = {},
-            const std::vector<uint32_t> &region_titles = {});
+            const std::vector<uint32_t> &region_titles = {}, const std::string &only_profile = "");
+
+// to-do list 25 Nov: the source profiles a source holds saves or game progress of this game for - nothing is written.
+// id: the profile's folder name (16 hex digits: a Xenia / Xbox 360 XUID or console profile ID, upper case), or "-" for
+// saves in a layout without one (older Xenia). Pass the id to import() as only_profile. Saves: their names; progress: a GPD / profile settings file was found.
+struct SourceProfile {
+    std::string id;
+    std::vector<std::string> saves;
+    bool progress = false;
+};
+std::vector<SourceProfile> list_profiles(const std::filesystem::path &source, uint32_t title_id,
+                                         const std::vector<std::filesystem::path> &own_dirs = {},
+                                         const std::vector<uint32_t> &region_titles = {});
 
 // 0.6.4 (Shagg 16 Nov: players copy their saves into COGBox's saves folder by hand, as they would for Xenia, and the
 // game never sees them): what in a game's COGBox user folder the game cannot use as it is -

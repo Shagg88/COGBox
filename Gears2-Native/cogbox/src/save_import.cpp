@@ -124,7 +124,40 @@ struct Work {
     bool capped = false;
     bool loose_top = false;         // import_misplaced: files right in the source folder are packages the player dropped there
     std::vector<std::string> taken_settings;
+    // to-do list 25 Nov: list_profiles' dry scan (nothing staged, what is found is noted per profile) / import's filter
+    bool dry = false;
+    std::string only;
+    bool filter = false;
+    std::vector<SourceProfile> *found = nullptr;
 };
+// The source profile a found file or folder belongs to: the nearest folder above it (or, for a folder, itself) named by 16
+// hex digits - Xenia's <XUID>\<TITLE>, the console's Content\<profile>\<TITLE> and Content\<profile>\FFFE07D1\00010000 -
+// except DLC's 0000000000000000; "-" when there is none (older Xenia's <TITLE>\00000001).
+std::string profile_of(const fs::path &p, bool include_self) {
+    fs::path cur = include_self ? p : p.parent_path();
+    for (int i = 0; i < 12 && !cur.empty() && cur.has_relative_path(); ++i, cur = cur.parent_path()) {
+        const std::string n = upper(name_of(cur));
+        if (is_hex(n, 16) && n != "0000000000000000") return n;
+    }
+    return "-";
+}
+SourceProfile &profile_entry(Work &w, const std::string &id) {
+    for (SourceProfile &e : *w.found) if (e.id == id) return e;
+    w.found->push_back(SourceProfile{id, {}, false});
+    return w.found->back();
+}
+// true: take it. Dry: noted (save name, or progress when name is empty), never taken. Filter: only the chosen profile.
+bool wanted(Work &w, const fs::path &p, bool include_self, const std::string &save_name) {
+    if (!w.dry && !w.filter) return true;
+    const std::string id = profile_of(p, include_self);
+    if (w.dry) {
+        SourceProfile &e = profile_entry(w, id);
+        if (save_name.empty()) e.progress = true;
+        else if (std::find(e.saves.begin(), e.saves.end(), save_name) == e.saves.end()) e.saves.push_back(save_name);
+        return false;
+    }
+    return id == w.only;
+}
 
 // <TITLE>.gpd of the game or of one of its regional copies
 bool is_from_gpd(const Work &w, const std::string &file_name) {
@@ -168,6 +201,8 @@ void take_package(Work &w, const fs::path &file) {
         std::find(w.from_titles.begin(), w.from_titles.end(), info.title_id) != w.from_titles.end();
     const bool profile = info.content_type == 0x00010000u;  // a profile: its <TITLE>.gpd is what we want
     if (!save && !profile) return;
+    if (w.dry && !save) return;   // every console profile has a profile package - only its saves list it
+    if (!wanted(w, file, false, save ? name_of(file) : std::string())) return;   // to-do list 25 Nov (dry scan / one profile)
     if (save) {
         if (save_taken(w, name_of(file))) return;
         const fs::path out = w.stage / "saves" / file.filename();
@@ -197,6 +232,7 @@ void take_title_dir(Work &w, const fs::path &dir) {
     each_entry(dir / "00000001", [&](const fs::directory_entry &e) {
         if (!is_folder(e.path()) || !has_files(e.path())) return;
         const std::string n = name_of(e.path());
+        if (!wanted(w, dir, true, n)) return;   // to-do list 25 Nov
         if (save_taken(w, n)) return;
         const fs::path to = w.stage / "saves" / n;
         if (!copy_tree(e.path(), to)) {
@@ -212,7 +248,7 @@ void take_title_dir(Work &w, const fs::path &dir) {
             if (!is_plain_file(f.path()) || !is_hex(n, 8)) return;
             const uint32_t id = uint32_t(std::stoul(n, nullptr, 16));
             std::string b;
-            if (is_title_setting(id) && read_file(f.path(), b, 1 << 20)) put_setting(w, id, b, n);
+            if (is_title_setting(id) && wanted(w, dir, true, "") && read_file(f.path(), b, 1 << 20)) put_setting(w, id, b, n);
         });
     });
 }
@@ -224,7 +260,7 @@ void scan(Work &w, const fs::path &p, int depth, bool chosen) {
         // player chose the file itself (or, for hand-copied saves, dropped it loose in the saves folder: review r1946) -
         // an installed game or DLC folder is not opened file by file.
         const std::string parent = upper(name_of(p.parent_path()));
-        if (is_from_gpd(w, name_of(p))) take_gpd(w, p);
+        if (is_from_gpd(w, name_of(p))) { if (wanted(w, p, false, "")) take_gpd(w, p); }
         else if ((chosen || (depth == 1 && w.loose_top) || parent == "00000001" || parent == "00010000") && package_magic(p)) take_package(w, p);
         return;
     }
@@ -310,7 +346,8 @@ void set_rename_hook_for_tests(std::function<bool(const std::filesystem::path &,
 }
 
 static bool import_from(const fs::path &source, uint32_t title_id, const fs::path &user_dir, const std::string &stamp, Result &r,
-                        const std::vector<fs::path> &own_dirs, const std::vector<uint32_t> &region_titles, bool loose_top);
+                        const std::vector<fs::path> &own_dirs, const std::vector<uint32_t> &region_titles, bool loose_top,
+                        const std::string &only_profile = "", bool filter = false);
 
 std::vector<fs::path> find_misplaced(const fs::path &user_dir, const std::vector<uint32_t> &title_ids) {
     std::vector<fs::path> out;
@@ -438,12 +475,34 @@ bool gpd_title_settings(const uint8_t *d, size_t n, std::vector<std::pair<uint32
 }
 
 bool import(const fs::path &source, uint32_t title_id, const fs::path &user_dir, const std::string &stamp, Result &r,
-            const std::vector<fs::path> &own_dirs, const std::vector<uint32_t> &region_titles) {
-    return import_from(source, title_id, user_dir, stamp, r, own_dirs, region_titles, false);
+            const std::vector<fs::path> &own_dirs, const std::vector<uint32_t> &region_titles, const std::string &only_profile) {
+    return import_from(source, title_id, user_dir, stamp, r, own_dirs, region_titles, false, upper(only_profile), !only_profile.empty());
+}
+
+std::vector<SourceProfile> list_profiles(const fs::path &source, uint32_t title_id, const std::vector<fs::path> &own_dirs,
+                                         const std::vector<uint32_t> &region_titles) {
+    std::vector<SourceProfile> out;
+    if (!there(source)) return out;
+    Result r;
+    Work w;
+    w.title = title_id;
+    char hex[16];
+    w.from_titles.push_back(title_id);
+    for (uint32_t t : region_titles) if (t != title_id) w.from_titles.push_back(t);
+    for (uint32_t t : w.from_titles) { std::snprintf(hex, sizeof(hex), "%08x", t); w.from_hex.push_back(hex); }
+    std::snprintf(hex, sizeof(hex), "%08x", title_id);
+    w.title_hex = hex;
+    w.r = &r;
+    w.skip = own_dirs;
+    w.dry = true;
+    w.found = &out;
+    scan(w, source, 0, true);
+    return out;
 }
 
 static bool import_from(const fs::path &source, uint32_t title_id, const fs::path &user_dir, const std::string &stamp, Result &r,
-                        const std::vector<fs::path> &own_dirs, const std::vector<uint32_t> &region_titles, bool loose_top) {
+                        const std::vector<fs::path> &own_dirs, const std::vector<uint32_t> &region_titles, bool loose_top,
+                        const std::string &only_profile, bool filter) {
     std::error_code ec;
     r = Result{};
     if (!there(source)) { r.error = "That file or folder does not exist."; return false; }
@@ -459,6 +518,8 @@ static bool import_from(const fs::path &source, uint32_t title_id, const fs::pat
     for (uint32_t t : w.from_titles) { std::snprintf(hex, sizeof(hex), "%08x", t); w.from_hex.push_back(hex); }
     w.r = &r;
     w.loose_top = loose_top;
+    w.only = only_profile;
+    w.filter = filter;
     w.skip = own_dirs;
     w.skip.push_back(user_dir);
     for (const fs::path &s : w.skip) {

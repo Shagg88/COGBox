@@ -2467,14 +2467,55 @@ bool import_misplaced_saves(App &a, int g)
     return ok;
 }
 
+// to-do list 25 Nov: the source profiles of the last "Import saves" question (ids for save_import::import's only_profile)
+static std::vector<std::string> s_importProfiles;
+
+static void import_saves_run(App &a, int g, const std::string &from, const std::string &profile)
+{
+    const GameDef &d = game_def(g);
+    save_import::Result r;
+    make_dirs(game_user_dir(g));
+    const bool ok = save_import::import(std::filesystem::u8path(from), d.titleId, std::filesystem::u8path(game_user_dir(g)), now_stamp(), r,
+                                        own_user_dirs(g), region_title_ids(g), profile);
+    import_message(a, g, ok, r);
+    misplaced_forget();
+}
+
 void import_saves_from(App &a, int g, const std::string &from)
 {
     const GameDef &d = game_def(g);
     if (backup_running()) { set_message(a, "A backup of the saves is still being made - try again when it's done.", true); return; }
-    save_import::Result r;
-    make_dirs(game_user_dir(g));
-    const bool ok = save_import::import(std::filesystem::u8path(from), d.titleId, std::filesystem::u8path(game_user_dir(g)), now_stamp(), r,
-                                        own_user_dirs(g), region_title_ids(g));
-    import_message(a, g, ok, r);
-    misplaced_forget();
+    // to-do list 25 Nov: saves of more than one profile in the source - the player picks one, so a save and the game
+    // progress that goes with it come from the same profile (0.6.9 took the first one found of each, separately)
+    std::vector<std::filesystem::path> skip = own_user_dirs(g);
+    skip.push_back(std::filesystem::u8path(game_user_dir(g)));
+    const auto ps = save_import::list_profiles(std::filesystem::u8path(from), d.titleId, skip, region_title_ids(g));
+    if (ps.size() > 1) {
+        s_importProfiles.clear();
+        ask(a, "importprof", g, tr("Saves from more than one profile"),
+            trf("This holds {1} saves or game progress of {2} profiles. Saves and game progress are taken from one profile, so "
+                "they belong together - which one?", { d.name, std::to_string(ps.size()) }),
+            { tr("Import"), tr("Cancel") }, from);
+        for (const auto &p : ps) {
+            std::string names;
+            for (size_t i = 0; i < p.saves.size() && i < 3; ++i) names += (i ? ", " : "") + p.saves[i];
+            if (p.saves.size() > 3) names += ", ...";
+            const std::string who = p.id == "-" ? tr("no profile folder (older Xenia)") : trf("Profile {1}", { p.id });
+            std::string line = who + ": " + trf("{1} save(s)", { std::to_string(p.saves.size()) });
+            if (!names.empty()) line += " (" + names + ")";
+            if (p.progress) line += std::string(", ") + tr("game progress");
+            a.modal.list.push_back(line);
+            s_importProfiles.push_back(p.id);
+        }
+        a.modal.listSel = 0;
+        return;
+    }
+    import_saves_run(a, g, from, std::string());
+}
+
+void import_profile_answer(App &a, const Modal &m)
+{
+    if (m.answer != 0 || m.game < 0 || m.game >= G_COUNT || m.listSel < 0 || m.listSel >= (int)s_importProfiles.size()) return;
+    if (backup_running()) { set_message(a, "A backup of the saves is still being made - try again when it's done.", true); return; }
+    import_saves_run(a, m.game, m.data, s_importProfiles[size_t(m.listSel)]);
 }

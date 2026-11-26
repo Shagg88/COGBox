@@ -204,7 +204,8 @@ bool settings_save(App &a, int prefer = -1);   // prefer: the game whose page is
 std::vector<std::string> monitor_choices();   // page.cpp: "Default (main screen)", then each screen
 // install.cpp
 void install_start(App &a, const std::string &path, int forGame);
-void import_saves_from(App &a, int game, const std::string &from);   // 0.6.1: page.cpp (Import saves, or a dropped save package)
+void import_saves_from(App &a, int game, const std::string &from);
+void import_profile_answer(App &a, const Modal &m);   // to-do list 25 Nov: the "which profile?" answer (main.cpp)   // 0.6.1: page.cpp (Import saves, or a dropped save package)
 // 0.6.4 (Shagg 16 Nov): saves copied into the game's saves folder by hand that the game can't use as they are
 // (save_import::find_misplaced). misplaced_saves: what is there now (cached a few seconds); import_misplaced_saves: brings
 // them in (a message says how it went).

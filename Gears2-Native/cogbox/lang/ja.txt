@@ -1660,3 +1660,11 @@ The camera sway while walking or standing still (the camera follows the characte
 Anti-aliasing: SMAA = アンチエイリアス: SMAA
 Suggested frame rate limit: = 推奨フレームレート制限:
 (not changed - it stays your own choice). = （変更されません。あなた自身の設定のままです）。
+# to-do list 25 Nov: Import saves - one profile of several
+Saves from more than one profile = 複数のプロファイルのセーブデータ
+This holds {1} saves or game progress of {2} profiles. Saves and game progress are taken from one profile, so they belong together - which one? = ここには {2} 個のプロファイルの {1} のセーブデータまたは進行状況があります。セーブデータと進行状況が対応するよう、1 つのプロファイルから取り込みます。どれにしますか？
+Import = インポート
+no profile folder (older Xenia) = プロファイルフォルダーなし（古い Xenia）
+Profile {1} = プロファイル {1}
+{1} save(s) = セーブデータ {1} 件
+game progress = ゲームの進行状況

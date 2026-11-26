@@ -242,6 +242,37 @@ int main() {
         assert(get(u / "_import-st/saves/Leftover/l.sav") == "left");
         assert(!fs::exists(u / "_import-st-1"));   // its own work folder, removed when done
     }
+    // to-do list 25 Nov: two profiles in one source share a save name and each has its own progress - list_profiles names
+    // both (nothing written), and import with one chosen takes that profile's save AND progress, never a mix
+    {
+        const fs::path src = t / "prof/content";
+        put(src / "E0300000AAAAAAAA/4D5308AB/00000001/GearsCheckpoint/c.sav", "save-A");
+        put(src / "E0300000AAAAAAAA/FFFE07D1/00010000/E0300000AAAAAAAA/4D5308AB.gpd", make_gpd(0x63E83FFF, "PROG-A"));
+        put(src / "E0300000BBBBBBBB/4D5308AB/00000001/GearsCheckpoint/c.sav", "save-B");
+        put(src / "E0300000BBBBBBBB/4D5308AB/00000001/OnlyB/b.sav", "only-B");
+        put(src / "E0300000BBBBBBBB/FFFE07D1/00010000/E0300000BBBBBBBB/4D5308AB.gpd", make_gpd(0x63E83FFF, "PROG-B"));
+        const auto ps = save_import::list_profiles(src, title);
+        assert(ps.size() == 2);
+        for (const auto &p : ps) {
+            assert(p.progress);
+            if (p.id == "E0300000AAAAAAAA") assert(p.saves.size() == 1 && p.saves[0] == "GearsCheckpoint");
+            else assert(p.id == "E0300000BBBBBBBB" && p.saves.size() == 2);
+        }
+        assert(!fs::exists(t / "prof/user"));   // the dry scan wrote nothing
+        for (const char *who : { "E0300000BBBBBBBB", "e0300000aaaaaaaa" }) {
+            const fs::path u = t / "prof/user" / who;
+            r = save_import::Result{};
+            ok = save_import::import(src, title, u, "pp", r, {}, {}, who);
+            const bool b = who[9] == 'B';
+            assert(ok && r.saves == (b ? 2 : 1) && r.settings == 1);
+            assert(get(u / "B13EBABEBABEBABE/4D5308AB/00000001/GearsCheckpoint/c.sav") == (b ? "save-B" : "save-A"));
+            assert(get(u / "4D5308AB/profile/User/63E83FFF") == (b ? "PROG-B" : "PROG-A"));
+            assert(fs::exists(u / "B13EBABEBABEBABE/4D5308AB/00000001/OnlyB") == b);
+        }
+        // the layout without a profile folder lists as "-" and imports by it
+        const auto po = save_import::list_profiles(t / "old/content", title);
+        assert(po.size() == 1 && po[0].id == "-" && po[0].progress && po[0].saves.size() == 1);
+    }
     // 4. a GPD that is not one
     std::vector<std::pair<uint32_t, std::string>> out;
     assert(!save_import::gpd_title_settings(reinterpret_cast<const uint8_t *>("nope"), 4, out));

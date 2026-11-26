@@ -1660,3 +1660,11 @@ The camera sway while walking or standing still (the camera follows the characte
 Anti-aliasing: SMAA = 抗锯齿：SMAA
 Suggested frame rate limit: = 建议的帧率上限：
 (not changed - it stays your own choice). = （不会更改，仍由你自己决定）。
+# to-do list 25 Nov: Import saves - one profile of several
+Saves from more than one profile = 来自多个配置文件的存档
+This holds {1} saves or game progress of {2} profiles. Saves and game progress are taken from one profile, so they belong together - which one? = 这里有 {2} 个配置文件的 {1} 存档或游戏进度。存档和游戏进度会从同一个配置文件导入，以便二者对应——选哪一个？
+Import = 导入
+no profile folder (older Xenia) = 无配置文件夹（旧版 Xenia）
+Profile {1} = 配置文件 {1}
+{1} save(s) = {1} 个存档
+game progress = 游戏进度
