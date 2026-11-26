@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -39,6 +40,7 @@
 #include <iterator>
 #include <thread>
 #include <system_error>
+#include <unordered_set>
 #ifdef GN_SPIRV_OPT
 #include <spirv-tools/optimizer.hpp>
 #endif
@@ -237,6 +239,36 @@ uint64_t Fnv1a64(const void* data, size_t size, uint64_t seed) {
 }
 
 namespace {
+// to-do list 25 Nov (P1, #437): the warm-up's finished translations, in the order they finish, for the adopting thread.
+// Bounded: a worker waits when it is full (the 0.6.5 lesson, job 1975 - results must not pile up in memory).
+class WarmCompletions {
+ public:
+  explicit WarmCompletions(size_t capacity) : slots_(std::max<size_t>(1, capacity)) {}
+  void Publish(size_t index) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    space_.wait(lock, [&] { return count_ < slots_.size(); });
+    slots_[tail_] = index;
+    tail_ = (tail_ + 1) % slots_.size();
+    ++count_;
+    lock.unlock();
+    available_.notify_one();
+  }
+  size_t Take() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    available_.wait(lock, [&] { return count_ != 0; });
+    const size_t index = slots_[head_];
+    head_ = (head_ + 1) % slots_.size();
+    --count_;
+    lock.unlock();
+    space_.notify_one();
+    return index;
+  }
+ private:
+  std::mutex mutex_;
+  std::condition_variable available_, space_;
+  std::vector<size_t> slots_;
+  size_t head_ = 0, tail_ = 0, count_ = 0;
+};
 
 // 23 Nov (#437 stutter): one line per translation of 20 ms or more (the first 300), so the shaders that make the
 // "ms translating in all" total jump in play can be named and pulled out for tests. where: game = a draw's lookup on the
@@ -1763,7 +1795,17 @@ ShaderCache::WarmResult ShaderCache::WarmFromDisk() {
   // all workers finished; the PC sat 29% busy, the workers' kernel time doubled and their DXBC time grew 3.5x while the
   // same work without SPIR-V (D3D12, or async) took 8.4 s. Now this thread takes each result into the cache, in file
   // order, as soon as it is ready (the driver's module is made and the SPIR-V freed at once) while the workers go on.
-  std::unique_ptr<std::atomic<uint8_t>[]> ready(dxbc_path ? new std::atomic<uint8_t>[items.size()]() : nullptr);
+  // to-do list 25 Nov (P1, #437): adopted in the order the translations FINISH (0.6.9: file order - one slow shader held
+  // every finished one behind it, and the driver's modules for them waited). File order is kept only when the batch
+  // holds a stage + hash twice (then which translation wins must not depend on timing; the list is de-duplicated above,
+  // so in practice never).
+  bool ordered = false;
+  if (dxbc_path) {
+    std::unordered_set<uint64_t> seen[2];
+    for (const Item& item : items)
+      if (!seen[item.is_vertex ? 1 : 0].insert(item.hash).second) { ordered = true; break; }
+  }
+  std::unique_ptr<std::atomic<uint8_t>[]> ready(dxbc_path && ordered ? new std::atomic<uint8_t>[items.size()]() : nullptr);
   std::vector<uint8_t> adopted(dxbc_path ? items.size() : 0, 0);
   double stream_make_ms = 0.0;
   const auto t2 = std::chrono::steady_clock::now();
@@ -1772,6 +1814,7 @@ ShaderCache::WarmResult ShaderCache::WarmFromDisk() {
     const uint32_t n = uint32_t(std::min<size_t>(std::max(1u, hw > 2 ? hw - 2 : 1u), std::max<size_t>(1, items.size() / 32)));
     const ucode::DecodeOptions decode_options = DecodeOptions();
     std::atomic<size_t> next{0};
+    WarmCompletions completed(n);  // capacity: one finished result per worker waiting to be taken
     g_warm_split.Reset();
     g_warm_worker_cpu = 0;
     g_warm_worker_kernel = 0;
@@ -1788,10 +1831,19 @@ ShaderCache::WarmResult ShaderCache::WarmFromDisk() {
       t_warm_split = true;
       for (size_t i; (i = next.fetch_add(1)) < items.size();) {
         const Item& it = items[i];
-        struct Done {   // every path marks the item ready for the adopting thread
-          std::atomic<uint8_t>& r;
-          ~Done() { r.store(1, std::memory_order_release); r.notify_one(); }
-        } done{ready[i]};
+        struct Done {   // every path hands the item to the adopting thread (once)
+          WarmCompletions& completed;
+          std::atomic<uint8_t>* ordered_slot;
+          size_t index;
+          ~Done() {
+            if (ordered_slot) {
+              ordered_slot->store(1, std::memory_order_release);
+              ordered_slot->notify_one();
+            } else {
+              completed.Publish(index);
+            }
+          }
+        } done{completed, ordered ? &ready[i] : nullptr, i};
         if (it.dwords.empty()) continue;
         if (!HlslOverride(it.hash, it.is_vertex).empty()) continue;  // built on first use, from its replacement
         if (!it.is_vertex && PcssOn() && PcssShader(it.hash)) continue;  // built on first use, with the PCSS patch
@@ -1826,12 +1878,17 @@ ShaderCache::WarmResult ShaderCache::WarmFromDisk() {
       spv_hold_ = true;
     }
     for (uint32_t i = 0; i < n; ++i) threads.emplace_back(worker);
-    {   // this thread: adopt in file order as results arrive (only the DXBC results; the rest after the join, as before)
+    {   // this thread: adopt results as they finish (only the DXBC results; the rest after the join, in file order, as before)
       const auto tm0 = std::chrono::steady_clock::now();
-      for (size_t i = 0; i < items.size(); ++i) {
-        ready[i].wait(0, std::memory_order_acquire);
+      for (size_t consumed = 0; consumed < items.size(); ++consumed) {
+        size_t i = consumed;
+        if (ordered) ready[i].wait(0, std::memory_order_acquire);
+        else i = completed.Take();
         Item& it = items[i];
-        if (it.dwords.empty() || !made[i].s || !made[i].dt.ok || shaders_[it.is_vertex ? 1 : 0].count(it.hash)) continue;
+        if (it.dwords.empty() || !made[i].s || !made[i].dt.ok || shaders_[it.is_vertex ? 1 : 0].count(it.hash)) {
+          made[i] = Made{};  // (its result, if any, is not used - freed now, not at the end)
+          continue;
+        }
         ++stats_.lookups;
         ++stats_.translated;
         NoteSlowTranslate(it.hash, it.is_vertex, made[i].ms, it.dwords.size(), "warm", "DXBC");
