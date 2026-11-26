@@ -113,6 +113,10 @@ ID3D12Fence* g_fence = nullptr;
 HANDLE g_fence_event = nullptr;
 uint64_t g_fence_value = 0;
 uint64_t g_list_index = 0;
+// to-do list 25 Nov (P0): a Prepare list went to the queue but its Signal failed - when it ends is unknown. Generation
+// stays off for this swap chain, and nothing it may use is reset or released until a later signal on the same queue
+// shows the queue has passed it (or the device is gone).
+bool g_unsignalled_submit = false;
 // Patch 0148: the HUD-less image at the back buffer's size and format (AMD: "same format and resolution as the
 // backbuffer"); the renderer's image is copied in at the generation rectangle. Rests in NON_PIXEL_SHADER_RESOURCE.
 bool g_hudless_on = false;                  // --gow2_frame_generation_hudless
@@ -191,16 +195,42 @@ void WaitForPresents() {
   g_fn.Dispatch(&g_swap_chain_ctx, &w.header);
 }
 
-void WaitForPrepareLists() {
-  if (!g_fence || !g_fence_value) return;
+bool DeviceGone() { return g_device && g_device->GetDeviceRemovedReason() != S_OK; }
+
+// True when every Prepare list sent to the GPU has finished (or the device is gone - nothing of it runs any more):
+// then the lists, their allocators and the HUD-less textures may be reset or released. False = unknown after the wait;
+// the caller keeps them (a small leak beats the GPU reading freed memory).
+bool WaitForPrepareLists() {
+  if (!g_fence) return true;
+  // to-do list 25 Nov (P0): a submit whose Signal failed - one more signal on the same queue covers it (the queue runs
+  // in order); if that fails too, only a removed device makes it safe.
+  if (g_unsignalled_submit && g_queue) {
+    if (SUCCEEDED(g_queue->Signal(g_fence, g_fence_value + 1))) {
+      ++g_fence_value;
+      g_unsignalled_submit = false;
+    } else if (DeviceGone()) {
+      g_unsignalled_submit = false;
+    }
+  }
+  if (g_unsignalled_submit) return false;
+  if (!g_fence_value) return true;
   // review: never reuse or free lists the GPU may still read. 0.6.1 (second review F1): the event is shared with
   // Prepare()'s 2 s wait - after a timeout there it fires later and stays signalled, so one wait here could return
-  // before the fence; and a failed SetEventOnCompletion (device removed) waited for ever. Loop on the fence itself.
+  // before the fence. to-do list 25 Nov (P0): one deadline for the whole wait (a GPU that never finishes doesn't hold a
+  // resize or the game's exit for ever), and a failed SetEventOnCompletion polls instead of giving up early.
+  const ULONGLONG deadline = GetTickCount64() + 5000;
   while (g_fence->GetCompletedValue() < g_fence_value) {  // UINT64_MAX on a removed device ends the loop
+    if (DeviceGone()) return true;
+    const ULONGLONG now = GetTickCount64();
+    if (now >= deadline) {
+      REXLOG_WARN("gow2_frame_generation: Prepare work still on the GPU after 5 s; its objects are kept, not freed");
+      return false;
+    }
     ResetEvent(g_fence_event);
-    if (FAILED(g_fence->SetEventOnCompletion(g_fence_value, g_fence_event))) break;
-    WaitForSingleObject(g_fence_event, 1000);
+    if (FAILED(g_fence->SetEventOnCompletion(g_fence_value, g_fence_event))) Sleep(1);
+    else WaitForSingleObject(g_fence_event, DWORD(std::min<ULONGLONG>(deadline - now, 1000)));
   }
+  return true;
 }
 
 // Turns frame generation off on the swap chain and destroys its context (before a resize or the swap chain's end).
@@ -217,10 +247,15 @@ void DestroyFrameGeneration() {
     g_fn.Configure(&g_fg_ctx, &c.header);
   }
   WaitForPresents();
-  WaitForPrepareLists();
-  g_fn.DestroyContext(&g_fg_ctx, nullptr);
+  if (WaitForPrepareLists()) {
+    g_fn.DestroyContext(&g_fg_ctx, nullptr);
+    ReleaseHudless();  // patch 0148: sized for the old back buffer
+  } else {
+    // to-do list 25 Nov (P0): Prepare work may still run - its context and the HUD-less images are left alive
+    // (references dropped, not released); a new context starts clean
+    g_hl_tex = nullptr, g_hl_bytes = nullptr, g_hl_bytes_size = 0, g_hl_w = g_hl_h = 0, g_hl_format = DXGI_FORMAT_UNKNOWN;
+  }
   g_fg_ctx = nullptr;
-  ReleaseHudless();  // patch 0148: sized for the old back buffer
   g_gen_on = false;
   g_have_last_frame = false;
   REXLOG_INFO("gow2_frame_generation: patch 0147: frame-generation context destroyed");
@@ -235,12 +270,20 @@ void ReleaseHudless() {  // callers have waited for the queue (presents and Prep
 }
 
 void ReleasePrepareObjects() {
-  WaitForPrepareLists();
-  ReleaseHudless();
-  for (PrepareList& l : g_lists)
-    if (l.allocator) l.allocator->Release(), l.allocator = nullptr, l.fence_value = 0;
-  if (g_list) g_list->Release(), g_list = nullptr;
-  if (g_fence) g_fence->Release(), g_fence = nullptr;
+  if (WaitForPrepareLists()) {
+    ReleaseHudless();
+    for (PrepareList& l : g_lists)
+      if (l.allocator) l.allocator->Release();
+    if (g_list) g_list->Release();
+    if (g_fence) g_fence->Release();
+  } else {  // to-do list 25 Nov (P0): the GPU may still use them - kept alive (dropped, not released)
+    REXLOG_WARN("gow2_frame_generation: Prepare objects kept alive (their GPU work did not finish)");
+    g_hl_tex = nullptr, g_hl_bytes = nullptr, g_hl_bytes_size = 0, g_hl_w = g_hl_h = 0, g_hl_format = DXGI_FORMAT_UNKNOWN;
+  }
+  for (PrepareList& l : g_lists) l.allocator = nullptr, l.fence_value = 0;
+  g_list = nullptr;
+  g_fence = nullptr;
+  g_unsignalled_submit = false;
   if (g_fence_event) CloseHandle(g_fence_event), g_fence_event = nullptr;
   if (g_device) g_device->Release(), g_device = nullptr;
   g_fence_value = 0;
@@ -405,7 +448,7 @@ bool EnsureHudless(const DXGI_SWAP_CHAIN_DESC1& sd) {
   if (format == DXGI_FORMAT_UNKNOWN || g_hl_link_failed) return false;
   if (g_hl_tex && g_hl_w == sd.Width && g_hl_h == sd.Height && g_hl_format == format) return true;
   WaitForPresents();  // AMD may still read the old one
-  WaitForPrepareLists();
+  if (!WaitForPrepareLists()) return false;  // to-do list 25 Nov (P0): not freed while a Prepare list may read it
   ReleaseHudless();
   if (!g_device) return false;
   D3D12_HEAP_PROPERTIES hp{};
@@ -468,6 +511,7 @@ void Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_ST
 // Records and submits the Prepare pass for this frame's inputs; false = generation paused for this frame. hl_x/hl_y:
 // where f.hudless goes in the HUD-less texture (patch 0148; hl_x < 0 = no copy this frame).
 bool Prepare(const XenosFgFrame& f, uint32_t flags, int32_t hl_x = -1, int32_t hl_y = -1) {
+  if (g_unsignalled_submit) return false;  // to-do list 25 Nov (P0): no list is reused while one's end is unknown
   PrepareList& l = g_lists[g_list_index % g_lists.size()];
   if (l.fence_value && g_fence->GetCompletedValue() < l.fence_value) {
     // Outside review: a bounded wait - if the GPU is lost this list never completes; skip generation, don't hang.
@@ -543,6 +587,12 @@ bool Prepare(const XenosFgFrame& f, uint32_t flags, int32_t hl_x = -1, int32_t h
   if (FAILED(g_queue->Signal(g_fence, l.fence_value))) {  // never wait later on a value that was never signalled
     l.fence_value = 0;
     --g_fence_value;
+    // to-do list 25 Nov (P0): the list IS on the queue - its allocator must not be reset, nor anything it reads freed,
+    // until a later signal covers it (WaitForPrepareLists). Generation pauses until then.
+    g_unsignalled_submit = true;
+    REXLOG_WARN("gow2_frame_generation: Signal after a Prepare list failed (device removed reason 0x{:08X}); "
+                "generation paused, its objects kept until the queue is known to have passed it",
+                uint32_t(g_device ? g_device->GetDeviceRemovedReason() : S_OK));
     return false;
   }
   ++g_list_index;
