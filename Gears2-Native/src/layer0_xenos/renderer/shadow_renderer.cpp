@@ -1706,10 +1706,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // #399: the scene's height floor from this frame's front buffer (guest rows)
     scene_min_height_ = fb_height >= 240 && fb_height < kSceneMinHeight ? fb_height : kSceneMinHeight;
     {  // to-do list 25 Nov: a screen below 1280 wide (native lines under 720)
-      const bool small = fb_width >= 320 && fb_width < kSceneFullWidth && fb_height >= 180 && fb_height < kSceneFullHeight;
-      scene_min_width_ = small ? fb_width * 4u / 5u : kSceneMinWidth;
-      scene_full_w_ = small ? fb_width : kSceneFullWidth;
-      scene_full_h_ = small ? fb_height : kSceneFullHeight;
+      const bool narrow_fb = fb_width >= 320 && fb_width < kSceneFullWidth && fb_height >= 180 && fb_height < kSceneFullHeight;
+      scene_min_width_ = narrow_fb ? fb_width * 4u / 5u : kSceneMinWidth;
+      scene_full_w_ = narrow_fb ? fb_width : kSceneFullWidth;
+      scene_full_h_ = narrow_fb ? fb_height : kSceneFullHeight;
     }
     box_memo_.valid = false;  // O6
     XENOS_SITE(1);
