@@ -229,6 +229,19 @@ int main() {
                 if (it->is_regular_file()) { const std::string c = get(it->path()); if (c == "aaa" || c == "bbb") ++seen; }
         assert(seen == 2);   // both saves still there, nothing lost
     }
+    // to-do list 25 Nov: an import cut off earlier left _import-<stamp> with a save in it; a new import with the same stamp
+    // gets a work folder of its own - only its own save goes in, the leftover stays for recovery
+    {
+        const fs::path u = t / "stage/user";
+        put(u / "_import-st/saves/Leftover/l.sav", "left");
+        put(t / "stage/src/content/4D5308AB/00000001/Fresh/f.sav", "fresh");
+        r = save_import::Result{};
+        ok = save_import::import(t / "stage/src", title, u, "st", r);
+        assert(ok && r.saves == 1 && r.names.size() == 1 && r.names[0] == "Fresh");
+        assert(!fs::exists(u / "B13EBABEBABEBABE/4D5308AB/00000001/Leftover"));
+        assert(get(u / "_import-st/saves/Leftover/l.sav") == "left");
+        assert(!fs::exists(u / "_import-st-1"));   // its own work folder, removed when done
+    }
     // 4. a GPD that is not one
     std::vector<std::pair<uint32_t, std::string>> out;
     assert(!save_import::gpd_title_settings(reinterpret_cast<const uint8_t *>("nope"), 4, out));

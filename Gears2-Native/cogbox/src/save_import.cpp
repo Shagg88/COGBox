@@ -467,9 +467,17 @@ static bool import_from(const fs::path &source, uint32_t title_id, const fs::pat
             return false;
         }
     }
-    w.stage = user_dir / ("_import-" + stamp);
-    fs::create_directories(w.stage, ec);
+    // to-do list 25 Nov: a work folder of its own - 0.6.9 reused an existing _import-<stamp> (an import cut off earlier
+    // with the same stamp), took the files left in it as this import's and removed them at the end
+    fs::create_directories(user_dir, ec);
     if (ec) { r.error = "The game's saves folder could not be written to."; return false; }
+    bool made_stage = false;
+    for (unsigned attempt = 0; attempt < 1000 && !made_stage; ++attempt) {
+        w.stage = user_dir / ("_import-" + stamp + (attempt ? "-" + std::to_string(attempt) : std::string()));
+        made_stage = fs::create_directory(w.stage, ec);
+        if (!made_stage && ec) { r.error = "The game's saves folder could not be written to."; return false; }
+    }
+    if (!made_stage) { r.error = "The game's saves folder could not be written to."; return false; }
     scan(w, source, 0, true);
     if (w.capped) note_once(w, "The search stopped after " + std::to_string(kMaxEntries) + " files and folders - choose the content folder itself, not a whole drive.");
     std::vector<fs::path> saves, settings;
