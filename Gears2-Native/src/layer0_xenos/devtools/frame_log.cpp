@@ -60,7 +60,8 @@ REXCVAR_DEFINE_INT32(gow2_frame_log_every, 600, "Gears2", "Frame log: frames per
 // as evenly (Shagg, 12 Nov: nothing that works is replaced without proof) - try --gow2_frame_limiter_spin_us=300.
 REXCVAR_DEFINE_INT32(gow2_frame_limiter_spin_us, 1000, "Gears2",
                      "Frame cap: microseconds before each frame's deadline the limiter stops sleeping and spins (0-4000; "
-                     "1000 = as 0.4.8; smaller saves CPU, needs the high-resolution timer, else 1000 is kept)");
+                     "1000 = as 0.4.8; smaller saves CPU, needs the high-resolution timer, else 1000 is kept; 0 = no spin at all: "
+                     "timed waits to the deadline - for battery tests, may wake late)");
 REXCVAR_DEFINE_DOUBLE(gow2_frame_log_spike_ms, 0.0, "Gears2",
                       "Frame log: a frame longer than this is a spike (0 = automatic: over 1.5x the running average "
                       "frame time and at least 4 ms over it)");

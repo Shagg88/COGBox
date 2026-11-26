@@ -43,10 +43,17 @@ class FrameLimiter {
       // perf049: the yield spin before the deadline (1000 us in 0.4.8 = up to 1 ms of a core every frame). With the
       // high-resolution timer a shorter margin keeps the same pacing; without it (old Windows / Wine) keep 1000.
       const int32_t spin_us = std::clamp<int32_t>(REXCVAR_GET(gow2_frame_limiter_spin_us), 0, 4000);
-      const auto margin = std::chrono::microseconds(HighResTimer() ? spin_us : (std::max)(spin_us, int32_t(1000)));
-      const auto coarse = next_ - now - margin;
-      if (coarse > std::chrono::microseconds(500)) SleepFor(coarse);
-      while (clock::now() < next_) std::this_thread::yield();
+      if (spin_us == 0) {
+        // to-do list 25 Nov (handheld battery, opt-in): no spin at all - timed waits up to the deadline (a timed wait can
+        // return early, so the deadline is checked again; at least 100 us a wait). The default (1000) is unchanged.
+        for (auto cur = now; cur < next_; cur = clock::now())
+          SleepFor((std::max)(clock::duration(next_ - cur), clock::duration(std::chrono::microseconds(100))));
+      } else {
+        const auto margin = std::chrono::microseconds(HighResTimer() ? spin_us : (std::max)(spin_us, int32_t(1000)));
+        const auto coarse = next_ - now - margin;
+        if (coarse > std::chrono::microseconds(500)) SleepFor(coarse);
+        while (clock::now() < next_) std::this_thread::yield();
+      }
       waited_ms = std::chrono::duration<double, std::milli>(clock::now() - now).count();
     }
     next_ += period;
