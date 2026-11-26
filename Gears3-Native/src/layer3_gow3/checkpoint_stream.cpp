@@ -92,18 +92,22 @@ void OnFileOpened(std::string_view guest, const std::filesystem::path* host) {
     // observer is told), so it is empty here; a load opens the full checkpoint.
     std::error_code ec;
     if (host && std::filesystem::file_size(*host, ec) == 0 && !ec) return;
+    std::lock_guard lock(g_mutex);  // to-do list 25 Nov (P1): with the window's state
     g_checkpoint_ms = NowMs();
     return;
   }
-  const int64_t t = g_checkpoint_ms.load();
-  if (t < 0 || NowMs() - t > REXCVAR_GET(gow3_checkpoint_stream_wait_ms)) return;
   if (!(l.ends_with("_s.xxx") || l.ends_with("_bg.xxx"))) return;
   const size_t slash = l.find_last_of("\\/:");
   std::string base = l.substr(slash == std::string::npos ? 0 : slash + 1);
   base.resize(base.size() - 4);
+  // to-do list 25 Nov (P1): the age test and the recording under the lock the game thread closes the window with - a
+  // package can't slip in between its "window over" test and the clearing and be dropped with the old window
   std::lock_guard lock(g_mutex);
+  const int64_t seen = NowMs();
+  const int64_t t = g_checkpoint_ms.load();
+  if (t < 0 || seen - t > REXCVAR_GET(gow3_checkpoint_stream_wait_ms)) return;
   if (g_window.insert(base).second) g_pending.insert(base);
-  g_last_stream_ms = NowMs();
+  g_last_stream_ms = seen;
   g_new = true;
 }
 
@@ -124,7 +128,14 @@ void Gow3CheckpointStreamTick() {
   const int64_t now = NowMs();
   // 0.6.6 (review #19): taken in one step - a package opened between a separate load and clear was lost until the next
   // open; exchange leaves a later open's flag set for the next tick
-  if (now >= g_next_scan_ms && g_new.exchange(false)) {
+  // to-do list 25 Nov (P1): also while packages are still pending (their LevelStreaming object may not want them loaded
+  // yet) - scanned again every 200 ms until it does or the window ends
+  bool scan = false;
+  if (now >= g_next_scan_ms) {
+    std::lock_guard lock(g_mutex);
+    scan = g_new.exchange(false) || !g_pending.empty();
+  }
+  if (scan) {
     g_next_scan_ms = now + 200;  // a full object scan: at most five a second, only in this window
     uint32_t& cls = g_cls;
     int &name = g_name, &loaded = g_loaded, &block = g_block;
@@ -145,17 +156,22 @@ void Gow3CheckpointStreamTick() {
         std::lock_guard lock(g_mutex);
         pending = g_pending;
       }
+      // to-do list 25 Nov (P1): a pending name stays until an object that wants it loaded was handled (0.6.9 dropped it
+      // before testing bShouldBeLoaded - a package opened just before its object asked for it was never waited for);
+      // every matching object is handled before the names go
+      std::set<std::string> handled;
       for (uint32_t ls : obj::FindInstancesOf(cls)) {
         const std::string pkg = Lower(obj::Name(obj::Read32(ls + uint32_t(name))));
         if (!pending.count(pkg)) continue;
-        {
-          std::lock_guard lock(g_mutex);
-          g_pending.erase(pkg);
-        }
         if (!(obj::Read32(ls + uint32_t(loaded)) & loadedMask)) continue;
         const uint32_t v = obj::Read32(ls + uint32_t(block));
         g_blocked.push_back({ls, (v & blockMask) != 0});
         if (!(v & blockMask)) obj::Write32(ls + uint32_t(block), v | blockMask);
+        handled.insert(pkg);
+      }
+      if (!handled.empty()) {
+        std::lock_guard lock(g_mutex);
+        for (const std::string& h : handled) g_pending.erase(h);
       }
     } else {
       static bool warned = false;
@@ -163,8 +179,22 @@ void Gow3CheckpointStreamTick() {
       warned = true;
     }
   }
-  const int64_t start = g_checkpoint_ms.load();
-  if (now - last < 750 && now - start < REXCVAR_GET(gow3_checkpoint_stream_wait_ms) + 750) return;
+  // to-do list 25 Nov (P1): "is the window over" decided and the window taken in one step under the lock, from the
+  // latest package time (a package recorded meanwhile keeps the window open instead of being cleared with it)
+  std::set<std::string> window;
+  int64_t final_last = 0, start = 0;
+  {
+    std::lock_guard lock(g_mutex);
+    final_last = g_last_stream_ms.load();
+    if (final_last < 0) return;
+    start = g_checkpoint_ms.load();
+    const int64_t end_now = NowMs();
+    if (end_now - final_last < 750 && end_now - start < int64_t(REXCVAR_GET(gow3_checkpoint_stream_wait_ms)) + 750) return;
+    window.swap(g_window);
+    g_pending.clear();
+    g_last_stream_ms = -1;  // with the swap: a package recorded after it starts a new window, not lost
+    g_new = false;
+  }
   // the window is over: the flags back as they were
   size_t set = 0;
   for (const Blocked& b : g_blocked) {
@@ -172,16 +202,9 @@ void Gow3CheckpointStreamTick() {
     ++set;
     obj::Write32(b.ls + uint32_t(g_block), obj::Read32(b.ls + uint32_t(g_block)) & ~g_blockMask);
   }
-  std::set<std::string> window;
-  {
-    std::lock_guard lock(g_mutex);
-    window.swap(g_window);
-    g_pending.clear();
-    g_last_stream_ms = -1;  // with the swap: a package recorded after it starts a new window, not lost
-  }
   std::string names;
   for (const std::string& n : window) names += " " + n;
-  REXLOG_INFO("checkpoint restore: waited {} ms for {} streamed packages ({} set to block on load):{}", last - start,
+  REXLOG_INFO("checkpoint restore: waited {} ms for {} streamed packages ({} set to block on load):{}", final_last - start,
               window.size(), set, names);
   g_blocked.clear();
 }
