@@ -38,7 +38,7 @@ for f in third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_part
 done
 o=$OUT/obj/miniz.o; objs="$objs $o"
 [ -f $o ] || x86_64-w64-mingw32-gcc $OPT -w -c third_party/miniz/miniz.c -o $o
-# 0.4.9: .7z updates - the LZMA SDK 23.01 7z decoder (public domain, third_party/lzma; licenses/LZMA-SDK-public-domain.txt)
+# 0.4.9: .7z updates - the LZMA SDK 7z decoder (26.06 since 0.7.0) (public domain, third_party/lzma; licenses/LZMA-SDK-public-domain.txt)
 for f in third_party/lzma/*.c; do
   o=$OUT/obj/lzma_$(basename $f .c).o; objs="$objs $o"
   [ -f $o ] && [ $o -nt $f ] || x86_64-w64-mingw32-gcc $OPT -w -DZ7_EXTRACT_ONLY -c $f -o $o
