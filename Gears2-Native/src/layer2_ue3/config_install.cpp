@@ -232,11 +232,18 @@ void EditTitleUpdateInis(rex::Runtime* runtime, const std::vector<ue3::ConfigEdi
   if (root.empty() || !fs::is_directory(root, ec)) return;
   const fs::path out = runtime->user_data_root() / "ini-edits" / "update";
   std::set<std::string> replaced;
-  for (const auto& e : fs::directory_iterator(root, ec)) {
+  // to-do list 25 Nov (P1): every directory call with an error code (the range-for's increment and is_regular_file()
+  // throw - the game stopped at start when the update folder went away mid-scan)
+  std::error_code scan_error;
+  for (fs::directory_iterator it(root, scan_error), end; !scan_error && it != end; it.increment(scan_error)) {
+    const fs::directory_entry& e = *it;
     const std::string n = rex::path_to_utf8(e.path().filename());
     const std::string ln = Lower(n);
-    if (!e.is_regular_file() || ln.rfind("tu__", 0) != 0 || !ln.ends_with(".ini")) continue;
+    if (ln.rfind("tu__", 0) != 0 || !ln.ends_with(".ini")) continue;
+    std::error_code type_error;
+    if (!e.is_regular_file(type_error)) continue;
     std::ifstream in(e.path(), std::ios::binary);
+    if (!in) { REXLOG_WARN("ue3_ini_edits: title update: cannot open {}", n); continue; }
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (text.size() >= 2 && (uint8_t(text[0]) == 0xFF || uint8_t(text[0]) == 0xFE)) continue;  // UTF-16: not seen in a TU
     ue3::ConfigBundle b;
@@ -276,12 +283,35 @@ void EditTitleUpdateInis(rex::Runtime* runtime, const std::vector<ue3::ConfigEdi
       for (const ue3::ConfigKey& k : sec.keys) o += k.key.Utf8() + "=" + k.value.Utf8() + "\r\n";
       o += "\r\n";
     }
-    fs::create_directories(out, ec);
-    std::ofstream w(out / n, std::ios::binary | std::ios::trunc);
-    w.write(o.data(), std::streamsize(o.size()));
-    if (!w) { REXLOG_WARN("ue3_ini_edits: could not write {}", rex::path_to_utf8(out / n)); continue; }
+    // to-do list 25 Nov (P1): written to a .new file, closed, then renamed over the edited copy - a failed write or
+    // close no longer leaves a partial file that update:\ then shows instead of the title update's own
+    std::error_code publish_error;
+    fs::create_directories(out, publish_error);
+    if (publish_error) { REXLOG_WARN("ue3_ini_edits: title update: cannot make the edits folder ({})", publish_error.value()); continue; }
+    const fs::path final_path = out / n;
+    fs::path staging = final_path;
+    staging += ".new";
+    {
+      std::ofstream w(staging, std::ios::binary | std::ios::trunc);
+      w.write(o.data(), std::streamsize(o.size()));
+      w.close();
+      if (!w) {
+        std::error_code ignored;
+        fs::remove(staging, ignored);
+        REXLOG_WARN("ue3_ini_edits: could not write {} - the title update's own is used", n);
+        continue;
+      }
+    }
+    fs::rename(staging, final_path, publish_error);
+    if (publish_error) {
+      std::error_code ignored;
+      fs::remove(staging, ignored);
+      REXLOG_WARN("ue3_ini_edits: could not replace the edited {} ({}) - the title update's own is used", n, publish_error.value());
+      continue;
+    }
     replaced.insert(ln);
   }
+  if (scan_error) REXLOG_WARN("ue3_ini_edits: title update: the folder could not be read to the end ({})", scan_error.value());
   if (replaced.empty()) return;
   constexpr const char* kUpdateOverlay = "\\Device\\Ue3IniUpdateOverlay";
   auto dev = std::make_unique<OverlayDevice>(kUpdateOverlay, root, out, replaced);
