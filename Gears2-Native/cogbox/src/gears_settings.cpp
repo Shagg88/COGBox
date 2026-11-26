@@ -850,6 +850,10 @@ TrueUpscale true_upscale_plan(Game g, int m, const Settings& s, const Environmen
     if (t.output_lines % t.out) return t;
     t.lines = t.output_lines / t.out;
     if (t.lines < 240 || t.lines == 720) return t;   // (720: the plain pair)
+    // Job b2397e (1080p Performance, 540 lines): the games round the screen's lines up to a multiple of 8 (544) and only
+    // keep a 16:9 screen when its width is exactly 16/9 of that (968x544 is not: Gears 2's UI went 4:3, 736x544, and
+    // the upscaler never found the scene). Both hold only for multiples of 72 (360, 432, 504 ...).
+    if (t.lines % 72) return t;
     t.ok = true;
     return t;
 }

@@ -493,7 +493,7 @@ int summary() {
                     // from O / pout lines: Quality 2 / 3, Performance 1 / 2, Ultra performance 1 / 3 (O = 720 x out)
                     const int pin = mode == 1 ? 2 : 1, pout = mode == 1 ? 3 : mode == 2 ? 2 : 3;
                     const int plines = 720 * out / pout;
-                    const bool plan = lines && mode && !perf && !fits && (720 * out) % pout == 0 && plines >= 240 && plines != 720;
+                    const bool plan = lines && mode && !perf && !fits && (720 * out) % pout == 0 && plines >= 240 && plines != 720 && plines % 72 == 0;   // b2397e: a clean 16:9 screen
                     const int scene = perf ? 1 : plan ? pin : !fits ? out : mode == 1 ? 2 : mode == 2 ? out / 2 : 1;
                     const bool gtao = has("--gow2_ao=gtao");
                     std::string why;
@@ -516,8 +516,7 @@ int summary() {
     // to-do list 25 Nov: true upscales at the 1080p / 900p render resolutions (every game): Quality 360 lines x3 with a 2x
     // scene, Performance 540 x2 / 450 x2 with a 1x scene; Ultra performance at 1080p 360 x3, 1x scene
     for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
-        for (const auto& c : { std::array<int, 4>{ 5, 1, 360, 3 }, std::array<int, 4>{ 5, 2, 540, 2 }, std::array<int, 4>{ 5, 3, 360, 3 },
-                               std::array<int, 4>{ 7, 2, 450, 2 }, std::array<int, 4>{ 7, 1, 300, 3 } }) {
+        for (const auto& c : { std::array<int, 4>{ 5, 1, 360, 3 }, std::array<int, 4>{ 5, 3, 360, 3 } }) {
             Environment e; e.update_ready = true; e.gpus = { "NVIDIA GeForce RTX 4070" };
             e.cap.exe_has = [](const std::string&) { return true; };
             e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
@@ -531,6 +530,21 @@ int summary() {
             if (!has(nl + std::to_string(c[2])) || !has("--gow2_renderer_resolution_scale=" + std::to_string(c[3])) || n != 2 ||
                 !has("--gow2_present_native_size=true") || !scene_mode_real(g, c[1], s, e)) {
                 std::cout << "FAIL true upscale: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1] << "\n"; ++fails; }
+        }
+    // Job b2397e: no true upscale where the lines would not be a clean 16:9 screen (a multiple of 72): 1080p Performance
+    // (540 -> the games' 544, Gears 2's UI went 4:3 and FSR never started), 900p Performance / Quality (450 / 300)
+    for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
+        for (const auto& c : { std::array<int, 2>{ 5, 2 }, std::array<int, 2>{ 7, 2 }, std::array<int, 2>{ 7, 1 } }) {
+            Environment e; e.update_ready = true; e.gpus = { "NVIDIA GeForce RTX 4070" };
+            e.cap.exe_has = [](const std::string&) { return true; };
+            e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
+            Store st; Settings s = st.view(g, e);
+            s.set("Resolution", c[0]); s.set("AAMode", 2); s.set("SceneMode", c[1]);
+            const TrueUpscale t = true_upscale_plan(g, c[1], s, e);
+            const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
+            bool sub = false;
+            for (const std::string& x : a) if (x.find("_native_lines=") != std::string::npos && x.find("_native_lines=1080") == std::string::npos && x.find("_native_lines=900") == std::string::npos) sub = true;
+            if (t.ok || sub) { std::cout << "FAIL no true upscale off 16:9: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1] << "\n"; ++fails; }
         }
     // GitHub #436: 768p and 900p are the true-lines path at 768 / 900 lines with an exe that has it, and the upscaled
     // 720p (as the old 1080p) without; a 1366 x 768 window sends that size
