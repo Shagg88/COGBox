@@ -315,7 +315,9 @@ class ShaderCache {
                   const std::string& messages, bool ok);
   bool PackFind(const std::string& name, std::vector<uint8_t>& bytecode);  // patch 0015
   void PackAppend(const std::string& name, const std::vector<uint8_t>& bytecode);
-  void Worker(ShaderCompiler* compiler);
+  // 0.7.0: live_only - this worker never takes the warm-up backlog, so a shader a draw needs never waits behind
+  // a long backlog compile on every thread (TODO doc report: shaders stuck behind one large shader).
+  void Worker(ShaderCompiler* compiler, bool live_only = false);
 
   gpu::Backend& backend_;
   std::unique_ptr<ShaderCompiler> sync_compiler_;  // built-ins, and the cache tag

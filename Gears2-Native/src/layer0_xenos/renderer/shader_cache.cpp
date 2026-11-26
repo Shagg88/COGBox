@@ -33,10 +33,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <thread>
 #include <system_error>
@@ -392,7 +394,11 @@ ShaderCache::ShaderCache(gpu::Backend& backend, const ShaderCompilerFactory& fac
     if (!c) break;
     worker_compilers_.push_back(std::move(c));
   }
-  for (auto& c : worker_compilers_) workers_.emplace_back([this, raw = c.get()] { Worker(raw); });
+  // 0.7.0: with two or more workers the first one takes live misses only (see Worker).
+  for (size_t i = 0; i < worker_compilers_.size(); ++i)
+    workers_.emplace_back([this, raw = worker_compilers_[i].get(), live_only = i == 0 && worker_compilers_.size() > 1] {
+      Worker(raw, live_only);
+    });
   stats_.threads = uint32_t(workers_.size());
 }
 
@@ -620,12 +626,12 @@ void ShaderCache::SaveToDisk(const std::string& name, const std::vector<uint8_t>
   if (ec) std::filesystem::remove(tmp, ec);
 }
 
-void ShaderCache::Worker(ShaderCompiler* compiler) {
+void ShaderCache::Worker(ShaderCompiler* compiler, bool live_only) {
   for (;;) {
     std::unique_ptr<Job> job;
     {
       std::unique_lock<std::mutex> lock(mutex_);
-      wake_.wait(lock, [this] { return stop_ || !queue_.empty() || !warm_queue_.empty(); });
+      wake_.wait(lock, [this, live_only] { return stop_ || !queue_.empty() || (!live_only && !warm_queue_.empty()); });
       if (stop_) return;
       // Live misses (what is on screen now) first, then the start-up warm-up backlog.
       auto& q = queue_.empty() ? warm_queue_ : queue_;
@@ -640,7 +646,18 @@ void ShaderCache::Worker(ShaderCompiler* compiler) {
       job->overlay_dwords.clear();
     } else job->ok = compiler->Compile(job->hlsl, job->stage, backend_.GetShaderIL(), job->bytecode, job->messages);
     job->ms = MsSince(t0);
-    if(!job->overlay_job) SaveToDisk(job->name, job->bytecode, job->hlsl, job->messages, job->ok);
+    // 0.7.0: the result is handed over first and written to the cache afterwards - the pack's lock and flush are
+    // shared by every worker, so a draw waiting for this shader no longer waits for other shaders' disk writes.
+    const bool save = !job->overlay_job;
+    std::string name, hlsl, messages;
+    std::vector<uint8_t> bytecode;
+    const bool ok = job->ok;
+    if (save) {
+      name = job->name;
+      hlsl = std::move(job->hlsl);
+      if (ok) bytecode = job->bytecode;
+      else messages = job->messages;
+    }
     job->hlsl.clear();
     job->hlsl.shrink_to_fit();
     {
@@ -648,6 +665,7 @@ void ShaderCache::Worker(ShaderCompiler* compiler) {
       done_.push_back(std::move(job));
     }
     done_cv_.notify_all();
+    if (save) SaveToDisk(name, bytecode, hlsl, messages, ok);
   }
 }
 
@@ -1024,7 +1042,45 @@ bool SpvStoreGet(uint64_t key, std::vector<uint32_t>& words) {
   ++g_spv_store.hits;
   return true;
 }
-void SpvStorePut(uint64_t key, const std::vector<uint32_t>& words) {
+// 0.7.0 (TODO doc report: shaders stuck behind one large shader): new SPIR-V and DXBC store records are written by
+// one writer thread. They were written on the thread that made them - the render thread for a live miss on the
+// synchronous paths - under the store's lock with a flush, so a draw could wait behind another thread's disk write.
+// A record that is dropped (queue full, the process ends first) only means that shader is made again next run.
+// Never destroyed and its thread never joined: at exit Windows ends the other threads before static destructors run,
+// and a destructor that took a lock such a thread held would never return. A record cut off by the exit is a torn
+// tail, cut off at the next open (both stores).
+struct StoreWriter {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::deque<std::function<void()>> queue;
+  bool started = false;
+  void Run() {
+    for (;;) {
+      std::function<void()> item;
+      {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [this] { return !queue.empty(); });
+        item = std::move(queue.front());
+        queue.pop_front();
+      }
+      item();
+    }
+  }
+};
+StoreWriter& g_store_writer = *new StoreWriter;
+void StoreWriterPost(std::function<void()> fn) {
+  {
+    std::lock_guard<std::mutex> lock(g_store_writer.mutex);
+    if (g_store_writer.queue.size() >= 4096) return;
+    g_store_writer.queue.push_back(std::move(fn));
+    if (!g_store_writer.started) {
+      std::thread([] { g_store_writer.Run(); }).detach();
+      g_store_writer.started = true;
+    }
+  }
+  g_store_writer.cv.notify_one();
+}
+void SpvStoreWrite(uint64_t key, const std::vector<uint32_t>& words) {
   std::lock_guard<std::mutex> lock(g_spv_store.mutex);
   if (g_spv_store.path.empty() || words.empty() || g_spv_store.index.count(key)) return;
   std::ofstream& f = g_spv_store.out;
@@ -1039,6 +1095,14 @@ void SpvStorePut(uint64_t key, const std::vector<uint32_t>& words) {
   g_spv_store.index[key] = {g_spv_store.end + 16, n};
   g_spv_store.end += 16 + uint64_t(n) * 4;
   ++g_spv_store.stored;
+}
+void SpvStorePut(uint64_t key, const std::vector<uint32_t>& words) {
+  if (words.empty()) return;
+  {
+    std::lock_guard<std::mutex> lock(g_spv_store.mutex);
+    if (g_spv_store.path.empty() || g_spv_store.index.count(key)) return;
+  }
+  StoreWriterPost([key, words] { SpvStoreWrite(key, words); });
 }
 }  // namespace
 void ShaderCache::SetSpirvStore(const std::filesystem::path& dir, uint32_t switches) {
@@ -1248,7 +1312,7 @@ bool DxbcStoreGet(uint64_t key, dxbc_gen::DxbcTranslation& dt) {
   ++g_dxbc_store.hits;
   return true;
 }
-void DxbcStorePut(uint64_t key, const dxbc_gen::DxbcTranslation& dt) {
+void DxbcStoreWrite(uint64_t key, const dxbc_gen::DxbcTranslation& dt) {
   if (!dt.ok || dt.bytecode.empty() || dt.bytecode.size() > (32u << 20)) return;  // only good translations (a failure takes the HLSL path each time)
   {
     std::lock_guard<std::mutex> lock(g_dxbc_store.mutex);
@@ -1270,6 +1334,16 @@ void DxbcStorePut(uint64_t key, const dxbc_gen::DxbcTranslation& dt) {
   g_dxbc_store.index[key] = {g_dxbc_store.end + kDxbcRecordHeader, bytes};
   g_dxbc_store.end += kDxbcRecordHeader + bytes;
   ++g_dxbc_store.stored;
+}
+void DxbcStorePut(uint64_t key, const dxbc_gen::DxbcTranslation& dt) {
+  if (!dt.ok || dt.bytecode.empty() || dt.bytecode.size() > (32u << 20)) return;
+  {
+    std::lock_guard<std::mutex> lock(g_dxbc_store.mutex);
+    if (g_dxbc_store.path.empty() || g_dxbc_store.index.count(key)) return;
+  }
+  {
+  }
+  StoreWriterPost([key, dt] { DxbcStoreWrite(key, dt); });
 }
 // This executable's size and last write time: a rebuilt (or updated) game gets new keys.
 uint64_t ExecutableIdentity() {
@@ -1549,6 +1623,7 @@ void ShaderCache::SpvWorker() {
     const auto t0 = std::chrono::steady_clock::now();
     const uint64_t store_key = SpvKey(job->bytecode.data(), job->bytecode.size(), job->spirv_precise, g_spv_store.switches);
     dxbc_spirv::SpirvResult sv;
+    bool store = false;
     if (SpvStoreGet(store_key, sv.words)) {  // the same DXBC was converted for another shader meanwhile
       sv.ok = true;
     } else {
@@ -1557,12 +1632,11 @@ void ShaderCache::SpvWorker() {
       // off anyway (review). The store's lock is taken at normal priority: the render thread takes it too (review).
       if (sv.ok && (!job->spirv_urgent || !g_spv_optimise.load())) {
         OptimiseSpirv(sv.words);
-        if (!live) SpvThreadPriority(true);
-        SpvStorePut(store_key, sv.words);
-        if (!live) SpvThreadPriority(false);
+        store = true;  // 0.7.0: written after the result is handed over (below)
       }
     }
     job->ok = sv.ok && !sv.words.empty();
+    const bool job_ok = job->ok;
     if (job->ok) {
       job->bytecode.resize(sv.words.size() * 4);
       std::memcpy(job->bytecode.data(), sv.words.data(), job->bytecode.size());
@@ -1586,6 +1660,8 @@ void ShaderCache::SpvWorker() {
       live_now = true;
     }
     done_cv_.notify_all();
+    // The store's lock is taken at normal priority (the render thread takes it too), after the hand-over.
+    if (store && job_ok) SpvStorePut(store_key, sv.words);
   }
 }
 void ShaderCache::SetSpirvBacklogThreads(uint32_t n) {
@@ -2252,7 +2328,8 @@ const GuestShader& ShaderCache::GetNativeOverlay(uint64_t hash,const uint32_t* d
   }
   result.state=ShaderState::kPending;
   {std::lock_guard<std::mutex> lock(mutex_);(warm?warm_queue_:queue_).push_back(std::move(job));}
-  ++in_flight_;++stats_.queued;wake_.notify_one();return result;
+  // 0.7.0: a backlog job must not wake only the live-only worker (it would sleep again and the job wait)
+  ++in_flight_;++stats_.queued;if(warm) wake_.notify_all(); else wake_.notify_one();return result;
 }
 
 gpu::ShaderHandle ShaderCache::GetNativeSceneUi(const uint32_t* dwords, size_t count) {
@@ -2442,7 +2519,8 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
       std::lock_guard<std::mutex> lock(mutex_);
       (warm ? warm_queue_ : queue_).push_back(std::move(job));
     }
-    wake_.notify_one();
+    if (warm) wake_.notify_all();  // 0.7.0: not only the live-only worker (see Worker)
+    else wake_.notify_one();
     ++in_flight_;
     ++stats_.queued;
   }
