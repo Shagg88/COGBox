@@ -248,15 +248,26 @@ inline void Confine(rex::ui::Window* w, bool want) {
     DWORD pid = 0;
     if (!w || !w->HasFocus() || !fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) want = false;
   }
+  auto release = [] { if (g_clipped.exchange(false)) ClipCursor(nullptr); };
   if (!want) {
-    if (g_clipped.exchange(false)) ClipCursor(nullptr);
+    release();
     return;
   }
+  // to-do list 25 Nov (#430): a window in transition (Alt+Tab, a menu, fullscreen switch, a move between monitors) can fail
+  // to give its client rect or its screen position - then the clip goes (an old clip or a rect in the wrong space would
+  // keep the pointer in the wrong place); it is set again at the next mouse event that finds the window settled
   RECT r{};
-  if (!GetClientRect(fg, &r) || r.right <= r.left || r.bottom <= r.top) return;
-  POINT p[2] = {{r.left, r.top}, {r.right, r.bottom}};
-  ClientToScreen(fg, &p[0]);
-  ClientToScreen(fg, &p[1]);
+  POINT p[2] = {};
+  const bool rect_ok = GetClientRect(fg, &r) && r.right > r.left && r.bottom > r.top;
+  if (rect_ok) { p[0] = {r.left, r.top}; p[1] = {r.right, r.bottom}; }
+  if (!rect_ok || !ClientToScreen(fg, &p[0]) || !ClientToScreen(fg, &p[1]) || p[1].x <= p[0].x || p[1].y <= p[0].y ||
+      GetForegroundWindow() != fg) {
+    static std::atomic<int> failed{0};
+    if (g_clipped.load() && failed.fetch_add(1) < 5)
+      REXLOG_INFO("ue3_mouse_confine: the window's place could not be read (in transition) - pointer released");
+    release();
+    return;
+  }
   const RECT want_rect{p[0].x, p[0].y, p[1].x, p[1].y};
   RECT cur{};
   if (g_clipped.load() && GetClipCursor(&cur) && EqualRect(&cur, &want_rect)) return;
