@@ -57,7 +57,11 @@ jobs:
             def downloads: [.assets[]? | "[\(.name)](\(.browser_download_url)) (\((.size / 1048576) | floor) MB)"] | join("\n");
             {
               content: (if $mention == "" then null else $mention end),
-              allowed_mentions: { parse: ["everyone", "roles"] },
+              # to-do list 25 Nov: only the ping that was configured is allowed - one role (<@&id>), or @everyone / @here
+              # when that is the setting; a mention anywhere else in the notes never pings anyone
+              allowed_mentions: (if ($mention | test("^<@&[0-9]+>$")) then { parse: [], roles: [$mention | ltrimstr("<@&") | rtrimstr(">")] }
+                                 elif ($mention == "@everyone" or $mention == "@here") then { parse: ["everyone"] }
+                                 else { parse: [] } end),
               embeds: [{
                 title: "\(.name // .tag_name) is out",
                 url: .html_url,
