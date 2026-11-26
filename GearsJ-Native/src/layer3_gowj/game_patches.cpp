@@ -213,6 +213,9 @@ REXCVAR_DECLARE(bool, cogbox_test_skip_movies);  // defined below (no movie play
 
 namespace {
 using LoadClock = std::chrono::steady_clock;
+int64_t LoadMonoMs() {  // to-do list 25 Nov (#405): the same clock on every loading-cap line
+  return std::chrono::duration_cast<std::chrono::milliseconds>(LoadClock::now().time_since_epoch()).count();
+}
 std::atomic<int64_t> g_load_start{0};     // steady_clock ticks of the loading movie's open; 0 = no loading screen
 std::atomic<int64_t> g_load_last_pkg{0};  // the last .xxx opened since then
 std::atomic<int64_t> g_load_last_trigger{0};  // the last loading movie / *_P.xxx (a real level change)
@@ -292,8 +295,8 @@ void OnGowjFileOpened(std::string_view guest_path, const std::filesystem::path*)
       return;
     }
     if (g_load_start.exchange(now) == 0)
-      REXLOG_INFO("gowj_loading_fps: cap on - file-open signal, no engine answer yet ({}), engine limit {} fps", guest_path,
-                  REXCVAR_GET(gowj_loading_fps));
+      REXLOG_INFO("gowj_loading_fps: cap on - file-open signal, no engine answer yet ({}), engine limit {} fps at monotonic_ms={}",
+                  guest_path, REXCVAR_GET(gowj_loading_fps), LoadMonoMs());
     else if (seen_count <= 12)
       REXLOG_INFO("gowj_loading_fps: cap kept on - {} ({})", movie ? "loading movie" : "new level package", guest_path);
     g_load_last_pkg.store(now);
@@ -323,7 +326,8 @@ void ReleaseLoadingClamp(int64_t start, const char* why, std::chrono::steady_clo
     }
     g_load_by_engine.store(false);
     REXLOG_INFO("gowj_loading_fps: cap off - {} after {:.1f} s, the player's own limit again ({} level package(s), {} "
-                "re-read(s) ignored)", why, std::chrono::duration<double>(since_start).count(), levels, reopens);
+                "re-read(s) ignored) at monotonic_ms={}", why, std::chrono::duration<double>(since_start).count(), levels,
+                reopens, LoadMonoMs());
   }
 }
 bool LoadingClampActive() {
@@ -342,7 +346,7 @@ bool LoadingClampActive() {
         g_load_reopens = 0;
       }
       REXLOG_INFO("gowj_loading_fps: cap on - engine signal: the loading movie is playing (the game's own check, "
-                  "0x82B8AF98), engine limit {} fps", REXCVAR_GET(gowj_loading_fps));
+                  "0x82B8AF98), engine limit {} fps at monotonic_ms={}", REXCVAR_GET(gowj_loading_fps), LoadMonoMs());
     } else if (!g_load_by_engine.load()) {  // a file-open window from before the engine answered: the engine takes over
       REXLOG_INFO("gowj_loading_fps: cap kept on - engine signal: the loading movie is playing (0x82B8AF98); it now "
                   "decides when the cap ends");
@@ -397,7 +401,16 @@ uint32_t LoadBe32(const uint8_t* base, uint32_t guest) {
 
 // GitHub #77 / #318: the engine's own loading state (see g_load_flag). Once called, the file-open heuristic no longer
 // starts, re-arms or ends the cap.
-void GowjSetLoadingState(bool loading) { g_load_flag.store(loading ? 1 : 0, std::memory_order_relaxed); }
+// to-do list 25 Nov (#405 trace): each change of the engine's answer is logged once, with the monotonic time also on the
+// cap's on / off lines - a hang before the first change points at the level transition, a movie that ended while the
+// cap stayed on at the release logic. Called every engine tick: only a change is logged.
+void GowjSetLoadingState(bool loading) {
+  const int next = loading ? 1 : 0;
+  const int previous = g_load_flag.exchange(next, std::memory_order_relaxed);
+  if (previous == next) return;
+  REXLOG_INFO("gowj_loading_fps: movie state {} -> {} at monotonic_ms={} (requested_max_fps={}, loading_cap={})", previous,
+              next, LoadMonoMs(), LiveMaxFps(), REXCVAR_GET(gowj_loading_fps));
+}
 
 // GitHub #318: once per engine tick, on the game thread, at the entry of UEngine::GetMaxTickRate (our override in
 // cheats.cpp, before the original): ask the game whether its loading movie is playing - its own check sub_82B8AF98,
