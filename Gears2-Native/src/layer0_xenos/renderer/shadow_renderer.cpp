@@ -13286,30 +13286,34 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         ++memo_gen_;
       }
     }
-    for (uint32_t i = 0; i < 96; ++i) {
-      if (!((s.vfetch_constants[i >> 5] >> (i & 31)) & 1)) continue;
-      const uint32_t dw0 = r[kRegFetchConst + 2 * i], dw1 = r[kRegFetchConst + 2 * i + 1];
-      // Patch 0049 (Canary b083312 + gpu_allow_invalid_fetch_constants, default true): a vertex fetch constant with
-      // another type is still uploaded (its draw's shader reads it either way; before, its bytes were never made
-      // current - missing character models in 5454086C / 425607FE on Canary).
-      if ((dw0 & 3) != 3) {
-        if (!vertex_any_type_) continue;  // not a vertex fetch constant (kVertex = 3), skipped as before
-        ++stats_.vertex_other_type;
-      }
-      VertexMemo& m = vertex_memo_[i];
-      if (vertex_reuse_ && m.gen == memo_gen_ && m.dw0 == dw0 && m.dw1 == dw1) {
-        fetch_[2 * i] = m.out0;
-        fetch_[2 * i + 1] = m.out1;
-        ++stats_.vertex_memo_hits;
-        continue;
-      }
-      UploadVertexSlot(base, i, dw0, dw1);
-      if (vertex_reuse_) {
-        if (backend_->Stats().submits != memo_list_) {  // the ring filled and a new list began inside this upload
-          memo_list_ = backend_->Stats().submits;
-          ++memo_gen_;
+    // to-do list 25 Nov (per-draw CPU): only the set bits of the vertex fetch mask are visited (the same slots in the
+    // same order; 96 tests per draw before)
+    for (uint32_t word = 0; word < 3; ++word) {
+      for (uint32_t mask = s.vfetch_constants[word]; mask; mask &= mask - 1u) {
+        const uint32_t i = word * 32u + uint32_t(std::countr_zero(mask));
+        const uint32_t dw0 = r[kRegFetchConst + 2 * i], dw1 = r[kRegFetchConst + 2 * i + 1];
+        // Patch 0049 (Canary b083312 + gpu_allow_invalid_fetch_constants, default true): a vertex fetch constant with
+        // another type is still uploaded (its draw's shader reads it either way; before, its bytes were never made
+        // current - missing character models in 5454086C / 425607FE on Canary).
+        if ((dw0 & 3) != 3) {
+          if (!vertex_any_type_) continue;  // not a vertex fetch constant (kVertex = 3), skipped as before
+          ++stats_.vertex_other_type;
         }
-        m = {memo_gen_, dw0, dw1, fetch_[2 * i], fetch_[2 * i + 1]};
+        VertexMemo& m = vertex_memo_[i];
+        if (vertex_reuse_ && m.gen == memo_gen_ && m.dw0 == dw0 && m.dw1 == dw1) {
+          fetch_[2 * i] = m.out0;
+          fetch_[2 * i + 1] = m.out1;
+          ++stats_.vertex_memo_hits;
+          continue;
+        }
+        UploadVertexSlot(base, i, dw0, dw1);
+        if (vertex_reuse_) {
+          if (backend_->Stats().submits != memo_list_) {  // the ring filled and a new list began inside this upload
+            memo_list_ = backend_->Stats().submits;
+            ++memo_gen_;
+          }
+          m = {memo_gen_, dw0, dw1, fetch_[2 * i], fetch_[2 * i + 1]};
+        }
       }
     }
   }

@@ -1643,7 +1643,9 @@ void TextureCache::FreeUnusedPacks(uint64_t target) {
   std::vector<std::pair<uint64_t, uint64_t>> unused;  // (last used, hash)
   for (const auto& [hash, sh] : pack_shared_) if (!sh.refs) unused.push_back({sh.last_used, hash});
   if (unused.empty()) return;
-  std::sort(unused.begin(), unused.end());
+  // to-do list 25 Nov: oldest first only matters when stopping at a target - FreeUnusedPacks(0) frees every one (the
+  // backend defers each destruction until the GPU is past it, so their order doesn't matter)
+  if (target) std::sort(unused.begin(), unused.end());
   for (const auto& [used, hash] : unused) {
     if (target && stats_.host_bytes <= target) break;
     auto sh = pack_shared_.find(hash);
