@@ -480,6 +480,21 @@ static bool fail(const std::string &why)
     return false;
 }
 
+// TODO 25 Nov (P0, update recovery): <COGBox>\CogBox-update.journal exists from just before the first file is replaced
+// until the update finished or was put back completely. While it is there the files an update replaced
+// (<name>.old-cogbox) are the only copies of the release that worked: update_tidy keeps them (and puts back any whose
+// file is missing) and no new install starts, which would replace those copies with whatever is there now.
+static std::wstring journal_path(const std::wstring &dir) { return dir + L"\\CogBox-update.journal"; }
+static bool journal_write(const std::wstring &dir, const std::string &text)
+{
+    HANDLE h = CreateFileW(journal_path(dir).c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, text.data(), (DWORD)text.size(), &wrote, NULL) && wrote == text.size() && FlushFileBuffers(h);
+    CloseHandle(h);
+    return ok;
+}
+
 // The player's own things are never touched by an update, even if an archive held them by mistake (cleanup049: the
 // list is update_logic.cpp update_protected_path, so test/upgrade_cleanup_test.cpp checks it on Linux).
 static bool protected_path(const std::string &rel) { return update_protected_path(rel); }
@@ -558,16 +573,29 @@ static bool unpack(const std::wstring &archive, const std::string &ext)
     if (!has_launcher) return fail("The update doesn't hold CogBox.exe - nothing was changed.");
     ulog("unpacking %u entries", count);
 
-    struct Done { std::wstring target; bool had_old; };
+    // TODO 25 Nov (P0): the undo puts each original straight back over the new file (one rename) and checks it; the
+    // failure is published only after the undo (fail() lets a retry start); the journal keeps the originals safe when
+    // something couldn't be put back.
+    struct Done { std::wstring target; bool had_old; std::string rel; };
     std::vector<Done> done;
-    auto undo = [&] {
+    auto undo = [&]() -> bool {
+        bool all = true;
         for (auto it = done.rbegin(); it != done.rend(); ++it) {
-            DeleteFileW(it->target.c_str());
-            if (it->had_old) MoveFileExW((it->target + L".old-cogbox").c_str(), it->target.c_str(), MOVEFILE_REPLACE_EXISTING);
+            BOOL back;
+            if (it->had_old) back = MoveFileExW((it->target + L".old-cogbox").c_str(), it->target.c_str(), MOVEFILE_REPLACE_EXISTING);
+            else back = DeleteFileW(it->target.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;   // a file this update added
+            if (!back) {
+                ulog("  undo: %s could NOT be put back (Windows error %lu)", it->rel.c_str(), (unsigned long)GetLastError());
+                all = false;
+            }
         }
+        return all;
     };
-    bool ok = true;
-    for (unsigned i = 0; i < count && ok; i++) {
+    if (!journal_write(g_exe_dir, "A COGBox update started replacing files here. Until it finishes, the files it replaced are kept as "
+                                  "<name>.old-cogbox (the launcher puts them back if needed).\r\n"))
+        return fail("Couldn't write in the COGBox folder - nothing was changed.");
+    std::string error;
+    for (unsigned i = 0; i < count && error.empty(); i++) {
         if (e.dirs[i]) continue;
         std::string rel = e.names[i].substr(std::min(strip, e.names[i].size()));
         if (rel.empty() || rel.find("..") != std::string::npos || rel[0] == '/' || rel[0] == '\\' || rel.find(':') != std::string::npos) continue;   // P0-6: rooted with \ too
@@ -583,7 +611,7 @@ static bool unpack(const std::wstring &archive, const std::string &ext)
         make_dirs_for(target);
         const unsigned char *p = NULL;
         size_t size = 0;
-        if (!e.get(i, &p, &size)) { e.release(); ok = fail("The update couldn't be unpacked (" + rel + ")."); break; }
+        if (!e.get(i, &p, &size)) { e.release(); error = "The update couldn't be unpacked (" + rel + ")."; break; }
         HANDLE f = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         bool written = f != INVALID_HANDLE_VALUE;
         for (size_t at = 0; written && at < size;) {   // (WriteFile takes 32-bit sizes)
@@ -593,23 +621,33 @@ static bool unpack(const std::wstring &archive, const std::string &ext)
         }
         if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
         e.release();
-        if (!written) { DeleteFileW(fresh.c_str()); ok = fail("Couldn't write " + rel + " (is the disk full?)."); break; }
+        if (!written) { DeleteFileW(fresh.c_str()); error = "Couldn't write " + rel + " (is the disk full?)."; break; }
         bool had = GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES;
         if (had && !MoveFileExW(target.c_str(), (target + L".old-cogbox").c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(fresh.c_str());
-            ok = fail("Couldn't replace " + rel + " (is a game still running?).");
+            error = "Couldn't replace " + rel + " (is a game still running?).";
             break;
         }
-        done.push_back({target, had});   // from here on the undo puts the old one back (review 2)
+        done.push_back({target, had, rel});   // from here on the undo puts the old one back (review 2)
         if (!MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(fresh.c_str());
-            ok = fail("Couldn't replace " + rel + ".");
+            error = "Couldn't replace " + rel + ".";
             break;
         }
         InterlockedExchange(&g_ipermille, (LONG)((i + 1) * 1000ull / count));
     }
-    if (!ok) { undo(); return false; }
+    if (!error.empty()) {
+        if (undo()) {
+            DeleteFileW(journal_path(g_exe_dir).c_str());   // everything is as it was
+            return fail(error + " Nothing was changed.");
+        }
+        journal_write(g_exe_dir, "A COGBox update failed and some replaced files could not be put back. The files it replaced "
+                                 "are kept as <name>.old-cogbox. Download COGBox from its page and unpack it over this folder.\r\n");
+        return fail(error + " Some files couldn't be put back - COGBox keeps the old copies (*.old-cogbox). Download COGBox "
+                    "from its page and unpack it over this folder.");
+    }
     ulog("installed %u files", (unsigned)done.size());
+    DeleteFileW(journal_path(g_exe_dir).c_str());   // complete: the next start's tidy removes the .old-cogbox copies
     return true;
 }
 
@@ -672,6 +710,11 @@ void update_install_start(const std::string &version)
 {
     if (g_istate == 1 || g_istate == 2 || g_istate == 3) return;
     g_exe_dir = exe_dir_here();
+    if (GetFileAttributesW(journal_path(g_exe_dir).c_str()) != INVALID_FILE_ATTRIBUTES) {   // TODO 25 Nov (P0)
+        fail("An earlier update didn't finish - its kept copies (*.old-cogbox) would be lost. Download COGBox from its page "
+             "and unpack it over this folder.");
+        return;
+    }
     g_iversion = version;
     g_ierror.clear();
     InterlockedExchange(&g_ipermille, 0);
@@ -725,6 +768,49 @@ int update_check_only(const std::string &current, const std::wstring &logPath)
     return rc;
 }
 
+// TODO 25 Nov (P0): every program file this folder's SHA256SUMS.txt lists is there with that content (the release is
+// whole - an update that finished after all, or a release unpacked over the folder by hand)
+static bool release_whole(const std::wstring &dir)
+{
+    HANDLE f = CreateFileW((dir + L"\\SHA256SUMS.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    std::string text(1 << 20, '\0');
+    DWORD got = 0;
+    const bool read = ReadFile(f, &text[0], (DWORD)text.size(), &got, NULL) != 0;
+    CloseHandle(f);
+    if (!read) return false;
+    text.resize(got);
+    size_t listed = 0;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.size() < 67 || line[64] != ' ') continue;
+        const std::string want = line.substr(0, 64);
+        size_t p = 64;
+        while (p < line.size() && (line[p] == ' ' || line[p] == '*')) p++;
+        std::string rel = line.substr(p);
+        for (char &c : rel) if (c == '/') c = '\\';
+        if (rel.empty() || rel.find("..") != std::string::npos || rel.find(':') != std::string::npos) return false;
+        HANDLE h = CreateFileW((dir + L"\\" + wide(rel)).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE) { ulog("  update journal: %s missing", rel.c_str()); return false; }
+        Hash sha(BCRYPT_SHA256_ALGORITHM, 32);
+        std::vector<unsigned char> buf(1 << 20);
+        DWORD n = 0;
+        while (ReadFile(h, buf.data(), (DWORD)buf.size(), &n, NULL) && n) sha.add(buf.data(), n);
+        CloseHandle(h);
+        std::string have = sha.hex(), w = want;
+        for (char &c : w) c = (char)tolower((unsigned char)c);
+        if (have != w) { ulog("  update journal: %s is not this release's", rel.c_str()); return false; }
+        listed++;
+    }
+    return listed > 0;
+}
+
+static bool g_tidy_keep_old = false;   // TODO 25 Nov (P0): an unfinished update - its .old-cogbox copies stay
+
 // the files the last update replaced, left as <name>.old-cogbox while the old launcher still ran them
 static void tidy(const std::wstring &dir, int depth)
 {
@@ -737,6 +823,13 @@ static void tidy(const std::wstring &dir, int depth)
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;   // never follow a link out of the folder (review 10)
             if (depth < 3 && n != L"game" && n != L"user" && n != L"logs" && n != L"shadercache" && _wcsicmp(n.c_str(), L"_old-files") != 0) tidy(dir + L"\\" + n, depth + 1);
+        } else if (g_tidy_keep_old && n.size() > 11 && n.compare(n.size() - 11, 11, L".old-cogbox") == 0) {
+            // an unfinished update: this copy may be the only one of a file that worked - kept; put back where the file is gone
+            const std::wstring orig = dir + L"\\" + n.substr(0, n.size() - 11);
+            if (GetFileAttributesW(orig.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                const bool back = MoveFileExW((dir + L"\\" + n).c_str(), orig.c_str(), 0) != 0;
+                ulog("  update journal: %s %s", utf8(orig).c_str(), back ? "was missing - put back from its .old-cogbox copy" : "is missing and could NOT be put back");
+            }
         } else if (n.size() > 11 && (n.compare(n.size() - 11, 11, L".old-cogbox") == 0 || n.compare(n.size() - 11, 11, L".new-cogbox") == 0)) {
             DeleteFileW((dir + L"\\" + n).c_str());
         } else if ((_wcsicmp(n.c_str(), L"TracyClientrd.dll") == 0 || _wcsicmp(n.c_str(), L"TracyClient.dll") == 0 ||
@@ -761,7 +854,27 @@ static void tidy(const std::wstring &dir, int depth)
     }
 }
 
-void update_tidy() { tidy(exe_dir_here(), 0); }
+int update_tidy()
+{
+    const std::wstring dir = exe_dir_here();
+    int result = 0;
+    g_tidy_keep_old = false;
+    if (GetFileAttributesW(journal_path(dir).c_str()) != INVALID_FILE_ATTRIBUTES) {   // TODO 25 Nov (P0)
+        ulog("update journal found: an update didn't finish (or couldn't put everything back)");
+        if (release_whole(dir)) {
+            DeleteFileW(journal_path(dir).c_str());
+            ulog("  every program file matches this folder's SHA256SUMS.txt - the release is whole; the kept copies go");
+            result = 1;
+        } else {
+            g_tidy_keep_old = true;
+            result = 2;
+        }
+        save_log();
+    }
+    tidy(dir, 0);
+    g_tidy_keep_old = false;
+    return result;
+}
 
 bool update_restart()
 {
