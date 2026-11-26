@@ -273,6 +273,12 @@ bool CameraMoveFromObjects(std::vector<ObjectSample> prev, std::vector<ObjectSam
   for (size_t i = 0; i < moves.size(); i += step) {
     size_t n = 0;
     for (const D& m : moves) n += close(moves[i], m) ? 1 : 0;
+    // to-do list 25 Nov (Deck CPU): every object agrees with this one - no later candidate can get more votes, and the
+    // result (the mean of the agreeing moves) is the same whichever unanimous candidate is kept (511 scans -> 1)
+    if (n == moves.size()) {
+      best = i, best_count = n;
+      break;
+    }
     const float len = std::fabs(moves[i].d[0]) + std::fabs(moves[i].d[1]) + std::fabs(moves[i].d[2]);
     if (n > best_count || (n == best_count && len < best_len)) best = i, best_count = n, best_len = len;
   }
