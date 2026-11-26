@@ -1710,6 +1710,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       scene_min_width_ = narrow_fb ? fb_width * 4u / 5u : kSceneMinWidth;
       scene_full_w_ = narrow_fb ? fb_width : kSceneFullWidth;
       scene_full_h_ = narrow_fb ? fb_height : kSceneFullHeight;
+      // the screen's own targets drawn at the scale although their pitch is under the threshold (1120): from 4/5 of
+      // its width up to the width rounded up to the 80-pixel EDRAM tile
+      if (rts_) rts_->SetScreenPitchRange(narrow_fb ? fb_width * 4u / 5u : 0u, narrow_fb ? (fb_width + 79u) / 80u * 80u : 0u);
     }
     box_memo_.valid = false;  // O6
     XENOS_SITE(1);

@@ -42,11 +42,14 @@ inline uint32_t g_fn_x = 0, g_fn_y = 0, g_slot = 0;
 // 1280 -> 1920 (a multiple of 8, as the size function's width hooks); a value already larger is left alone.
 inline uint32_t ScaleW(uint32_t w) {
   const uint32_t l = g_lines.load(std::memory_order_relaxed);
+  if (l && l < 720u)   // to-do list 25 Nov: a smaller screen - only a size still larger than it is scaled (b2397c: 640 -> 320 twice)
+    return (w > 1280u * l / 720u) ? (w * l / 720u + 7u) / 8u * 8u : w;
   return (l && w && w <= 1280u) ? (w * l / 720u + 7u) / 8u * 8u : w;
 }
 // 720 -> 1080 (even); also a wide picture's smaller height (ultrawide) by the same factor.
 inline uint32_t ScaleH(uint32_t h) {
   const uint32_t l = g_lines.load(std::memory_order_relaxed);
+  if (l && l < 720u) return (h > l) ? (h * l / 720u + 1u) & ~1u : h;   // to-do list 25 Nov (as ScaleW)
   return (l && h && h <= 720u) ? (h * l / 720u + 1u) & ~1u : h;
 }
 

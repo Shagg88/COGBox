@@ -147,7 +147,9 @@ class RenderTargetCache {
   // The scale a target with this pitch / MSAA is (or will be) drawn at.
   uint32_t ScaleForPhase(uint32_t pitch_pixels, uint32_t msaa, uint32_t phase) const {
     (void)msaa;
-    if (scale_ > 1 && scale_threshold_ && pitch_pixels <= scale_threshold_ && !ScaledAnyway(pitch_pixels)) return 1u;
+    if (scale_ > 1 && scale_threshold_ && pitch_pixels <= scale_threshold_ && !ScaledAnyway(pitch_pixels) &&
+        !(pitch_pixels >= screen_lo_ && pitch_pixels <= screen_hi_))
+      return 1u;
     if (scale_ > 1 && UnscaledAnyway(pitch_pixels)) return 1u;  // GitHub #212
     return phase ? phase : scale_;
   }
@@ -156,6 +158,10 @@ class RenderTargetCache {
   // GitHub #105 (--gow2_renderer_resolution_scale_pitches): surface pitches drawn at the scale even though they are at
   // or below the threshold (Gears 3's depth-of-field chain). Empty = the threshold alone, as before.
   void SetScaledPitches(std::vector<uint32_t> pitches) { scaled_pitches_ = std::move(pitches); }
+  // To-do list 25 Nov (true FSR / DLSS): a game screen narrower than the threshold (--gowN_native_lines below 720: 640x360)
+  // has its full-size targets at or below it - pitches lo..hi (the screen's width and a little less) are drawn at the
+  // scale too; the half-size post chains and wider targets (shadow maps) keep the threshold's rule. 0, 0 = off.
+  void SetScreenPitchRange(uint32_t lo, uint32_t hi) { screen_lo_ = lo, screen_hi_ = hi; }
   bool ScaledAnyway(uint32_t pitch_pixels) const {
     for (uint32_t p : scaled_pitches_)
       if (p == pitch_pixels) return true;
@@ -234,6 +240,7 @@ class RenderTargetCache {
   uint32_t scale_ = 1;
   uint32_t scale_threshold_ = 0;
   std::vector<uint32_t> scaled_pitches_;  // GitHub #105
+  uint32_t screen_lo_ = 0, screen_hi_ = 0;  // to-do list 25 Nov: SetScreenPitchRange
   std::vector<uint32_t> unscaled_pitches_;  // GitHub #212
   uint32_t phase_scale_ = 1;  // patch 0141
   uint64_t host_bytes_ = 0;
