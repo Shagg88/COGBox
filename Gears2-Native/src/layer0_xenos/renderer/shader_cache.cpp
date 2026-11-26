@@ -73,7 +73,12 @@ REXCVAR_DEFINE_STRING(gow2_renderer_hlsl_override_dir, "", "Gears2",
 REXCVAR_DEFINE_BOOL(gow3_hdr_compressed_lut, true, "Gears3",
                     "Native HDR: compress/sample/restore Gears 3 LUT grading; false uses edge-gradient sampling");
 
+REXCVAR_DEFINE_BOOL(gow2_shader_queue_old, false, "GPU",
+                    "Test only (0.7.0 A/B): the shader queues as in 0.6.9 - no live-only worker, results written to the "
+                    "cache before they are handed over, store records written on the thread that made them");
+
 namespace xenos::renderer {
+static bool ShaderQueueOld() { static const bool v = REXCVAR_GET(gow2_shader_queue_old); return v; }
 
 // Notes/80 s.16 (--gow2_pcss): Gears 3's three dynamic-shadow projection shaders keep their 9-tap 3x3 filter; PCSS is
 // computed from the same receiver depth and shadow-map coordinate and replaces the filter's combined result (r0.x)
@@ -396,7 +401,7 @@ ShaderCache::ShaderCache(gpu::Backend& backend, const ShaderCompilerFactory& fac
   }
   // 0.7.0: with two or more workers the first one takes live misses only (see Worker).
   for (size_t i = 0; i < worker_compilers_.size(); ++i)
-    workers_.emplace_back([this, raw = worker_compilers_[i].get(), live_only = i == 0 && worker_compilers_.size() > 1] {
+    workers_.emplace_back([this, raw = worker_compilers_[i].get(), live_only = i == 0 && worker_compilers_.size() > 1 && !ShaderQueueOld()] {
       Worker(raw, live_only);
     });
   stats_.threads = uint32_t(workers_.size());
@@ -648,7 +653,8 @@ void ShaderCache::Worker(ShaderCompiler* compiler, bool live_only) {
     job->ms = MsSince(t0);
     // 0.7.0: the result is handed over first and written to the cache afterwards - the pack's lock and flush are
     // shared by every worker, so a draw waiting for this shader no longer waits for other shaders' disk writes.
-    const bool save = !job->overlay_job;
+    if (ShaderQueueOld() && !job->overlay_job) SaveToDisk(job->name, job->bytecode, job->hlsl, job->messages, job->ok);
+    const bool save = !job->overlay_job && !ShaderQueueOld();
     std::string name, hlsl, messages;
     std::vector<uint8_t> bytecode;
     const bool ok = job->ok;
@@ -1120,6 +1126,7 @@ void SpvStorePut(uint64_t key, const std::vector<uint32_t>& words) {
     std::lock_guard<std::mutex> lock(g_spv_store.mutex);
     if (g_spv_store.path.empty() || g_spv_store.index.count(key)) return;
   }
+  if (ShaderQueueOld()) return SpvStoreWrite(key, words);
   StoreWriterPost([key, words] { SpvStoreWrite(key, words); });
 }
 }  // namespace
@@ -1361,6 +1368,7 @@ void DxbcStorePut(uint64_t key, const dxbc_gen::DxbcTranslation& dt) {
   }
   {
   }
+  if (ShaderQueueOld()) return DxbcStoreWrite(key, dt);
   StoreWriterPost([key, dt] { DxbcStoreWrite(key, dt); });
 }
 // This executable's size and last write time: a rebuilt (or updated) game gets new keys.
@@ -1650,7 +1658,8 @@ void ShaderCache::SpvWorker() {
       // off anyway (review). The store's lock is taken at normal priority: the render thread takes it too (review).
       if (sv.ok && (!job->spirv_urgent || !g_spv_optimise.load())) {
         OptimiseSpirv(sv.words);
-        store = true;  // 0.7.0: written after the result is handed over (below)
+        if (ShaderQueueOld()) SpvStorePut(store_key, sv.words);   // (test switch: before, as 0.6.9)
+        else store = true;  // 0.7.0: written after the result is handed over (below)
       }
     }
     job->ok = sv.ok && !sv.words.empty();
