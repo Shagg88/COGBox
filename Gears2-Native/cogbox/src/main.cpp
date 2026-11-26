@@ -1067,6 +1067,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         }
         if (a.run.proc && (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED)) { SDL_Delay(100); continue; }   // a game is playing
         if (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) { SDL_Delay(50); continue; }
+        // to-do list 25 Nov (handheld battery): while a game is playing and the launcher is visible but not in front (behind
+        // the game, e.g. under gamescope where it isn't minimized), it draws 4 times a second instead of every refresh;
+        // events, the game's exit and the music fade are still handled every 50 ms. Back in front: full rate at once.
+        if (a.run.proc && !(SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS)) {
+            static Uint64 lastDraw = 0;
+            const Uint64 now = SDL_GetTicks();
+            if (now - lastDraw < 250) { SDL_Delay(50); continue; }
+            lastDraw = now;
+        }
         // the controller works the launcher only while it is the window in front
         // On the front screen the D-pad / arrows turn the carousel and LB / RB choose Play or Settings (front.cpp keeps
         // that choice itself), so Dear ImGui's own navigation is off there unless a question box is open.
