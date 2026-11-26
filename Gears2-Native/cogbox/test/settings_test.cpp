@@ -406,6 +406,27 @@ int summary() {
             std::cout << "FAIL languages not on the copy (" << (miss ? "missing" : "present") << ")\n"; ++fails;
         }
     }
+    {   // job b2397d: Dynamic shadows Off - the games' own [SystemSettings] key in Gears 2 / 3 / Judgment (Gears 3 also
+        // the patch), not offered in Gears 1
+        for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment }) {
+            Environment e; e.update_ready = true;
+            e.cap.exe_has = [](const std::string&) { return true; };
+            e.cap.runtime_has = e.cap.exe_has; e.cap.file_next_to_exe = e.cap.exe_has;
+            Store st; Settings s = st.view(g, e);
+            const Option* od = find_option(g, "DynamicShadows");
+            const bool offered = od && available(*od, g, effective_version(g, s, e), s, e).ok;
+            s.set("DynamicShadows", 0);
+            const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
+            bool ini = false, patch = false;
+            for (const std::string& x : a) {
+                if (x.find("SystemSettings|DynamicShadows=False") != std::string::npos) ini = true;
+                if (x == "--gow3_patch_no_dynamic_shadows=true") patch = true;
+            }
+            if (offered != (g != Game::Gears1) || ini != (g != Game::Gears1) || patch != (g == Game::Gears3)) {
+                std::cout << "FAIL dynamic shadows game " << int(g) << " offered " << offered << " ini " << ini << " patch " << patch << "\n"; ++fails;
+            }
+        }
+    }
     {   // cg050: "Faster game code" is no user option; 0.6.3: no -normal exe or crash fallback either (one build per game)
         for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
             if (find_option(g, "FastCode")) { std::cout << "FAIL FastCode should not be a user option\n"; ++fails; }

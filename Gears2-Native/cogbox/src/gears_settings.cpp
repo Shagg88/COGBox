@@ -409,8 +409,8 @@ std::vector<Option> make_options(Game g) {
                "Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows.", 362),
         "shadowdetail");
     // Shagg 24 Nov 18:07 (a player: 900p Vulkan "rock solid" 60 with --gow3_patch_no_dynamic_shadows): no dynamic
-    // (projected) shadows at all, Canary's "Performance Patch A" (Sowa_95) - Gears 3 TU6. Gears 1 / 2 / Judgment have no
-    // such patch yet (Canary has none for them); their [SystemSettings] route needs an in-game A/B first. Appended id.
+    // (projected) shadows at all: [SystemSettings] DynamicShadows=False in Gears 2 / 3 / Judgment (job b2397d), plus
+    // Canary's "Performance Patch A" (Sowa_95) on Gears 3 TU6. Gears 1: not yet (no [SystemSettings]). Appended id.
     add(make("DynamicShadows", "Dynamic shadows", Tab::Graphics, Kind::Bool, PG, 1,
              "The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the "
              "game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay.", 0),
@@ -1049,9 +1049,9 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (g != Game::Judgment) return no(not_yet(gi));
     } else if (f == "bloom") {   // Canary: Gears 2 / 3 / Judgment; Gears 1's bloom shares its blur (DoF option there)
         if (g == Game::Gears1) return no("Gears 1: its bloom is drawn with the depth-of-field blur - Depth of field off softens it.");
-    } else if (f == "dynshadows") {   // Shagg 24 Nov: Gears 3 TU6 (Canary Performance Patch A); the others need their own way
-        if (g != Game::Gears3) return no(not_yet(gi));
-        if (!cap_exe(env, "gow3_patch_no_dynamic_shadows")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "dynshadows") {   // job b2397d: [SystemSettings] DynamicShadows=False - Gears 2 / 3 / Judgment
+        // Gears 1 has no [SystemSettings]; its A/B added keys the game may not read and stayed inconclusive.
+        if (g == Game::Gears1) return no(not_yet(gi));
     } else if (f == "filmgrain") {
         if (g != Game::Judgment) return no("Judgment only.");
         if (!cap_exe(env, "gowj_no_film_grain")) return no(not_yet(gi, "needs its next build"));
@@ -2473,7 +2473,12 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // 0.6.4 Shadow detail: the engine's own minimum and fade-in sizes for per-object shadows and pre-shadows, scaled
         // (the games' values: Gears 2 64 / 128; Gears 3 and Judgment 64 / 128 and pre-shadows 8 / 16). Missing keys are
         // left alone (a scale only changes a key the game has).
-        if (isG3 && avail("DynamicShadows") && !s.b("DynamicShadows")) a.push_back("--gow3_patch_no_dynamic_shadows=true");   // Shagg 24 Nov
+        // Job b2397d (same route, Off vs on, draws per frame): Gears 2 -14%, Gears 3 -6% (Canary's patch alone -4%),
+        // Judgment -27% - the games' own key, 'True' -> 'False' in every Coalesced file. Gears 3 also gets the patch.
+        if (!isG1 && avail("DynamicShadows") && !s.b("DynamicShadows")) {
+            ini.push_back(ei + "|SystemSettings|DynamicShadows=False");
+            if (isG3 && cap_exe(env, "gow3_patch_no_dynamic_shadows")) a.push_back("--gow3_patch_no_dynamic_shadows=true");
+        }
         const int sd = std::max(0, std::min(2, s.i("ShadowDetail")));
         if (avail("ShadowDetail") && sd > 0) {
             const char* f = sd == 1 ? "2" : "3";
