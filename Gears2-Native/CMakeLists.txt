@@ -200,6 +200,11 @@ if(WIN32)
 else()
     add_executable(gow2 ${GOW2_SOURCES})
 endif()
+# 27 Nov (profiling): a link map beside the exe, so a --gow2_profile list ("gow2.exe+RVA") can be named offline. Build
+# folder only - the packager copies the exe, never the map.
+if(WIN32 AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    target_link_options(gow2 PRIVATE "LINKER:/MAP:$<TARGET_FILE_DIR:gow2>/gow2.map")
+endif()
 target_link_libraries(gow2 PRIVATE gn_layer2_ue3)
 # 0.2.0 (GitHub #9): DirectX 12 Agility SDK - D3D12Core.dll in <exe>\D3D12\, chosen by agility.cpp's exports, so
 # Shader Model 6.6 works on Windows 10's older Direct3D 12 runtime too.

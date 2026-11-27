@@ -167,6 +167,18 @@ std::string ExeSymbol(uint64_t addr, const char* module) {
   return b;
 }
 
+// The running exe's own file name (gow1.exe / gow2.exe / gow3.exe / gowj.exe): the "+RVA" names are offsets into it
+// (27 Nov: a Gears 1 profile said "gow2.exe+..." - the name was fixed text).
+const char* ExeName() {
+  static const std::string name = [] {
+    char path[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, path, MAX_PATH);
+    const char* slash = strrchr(path, '\\');
+    return std::string(slash ? slash + 1 : path);
+  }();
+  return name.c_str();
+}
+
 std::string Symbol(uint64_t addr) {
   alignas(SYMBOL_INFO) char storage[sizeof(SYMBOL_INFO) + 256] = {};
   auto* sym = reinterpret_cast<SYMBOL_INFO*>(storage);
@@ -175,7 +187,7 @@ std::string Symbol(uint64_t addr) {
   DWORD64 disp = 0;
   static const uint64_t exe_lo = uint64_t(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
   for (const Range& r : g_modules)
-    if (r.lo == exe_lo && addr >= r.lo && addr < r.hi) return ExeSymbol(addr, "gow2.exe");  // never the PDB (job 2106: a stale one misnamed everything)
+    if (r.lo == exe_lo && addr >= r.lo && addr < r.hi) return ExeSymbol(addr, ExeName());  // never the PDB (job 2106: a stale one misnamed everything)
   if (SymFromAddr(GetCurrentProcess(), DWORD64(addr), &disp, sym)) return std::string(sym->Name, sym->NameLen);
   for (const Range& r : g_modules) {
     if (addr >= r.lo && addr < r.hi) {

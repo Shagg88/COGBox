@@ -142,6 +142,11 @@ if(WIN32)
 else()
     add_executable(gowj ${GOWJ_SOURCES})
 endif()
+# 27 Nov (profiling): a link map beside the exe, so a --gow2_profile list ("gowj.exe+RVA") can be named offline. Build
+# folder only - the packager copies the exe, never the map.
+if(WIN32 AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    target_link_options(gowj PRIVATE "LINKER:/MAP:$<TARGET_FILE_DIR:gowj>/gowj.map")
+endif()
 target_include_directories(gowj PRIVATE src/layer3_gowj)
 target_link_libraries(gowj PRIVATE gn_layer2_ue3)
 # 0.2.0 (GitHub #9): DirectX 12 Agility SDK - D3D12Core.dll in <exe>\D3D12\, chosen by agility.cpp's exports, so
