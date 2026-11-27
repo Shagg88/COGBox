@@ -368,6 +368,11 @@ struct BackendOptions {
   // only the span from the first to the last changed 16-byte row of the shadow (was: the whole block). The shadow ends
   // byte-identical either way; the upload ring still gets the whole block.
   bool const_dirty_span = false;
+  // perf071 (--gow2_renderer_sampler_frame_heaps, D3D12): a sampler table used in this frame is never overwritten for
+  // another set in the same frame; a full heap switches to the next one, and each frame starts on the heap its group
+  // used for the same place in the frame before (the sets of a frame repeat while the view does). (The renderer sets it
+  // from the cvar, default on; a backend made without the renderer keeps the 0.7.0 behaviour.)
+  bool sampler_frame_heaps = false;
   // Patch 0092 (Vulkan): clears of the current targets inside the open render pass (vkCmdClearAttachments).
   bool vk_clear_in_pass = false;
   // vkpass049 (Vulkan): back-to-back compute dispatches (resolves, texture loads) share barriers - no full barrier
@@ -503,6 +508,8 @@ struct BackendStats {
   double pipeline_warm_ms = 0.0;
   uint64_t sampler_heap_switches = 0;  // patch 0034: a full sampler heap swapped for a free one instead of waiting
   uint64_t sampler_table_hits = 0;                         // upl-n109: sampler sets found in the heap's cache
+  uint64_t sampler_tables_written_class[4] = {};  // perf071: tables written per size class (4, 8, 16, 32 samplers)
+  uint64_t sampler_frame_heaps = 0;               // perf071: sampler heaps used, summed over frames (/ frames = per frame)
   uint64_t texture_table_hits = 0, texture_table_misses = 0;  // upl-n109: texture descriptor tables reused / written
   uint64_t texture_table_hash_clashes = 0;  // perf 22 Nov (Vulkan): a cached view set with the same hash but another table
   uint64_t sampler_table_hash_clashes = 0;  // perf batch 2 (Vulkan): the same for sampler sets and sampler objects

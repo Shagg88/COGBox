@@ -2411,7 +2411,33 @@ class D3D12Backend final : public Backend {
     zeroed_this_frame_ = 0;  // 0.6.2 (#311)
     if (!ready_ || lost_) return;
     if (list_open_) Submit();
-    cur_pool_ = (cur_pool_ + 1) % kSamplerPools;
+    stats_.sampler_frame_heaps += sampler_frame_heaps_;
+    if (options_.sampler_frame_heaps) {  // perf071: groups of span heaps, frame f on group f mod (16 / span)
+      // (span at most 8 = 2 groups; a start heap the GPU may still read is never used - the fence check below takes
+      // another; the span shrinks only after 600 frames that all used fewer heaps)
+      if (sampler_frame_heaps_ > sampler_span_) sampler_span_ = std::min<uint32_t>(sampler_frame_heaps_, kSamplerPools / 2), sampler_span_low_ = 0;
+      else if (sampler_frame_heaps_ < sampler_span_ && ++sampler_span_low_ >= 600) --sampler_span_, sampler_span_low_ = 0;
+      else if (sampler_frame_heaps_ == sampler_span_) sampler_span_low_ = 0;
+      const uint32_t groups = kSamplerPools / sampler_span_;
+      const uint32_t want = uint32_t(sampler_frame_ % groups) * sampler_span_;
+      // A frame that spilled into the next group's heap leaves that heap just submitted: start on a heap the GPU is
+      // done with instead of waiting (the old wait below stays the last resort).
+      const uint64_t done = CompletedFence();
+      cur_pool_ = want;
+      if (sampler_pools_[want].fence > done)
+        for (uint32_t k = 1; k < kSamplerPools; ++k) {
+          const uint32_t q = (want + k) % kSamplerPools;
+          if (sampler_pools_[q].fence <= done) {
+            cur_pool_ = q;
+            break;
+          }
+        }
+    } else {
+      cur_pool_ = (cur_pool_ + 1) % kSamplerPools;
+    }
+    ++sampler_frame_;
+    sampler_frame_heaps_ = 1;
+    Pool().frame = sampler_frame_;  // perf071: the frame's first heap
     if (Pool().fence > CompletedFence()) {
       ++stats_.sampler_table_waits;
       WaitAt(Pool().fence, 2);
@@ -4097,16 +4123,21 @@ class D3D12Backend final : public Backend {
   // after SetDescriptorHeaps every table must be set again, and the draw-time ones are - static tables included).
   bool SwitchSamplerHeap() {
     const uint64_t done = CompletedFence();
-    for (uint32_t k = 1; k < kSamplerPools; ++k) {
+    for (uint32_t k = 1; k < kSamplerPools; ++k) {  // (perf071: k = 1 first = the next heap of the frame's group)
       const uint32_t p = (cur_pool_ + k) % kSamplerPools;
       SamplerPool& pool = sampler_pools_[p];
       if (pool.in_list || pool.fence > done) continue;
+      // perf071 (review): with the frame's tables kept, a heap this frame already filled (its list submitted since)
+      // would only be walked through again - one SetDescriptorHeaps per step - so it is not a target in this frame
+      if (options_.sampler_frame_heaps && pool.frame == sampler_frame_) continue;
       cur_pool_ = p;
+      pool.frame = sampler_frame_;
       for (SamplerTable& t : pool.tables) t.in_open_list = false;
       ID3D12DescriptorHeap* heaps[] = {shader_heap_, pool.heap};
       list_->SetDescriptorHeaps(2, heaps);
       pool.in_list = true;
       ++stats_.sampler_heap_switches;
+      ++sampler_frame_heaps_;  // perf071
       return true;
     }
     return false;
@@ -4131,6 +4162,7 @@ class D3D12Backend final : public Backend {
         SamplerTable& t = pool.tables[it->second];
         if (t.used && t.size == kSamplerClassSize[c] && std::equal(t.descs.begin(), t.descs.end(), s)) {
           ++stats_.sampler_table_hits;
+          t.frame = sampler_frame_;
           return it->second;
         }
       }
@@ -4150,7 +4182,9 @@ class D3D12Backend final : public Backend {
             pick = i;
             break;
           }
-          if (!t.in_open_list && t.fence <= done && t.fence < oldest) {
+          // perf071: not a table this frame used (unless waiting is all that is left) - a full class switches heap instead
+          if (!t.in_open_list && t.fence <= done && t.fence < oldest &&
+              (allow_wait || !options_.sampler_frame_heaps || t.frame != sampler_frame_)) {
             oldest = t.fence;
             pick = i;
           }
@@ -4175,7 +4209,9 @@ class D3D12Backend final : public Backend {
     t.used = true;
     t.hash = h;
     t.descs.assign(s, s + count);
+    t.frame = sampler_frame_;
     ++stats_.sampler_tables_written;
+    ++stats_.sampler_tables_written_class[pick_class];
     D3D12_CPU_DESCRIPTOR_HANDLE base = pool.heap->GetCPUDescriptorHandleForHeapStart();
     for (uint32_t i = 0; i < count; ++i) {
       const SamplerDesc& d = s[i];
@@ -4735,6 +4771,7 @@ class D3D12Backend final : public Backend {
     uint64_t fence = 0;  // last submission that used it (0 = only the open list or never)
     uint32_t offset = 0, size = 32;  // first heap slot, samplers written
     bool in_open_list = false;
+    uint64_t frame = 0;  // perf071: sampler_frame_ of the last frame that used it
   };
   struct SamplerPool {
     ID3D12DescriptorHeap* heap = nullptr;
@@ -4742,8 +4779,18 @@ class D3D12Backend final : public Backend {
     std::unordered_map<uint64_t, uint32_t> map;  // content hash -> table
     uint64_t fence = 0;                          // last submission that used this heap
     bool in_list = false;                        // patch 0034: bound in the open command list
+    uint64_t frame = 0;                          // perf071: sampler_frame_ of the last frame that bound it
   };
   SamplerPool sampler_pools_[kSamplerPools];
+  // perf071 (--gow2_renderer_sampler_frame_heaps): b2397v Judgment wrote ~160-205 sampler tables a frame standing still
+  // (found ~310): one frame's distinct sets are more than a heap's 196 tables, so tables used earlier in the frame (their
+  // list already done) were overwritten for new sets and written again later in the same frame. Now a frame takes as many
+  // heaps as it needs (span) and frame f starts on heap (f mod groups) x span, so the j-th heap of a frame holds the same
+  // part of the frame's sets as the j-th heap of the frame (groups) before.
+  uint64_t sampler_frame_ = 1;      // frame number for SamplerTable::frame
+  uint32_t sampler_frame_heaps_ = 1;  // heaps used in this frame
+  uint32_t sampler_span_ = 1;         // heaps per frame group
+  uint32_t sampler_span_low_ = 0;     // frames in a row that used fewer heaps than the span
   struct TextureTable {
     uint32_t base = 0, count = 0;
     uint64_t at = 0;  // ring_alloc_total_ when written

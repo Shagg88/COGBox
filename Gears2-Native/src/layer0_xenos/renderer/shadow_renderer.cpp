@@ -431,6 +431,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     options.gpu_timestamp_split = REXCVAR_GET(gow2_renderer_gpu_timestamp_split);  // patch 0109
     options.copy_threads = uint32_t(std::clamp(REXCVAR_GET(gow2_renderer_copy_threads), 0, 16));
     options.const_dirty_span = REXCVAR_GET(gow2_renderer_const_dirty_span);  // upload049
+    options.sampler_frame_heaps = REXCVAR_GET(gow2_renderer_sampler_frame_heaps);  // perf071
     if (REXCVAR_GET(gow2_renderer_pipeline_library)) {  // notes/64: next to our compiled shaders
       std::filesystem::path dir = rex::to_path(REXCVAR_GET(gow2_shader_cache_dir));  // UTF-8 (#177)
       if (dir.empty()) dir = std::filesystem::current_path() / "out" / "shader-cache";
@@ -14820,7 +14821,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: frames {}-{}: CPU detail: GPU waits by site: {} | record {:.2f} us/drawn draw ({} "
                   "drawn/frame): backend state {:.3f} ms/frame of which texture tables {:.3f}, constants {:.3f}; "
                   "pipeline creation on this thread {:.3f} ms/frame, async {} (draws skipped pending {}; saved "
-                  "pipelines loaded {} stored {} saves {}) | sampler tables written {} (found {}, heap switches {}) | texture tables reused {} written {} "
+                  "pipelines loaded {} stored {} saves {}) | sampler tables written {} (found {}, heap switches {}; by size 4/8/16/32: {}/{}/{}/{}, "
+                  "heaps a frame {:.2f} - perf071) | texture tables reused {} written {} "
                   "| persistent index buffers {} ({:.1f} MB), draws from them {} | textures: re-checks with unchanged "
                   "bytes {}, pages hashed {}, volatile reloads {} ({} pages not hashed), evicted {} ({:.1f} MB), cap {} "
                   "MB",
@@ -14834,6 +14836,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                   bs.pipeline_library_saves - b0.pipeline_library_saves,
                   bs.sampler_tables_written - b0.sampler_tables_written, bs.sampler_table_hits - b0.sampler_table_hits,
                   bs.sampler_heap_switches - b0.sampler_heap_switches,
+                  bs.sampler_tables_written_class[0] - b0.sampler_tables_written_class[0],
+                  bs.sampler_tables_written_class[1] - b0.sampler_tables_written_class[1],
+                  bs.sampler_tables_written_class[2] - b0.sampler_tables_written_class[2],
+                  bs.sampler_tables_written_class[3] - b0.sampler_tables_written_class[3],
+                  double(bs.sampler_frame_heaps - b0.sampler_frame_heaps) / n,
                   bs.texture_table_hits - b0.texture_table_hits, bs.texture_table_misses - b0.texture_table_misses,
                   bs.index_buffers,
                   double(bs.index_buffer_bytes) / 1048576.0, bs.index_buffer_draws - b0.index_buffer_draws,

@@ -419,6 +419,11 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_query_wake_event, true, "Gears2",
                     "Strict queries: the renderer's idle loop sleeps on the GPU's completion event while answers are out "
                     "(woken the moment one lands). false = it polls them every ~1 ms instead (the launcher sets it under "
                     "Wine / Proton, where that event bridge is not tested)");
+REXCVAR_DEFINE_BOOL(gow2_renderer_sampler_frame_heaps, true, "Gears2",
+                    "perf071 (D3D12; b2397v Judgment wrote ~160-205 sampler tables a frame standing still): a sampler table "
+                    "used in this frame is never overwritten for another set in the same frame - a full heap switches to "
+                    "the next, and each frame starts on the heap that held the same part of the frame's sets before. "
+                    "false = as 0.7.0");
 REXCVAR_DEFINE_BOOL(gow2_renderer_const_dirty_span, true, "Gears2",
                     "Upload049 (D3D12 and Vulkan): a changed constant block of the same size updates only the span "
                     "of its CPU shadow between the first and last changed 16-byte rows (was the whole block). The "
