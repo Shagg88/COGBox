@@ -10,6 +10,7 @@
 #include "gen/font_head.h"
 #include "gen/font_body.h"
 #include "gen/font_bodyb.h"
+#include "gen/font_brands.h"   // 27 Nov: Font Awesome Free brands (SIL OFL 1.1), unmodified
 
 #include <cmath>
 #include <cstdint>
@@ -18,6 +19,7 @@
 float g_ui = 1.0f;
 float g_zoom = 1.0f;
 ImFont *F_BODY, *F_BOLD, *F_SMALL, *F_HEAD, *F_TITLE, *F_HUGE;
+ImFont *F_ICON;
 
 static ImVec4 rgb(int r, int g, int b, float a = 1.0f) { return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, a); }
 namespace col {
@@ -85,6 +87,12 @@ void theme_fonts(ImGuiIO &io)
     merge(T(34));
     F_HUGE  = io.Fonts->AddFontFromMemoryTTF((void *)font_title_data, sizeof font_title_data, T(64), &fc, ranges);
     merge(T(64));
+    // 27 Nov (Shagg: "the discord/github icons so users can click them"): only the two glyphs are made
+    static const ImWchar iconRanges[] = { 0xF09B, 0xF09B, 0xF392, 0xF392, 0 };
+    ImFontConfig ic;
+    ic.FontDataOwnedByAtlas = false;
+    ic.OversampleH = 2;
+    F_ICON = io.Fonts->AddFontFromMemoryTTF((void *)font_brands_data, sizeof font_brands_data, T(20), &ic, iconRanges);
     io.FontDefault = F_BODY;
     ImGui::GetStyle().FontSizeBase = F_BODY->LegacySize;
 }

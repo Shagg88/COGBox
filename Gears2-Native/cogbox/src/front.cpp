@@ -1085,6 +1085,22 @@ void front_draw(App &a, ImVec2 size)
                     ImGui::SetTooltip("%s", tr("Plays the chosen game's own menu music, read from your copy, in the library and on its settings page. M switches it."));
             }
         }
+        // 27 Nov (Shagg: "the discord/github icons so users can click them to take them directly to wherever they need
+        // to go"): COGBox's Discord and its GitHub page, two square buttons at the end of the toolbar (mouse only - the
+        // D-pad keeps turning the carousel; the About tab has the same links for a controller)
+        if (F_ICON) {
+            struct Link { const char *label, *url, *tip; };
+            static const Link links[] = {
+                { ICON_GITHUB "##frontgithub", "https://github.com/Shagg88/COGBox", "COGBox on GitHub: releases, the source and the tickets. Opens in your web browser." },
+                { ICON_DISCORD "##frontdiscord", "https://discord.gg/Y6qGbzBKQZ", "The COGBox Discord: people to play with, help and news. Opens in your web browser." } };
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            for (const Link &l : links) {
+                place(bh);
+                if (th_button(l.label, ImVec2(bh, bh), true, F_ICON)) shell_open(l.url);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", tr(l.tip));
+            }
+            ImGui::PopItemFlag();
+        }
         artW = size.x - S(24) - (right + gap);
     }
     // a newer COGBox (SourceForge / GitHub, update.cpp): a small notice beside the box art button; it opens this game's About tab, where Update is

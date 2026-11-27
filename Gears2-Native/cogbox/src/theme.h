@@ -20,6 +20,9 @@ extern const ImVec4 text, dim, faint, red, redHi, redDark, amber, good, bad, ste
 ImU32 U(const ImVec4 &c, float alpha = 1.0f);
 
 extern ImFont *F_BODY, *F_BOLD, *F_SMALL, *F_HEAD, *F_TITLE, *F_HUGE;
+extern ImFont *F_ICON;   // 27 Nov: Font Awesome Free brands - the Discord and GitHub icons (ICON_DISCORD / ICON_GITHUB)
+#define ICON_DISCORD "ï"   // U+F392
+#define ICON_GITHUB  "ï"   // U+F09B
 
 void theme_fonts(ImGuiIO &io);   // loads the fonts at g_ui
 void theme_style();              // ImGui colours and shapes

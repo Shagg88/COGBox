@@ -256,7 +256,7 @@ This project stands on the work of many open-source projects and communities:
   **[Xenia Canary's game patches](https://github.com/xenia-canary/game-patches)** (illusion, boma), ported as switches.
 - **PsychoV35** and **[RenoDX](https://github.com/clshortfuse/renodx)** by ShortFuse (with mqhaji's PsychoV35 edition),
   which Gears 2 and Gears 3's native HDR is built on.
-- The **Anton**, **Barlow**, **Inter** and **Noto** fonts and **[Kenney Input Prompts](https://kenney.nl/assets/input-prompts)**.
+- The **Anton**, **Barlow**, **Inter** and **Noto** fonts, the **[Font Awesome Free](https://fontawesome.com)** Discord / GitHub icons and **[Kenney Input Prompts](https://kenney.nl/assets/input-prompts)**.
 
 If we've missed anyone, please open an issue and we'll add them.
 
@@ -279,7 +279,7 @@ Also used, each under its own licence: Xenia / Canary / Edge (BSD-3), the rexglu
 for XMA music and in-game audio), SDL3 (zlib), Dear ImGui (MIT), SMAA (MIT), PsychoV35 and RenoDX's HDR grading (MIT), xxHash (BSD-2), miniz (MIT), stb (MIT), the DirectX
 Shader Compiler, the Vulkan Headers, AMD FidelityFX and Anti-Lag 2, NVIDIA DLSS, DLSS Frame Generation, Streamline (MIT) and
 Reflex (NVIDIA RTX SDKs License / Reflex SDK licence), and the
-Anton / Barlow / Inter fonts (SIL OFL). Full texts are in [`THIRD_PARTY_NOTICES.md`](Gears2-Native/THIRD_PARTY_NOTICES.md)
+Anton / Barlow / Inter fonts and the Font Awesome Free brands font (SIL OFL). Full texts are in [`THIRD_PARTY_NOTICES.md`](Gears2-Native/THIRD_PARTY_NOTICES.md)
 and the release's `licenses` folder.
 
 **Upscaling and frame generation credits** (text only, no vendor logos):
@@ -308,6 +308,7 @@ repository the texts are in `Gears2-Native/THIRD_PARTY_NOTICES.md` and `Gears2-N
 | Microsoft DirectX 12 Agility SDK (`D3D12Core.dll`) | 1.620.1 | Microsoft Software License Terms (redistributable) | `licenses\Microsoft-DirectX-redist-NOTICE.txt`, `licenses\agility-sdk-1.620.1\` |
 | Microsoft DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`) | 1.9.2609 | Microsoft Software License Terms (redistributable); LLVM / MIT parts | `licenses\Microsoft-DirectX-redist-NOTICE.txt`, `licenses\dxc-1.9.2609\` |
 | Fonts: Anton, Barlow, Barlow Condensed, Inter 4.1, Noto Sans | - | SIL Open Font License 1.1 | `licenses\*-OFL.txt`, `assets\fonts\` |
+| Font Awesome Free brands font (the launcher's Discord / GitHub icons, built into `CogBox.exe`) | 6.7.2 | SIL Open Font License 1.1 (font); icons CC BY 4.0 | `licenses\FontAwesome-Free-LICENSE.txt` |
 | Kenney Input Prompts (button glyphs) | 1.5A | CC0 1.0 | `licenses\Kenney-Input-Prompts-LICENSE.txt` |
 | Achievement chime (`assets\sounds\achievement.wav`) | - | made for COGBox, MIT | `LICENSE.txt` |
 
