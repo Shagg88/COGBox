@@ -5343,19 +5343,17 @@ class D3D12Backend final : public Backend {
     bool moved = false;
     {
       std::lock_guard<std::mutex> lock(job_mutex_);
-      for (uint32_t c = kPipelinePriorities; c-- > 0 && !moved;) {
+      // Only the live queues: a start-up backlog job was moved into one by PromoteBacklogJob just before (draw waits
+      // never happen while pipeline_backlog_ is set). The job keeps its own priority (its class, for the statistics and
+      // the slow-pipeline warning); only its place changes - the queue it is in is not read back from it.
+      for (uint32_t c = kPipelinePriorities; c-- > kPipelineClasses && !moved;) {
         auto& from = jobs_[c];
         for (auto it = from.begin(); it != from.end(); ++it) {
           if ((*it)->handle != handle) continue;
           if (c == kPipelinePriorities - 1 && it == from.begin()) { moved = true; break; }  // already first
           std::unique_ptr<PipelineJob> job = std::move(*it);
           from.erase(it);
-          if (c < kPipelineClasses) {  // (a backlog job PromoteBacklogJob did not find - keep the counts right)
-            pipelines_[handle].backlog_class.store(0xFF);
-            job->queued_at = std::chrono::steady_clock::now();
-          }
-          job->priority = uint8_t(kPipelinePriorities - 1);
-          jobs_[job->priority].push_front(std::move(job));
+          jobs_[kPipelinePriorities - 1].push_front(std::move(job));
           ++urged_jobs_;
           moved = true;
           break;
