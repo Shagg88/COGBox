@@ -1197,7 +1197,7 @@ static double step_snap(double x, double v, double mn, double mx, double st)
 }
 
 struct AutoPlan { std::string gpu; unsigned vramMB = 0; int tier = 0; std::vector<std::pair<std::string, int>> set; std::string text; };
-static AutoPlan auto_plan(App &a, int g);   // below (Detect best settings, shown beside the presets)
+static AutoPlan auto_plan(App &a, int g);   // below (Detect best settings: its own section, GitHub #493)
 
 static void option_row(App &a, int g, const gs::Option &o)
 {
@@ -1438,11 +1438,6 @@ static void option_row(App &a, int g, const gs::Option &o)
     }
     if (av.ok) side_stop_note();   // GitHub #479
     if (!av.ok) ImGui::EndDisabled();
-    // Shagg 29 Oct; GitHub #488: "Detect best settings" sits with the graphics presets it is one of (it was above the tab)
-    if (o.id == "Preset" && small_button("Detect best settings")) {
-        AutoPlan p = auto_plan(a, g);
-        ask(a, "autoset", g, "Detect best settings", p.text, { "Apply", "Cancel" });
-    }
     if (o.id == "FrameGen" && av.ok && gs::fg_vk_nvidia_warning(a.cur[g], a.env[g]))   // vkfreeze049
         ui_note(gs::k_fgVkNvidiaWarning, col::amber);
     // #345 (Shagg 17 Nov): a Scene resolution the render resolution can't divide only anti-aliases - say so under the
