@@ -253,6 +253,7 @@ struct Pipeline {
   std::atomic<bool> ready{true};
   std::atomic<bool> failed{false};
   std::atomic<bool> promoted{false};  // 0.6.5: a queued job moved to the live queue once (as D3D12's backlog_class)
+  std::atomic<bool> urged{false};     // 0.7.0: moved to the front once for a recording-thread wait (as D3D12's UrgeJob)
 };
 
 struct PipelineJob {
@@ -923,9 +924,28 @@ class VulkanBackend final : public Backend {
           job_cv_.notify_one();
         }
       }
+      // 0.7.0 (as D3D12's UrgeJob): a job still queued goes to the very front of the live queue, so the next free worker
+      // builds it while this thread waits - before, the wait usually ran out with the job not started.
+      if (options_.pipeline_wait_urgent && !p.ready.load(std::memory_order_acquire) && !p.urged.exchange(true)) {
+        PipelineJob queued;
+        if (TakeQueued(handle, queued)) {
+          {
+            std::lock_guard<std::mutex> lock(job_mutex_);
+            jobs_.push_front(queued);
+            ++urged_jobs_;
+          }
+          job_cv_.notify_one();
+        }
+      }
       return WaitPipelineResult(p, max_ms);   // to-do list 25 Nov: sleeps until ready or max_ms (was a yield loop)
     }
     return false;
+  }
+  std::string LivePipelineWaitReport() override {  // 0.7.0: only the front moves on Vulkan
+    std::lock_guard<std::mutex> lock(job_mutex_);
+    const uint64_t n = urged_jobs_ - urged_reported_;
+    urged_reported_ = urged_jobs_;
+    return n ? std::format("pipelines moved to the front for a recording-thread wait {}", n) : std::string();
   }
   bool PipelinePending(const GraphicsPipelineDesc& d) override {
     auto it = pipeline_cache_.find(HashPipelineDesc(d));
@@ -4597,6 +4617,7 @@ class VulkanBackend final : public Backend {
   uint64_t pipeline_misses_ = 0;
   std::vector<std::thread> workers_;
   std::deque<PipelineJob> jobs_;
+  uint64_t urged_jobs_ = 0, urged_reported_ = 0;  // 0.7.0 (under job_mutex_): front moves for recording-thread waits
   uint64_t fills_left_ = 0;  // 0.6.5: cache-fill jobs queued or running (under job_mutex_)
   std::deque<PipelineJob> backlog_jobs_;  // patch 0076: start-up backlog / guessed pipelines, after live requests
   std::deque<PipelineJob> fill_jobs_;  // 0.6.5: whole builds for the pipeline cache (after links), last of all

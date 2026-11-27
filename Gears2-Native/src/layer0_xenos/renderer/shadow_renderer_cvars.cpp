@@ -54,6 +54,11 @@ REXCVAR_DEFINE_INT32(gow2_renderer_backlog_priority, -3, "Gears2",
                      "a draw asks for is moved to the live queue first and keeps the workers' own priority): -3 = auto "
                      "(below normal; 0.6.5 - was only on 8 logical processors or fewer), -2 = lowest, -1 = below "
                      "normal, 0 = the workers' own (gow2_renderer_pipeline_thread_priority). D3D12");
+REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_wait_urgent, true, "Gears2",
+                    "0.7.0 (shaders stuck behind others): a pipeline the renderer waits for (full-screen pass, depth-only, "
+                    "stand-in or memexport draw) goes to the front of the pipeline workers' queue, so the next free worker "
+                    "builds it. false = as 0.6.9: it stayed at the back of the queue while the bounded wait ran out. "
+                    "D3D12 and Vulkan");
 REXCVAR_DEFINE_INT32(gow2_renderer_backlog_play_workers, -1, "Gears2",
                      "0.6.3: the most pipeline workers on start-up backlog pipelines at once while the game is being "
                      "played (frames of 64+ draws); loading screens, menus and videos keep every worker, and pipelines a "

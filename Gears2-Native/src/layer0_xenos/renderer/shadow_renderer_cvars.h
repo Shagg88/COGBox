@@ -19,6 +19,7 @@ REXCVAR_DECLARE(int32_t, gow2_renderer_pipeline_threads);
 REXCVAR_DECLARE(int32_t, gow2_renderer_pipeline_thread_priority);
 REXCVAR_DECLARE(int32_t, gow2_renderer_backlog_priority);
 REXCVAR_DECLARE(int32_t, gow2_renderer_backlog_play_workers);
+REXCVAR_DECLARE(bool, gow2_renderer_pipeline_wait_urgent);
 REXCVAR_DECLARE(int32_t, gow2_renderer_pipeline_save_seconds);
 REXCVAR_DECLARE(bool, gow2_renderer_dxbc_slim);
 REXCVAR_DECLARE(bool, gow2_renderer_dxbc_canary_maths);

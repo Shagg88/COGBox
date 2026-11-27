@@ -327,6 +327,11 @@ struct BackendOptions {
   // last 500 ms); loading screens, menus and videos keep every worker. -1 = auto (half the workers on 8 logical
   // processors or fewer, else no limit), 0 = no limit, N = N.
   int backlog_play_workers = -1;
+  // 0.7.0 (TODO: shaders stuck behind others): a pipeline the recording thread is about to wait for (a full-screen
+  // pass, a depth-only or stand-in draw, memexport) moves to the very front of the workers' queue, so the next free
+  // worker builds it - before, it waited at the back of the live queue and the bounded wait usually ran out with the
+  // job not even started. false = as 0.6.9 (only start-up backlog jobs moved, to the back of the live queue).
+  bool pipeline_wait_urgent = true;
   // Patch 0056: seconds between periodic library saves while it grows (was 60; a quit lost minutes of pipelines).
   int pipeline_save_seconds = 15;
   // Patch 0017 (stutter): sampled-only textures (no render-target / depth use, no MSAA) up to 16 MB are placed in

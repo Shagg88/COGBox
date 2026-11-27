@@ -330,6 +330,7 @@ struct Pipeline {
   // Patch 0062: the start-up backlog class this pipeline's job was queued in (0xFF = not a waiting backlog job). A draw
   // that needs it moves the job to the front (PromoteBacklogJob) instead of waiting behind the whole recorded set.
   std::atomic<uint8_t> backlog_class{0xFF};
+  std::atomic<bool> urged{false};  // 0.7.0: moved to the front of the queue once for a recording-thread wait (UrgeJob)
   // 0.6.3 (review r61 #3): the worker thread building this pipeline as a start-up backlog job at the lower backlog
   // priority (a real thread handle; null otherwise). Set under job_mutex_ when the job is taken; a draw that starts
   // waiting on it raises that thread to the workers' own priority (PromoteBacklogJob).
@@ -5293,6 +5294,8 @@ class D3D12Backend final : public Backend {
       if (!(desc == d) || !handle) continue;
       Pipeline& p = pipelines_[handle];
       if (!pipeline_backlog_) PromoteBacklogJob(handle, p);
+      if (options_.pipeline_wait_urgent && !p.ready.load(std::memory_order_acquire) && !p.urged.exchange(true))
+        UrgeJob(handle);   // 0.7.0: to the front, so the wait below is for a build that starts now
       return WaitPipelineResult(p, max_ms);   // to-do list 25 Nov: sleeps until ready or max_ms (was a yield loop)
     }
     return false;
@@ -5308,9 +5311,16 @@ class D3D12Backend final : public Backend {
       live_wait_with_backlog_ = 0;
     }
     const uint64_t building = live_wait_backlog_building_.exchange(0, std::memory_order_relaxed);
-    if (t.empty() && !building) return {};
+    uint64_t urged = 0;
+    {
+      std::lock_guard<std::mutex> lock(job_mutex_);
+      urged = urged_jobs_ - urged_reported_;
+      urged_reported_ = urged_jobs_;
+    }
+    if (t.empty() && !building && !urged) return {};
     if (t.empty())
-      return std::format("pipelines a draw asked for: 0 queued | {} were already being built as start-up backlog jobs", building);
+      return std::format("pipelines a draw asked for: 0 queued | {} were already being built as start-up backlog jobs | "
+                         "moved to the front for a recording-thread wait {}", building, urged);
     std::sort(q.begin(), q.end());
     std::sort(t.begin(), t.end());
     const size_t n = t.size();
@@ -5319,9 +5329,40 @@ class D3D12Backend final : public Backend {
     for (float x : t) over50 += x > 50.f, over200 += x > 200.f;
     return std::format("pipelines a draw asked for: {} | in the queue median {:.1f} ms, p90 {:.1f}, p99 {:.1f}, max {:.1f} | "
                        "until ready median {:.1f} ms, p90 {:.1f}, p99 {:.1f}, max {:.1f}; over 50 ms {}, over 200 ms {} | taken "
-                       "while backlog jobs were being built {} | already being built as start-up backlog jobs {}", n, at(q, 50),
+                       "while backlog jobs were being built {} | already being built as start-up backlog jobs {} | moved to "
+                       "the front for a recording-thread wait {}", n, at(q, 50),
                        at(q, 90), at(q, 99), q.back(), at(t, 50), at(t, 90), at(t, 99), t.back(), over50, over200, with_backlog,
-                       building);
+                       building, urged);
+  }
+  // 0.7.0 (TODO: shaders stuck behind others): the job of a pipeline the recording thread waits for, still queued, goes
+  // to the very front of the highest live queue - the next worker that frees takes it. One already being built is left
+  // alone. (Job 2397i, Gears 3 cold: such waits found their job behind a median 0.8 s of queue, so the bounded wait -
+  // up to ~60 ms - nearly always ran out with the job not started: 121 waits, 0.9 s of the recording thread, nothing
+  // drawn for it.)
+  void UrgeJob(PipelineHandle handle) {
+    bool moved = false;
+    {
+      std::lock_guard<std::mutex> lock(job_mutex_);
+      for (uint32_t c = kPipelinePriorities; c-- > 0 && !moved;) {
+        auto& from = jobs_[c];
+        for (auto it = from.begin(); it != from.end(); ++it) {
+          if ((*it)->handle != handle) continue;
+          if (c == kPipelinePriorities - 1 && it == from.begin()) { moved = true; break; }  // already first
+          std::unique_ptr<PipelineJob> job = std::move(*it);
+          from.erase(it);
+          if (c < kPipelineClasses) {  // (a backlog job PromoteBacklogJob did not find - keep the counts right)
+            pipelines_[handle].backlog_class.store(0xFF);
+            job->queued_at = std::chrono::steady_clock::now();
+          }
+          job->priority = uint8_t(kPipelinePriorities - 1);
+          jobs_[job->priority].push_front(std::move(job));
+          ++urged_jobs_;
+          moved = true;
+          break;
+        }
+      }
+    }
+    if (moved) job_cv_.notify_one();
   }
   void PromoteBacklogJob(PipelineHandle handle, Pipeline& p) {
     const uint8_t c = p.backlog_class.exchange(0xFF);
@@ -5356,6 +5397,7 @@ class D3D12Backend final : public Backend {
 
   std::vector<std::thread> workers_;
   std::deque<std::unique_ptr<PipelineJob>> jobs_[kPipelinePriorities];  // patch 0057: by PipelinePriority
+  uint64_t urged_jobs_ = 0, urged_reported_ = 0;  // 0.7.0 (under job_mutex_): UrgeJob moves
   bool JobsQueued() const {  // under job_mutex_
     for (uint32_t p = kPipelineClasses; p < kPipelinePriorities; ++p)  // the live queues
       if (!jobs_[p].empty()) return true;

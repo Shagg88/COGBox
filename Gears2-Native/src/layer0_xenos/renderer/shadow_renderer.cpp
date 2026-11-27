@@ -442,6 +442,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     options.warm_thread_priority = std::clamp(REXCVAR_GET(gow2_renderer_shader_prebuild_priority), -2, 0);  // PR #43
     options.backlog_thread_priority = std::clamp(REXCVAR_GET(gow2_renderer_backlog_priority), -3, 0);  // 0.6.3
     options.backlog_play_workers = REXCVAR_GET(gow2_renderer_backlog_play_workers);                // 0.6.3
+    options.pipeline_wait_urgent = REXCVAR_GET(gow2_renderer_pipeline_wait_urgent);                // 0.7.0
     options.debug_layer = REXCVAR_GET(gow2_renderer_debug);
     options.placed_textures = REXCVAR_GET(gow2_renderer_placed_textures);  // patch 0017
     options.batch_texture_loads = REXCVAR_GET(gow2_renderer_texture_batch) && !vulkan;  // 2026-10-29
