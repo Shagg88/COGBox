@@ -973,6 +973,10 @@ REXCVAR_DEFINE_BOOL(gow2_upscale_character_motion, false, "Gears2",
                     "c5-c12); on there by gow2_app.h");
 REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_address_key, false, "Gears2",
                     "Object motion: also key draws by their vertex / index addresses (the first take; Gears 1 characters never matched)");
+REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_fast_match, true, "Gears2",
+                    "0.7.0 (Gears 3 upscaled cost ~2.4 ms more CPU a frame): object motion first tries the draw at the same "
+                    "place in last frame's order and takes it when the full search would (same identity, not moved); the "
+                    "search and its indexes run only otherwise. false = every draw searched, as 0.6.9");
 REXCVAR_DEFINE_DOUBLE(gow2_upscale_object_motion_match, -1.0, "Gears2",
                       "Notes/80 s.15: how object motion pairs a draw with last frame's. Below 0: the nearest origin of the same "
                       "draw identity (0.4.7). 0 or more: by the object rows - same mesh and vertex shader, rotation within ~14 "

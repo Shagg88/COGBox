@@ -396,10 +396,13 @@ enum Part : uint32_t {
   kPartPoll,       // shader cache poll (finished compiles)
   kPartFrame,      // OnSwap: submit, frame pacing (waits are also counted in "GPU waits")
   kPartOther,
+  kPartUpscale,    // 0.7.0 (Gears 3 upscaled ~2.4 ms more CPU, b2397i 9e): the upscaler's per-draw work - jitter / camera
+                   // search and the object-motion tracking (both were counted under constants / record before)
   kPartCount
 };
 constexpr const char* kPartNames[kPartCount] = {"state", "ownership", "transfers", "textures", "constants", "vertex",
-                                                "index", "record", "resolve", "compare", "poll", "frame", "other"};
+                                                "index", "record", "resolve", "compare", "poll", "frame", "other",
+                                                "upscale"};
 
 class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
  public:
@@ -6362,6 +6365,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   float om_depth_factor_ = 1.0f;
   std::vector<OmEntry> om_cur_, om_prev_;
   std::unordered_map<uint64_t, std::vector<uint32_t>> om_prev_index_, om_prev_loose_index_;
+  bool om_index_built_ = false;  // 0.7.0: om_prev_*index_ hold this frame's om_prev_ (OmBuildPrevIndex)
+  int64_t om_ord_delta_ = 0;     // 0.7.0: last match's slot minus its draw's place (the in-order try)
+  uint64_t om_fast_ = 0;         // 0.7.0: draws matched in order (log window)
   std::vector<uint8_t> om_prev_used_;
   std::unordered_map<uint64_t, uint64_t> om_moving_;  // identity -> the last frame it was seen moving by itself
   std::unordered_set<uint64_t> om_drawn_geo_;         // this frame's ID draws (geometry + matrix): drawn once
@@ -6494,7 +6500,48 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     static const double om_match_max = REXCVAR_GET(gow2_upscale_object_motion_match);
     e.now = l;
     ++om_tracked_;
-    if (om_match_max >= 0.0 && e.has_obj) {
+    const bool shape_match = om_match_max >= 0.0 && e.has_obj;
+    // 0.7.0 (Gears 3 upscaled: ~2,500 scene draws a frame tracked, every one a hash-map search over last frame's draws,
+    // and two such maps rebuilt every frame): the draw at the same place in last frame's order (allowing for draws
+    // added or left out before it) is tried first. Taken only when the search below would take it with a distance of
+    // exactly 0 - the same identity, unused, unmoved and unturned (shape rule) or the same matrix with its origin on
+    // screen (origin rule) - which no other candidate can beat; otherwise the full search runs as before.
+    static const bool fast_match = REXCVAR_GET(gow2_upscale_object_motion_fast_match);
+    bool matched_fast = false;
+    if (fast_match) {
+      const int64_t ci = int64_t(om_cur_.size()) + om_ord_delta_;
+      if (ci >= 0 && ci < int64_t(om_prev_.size()) && !om_prev_used_[size_t(ci)]) {
+        const OmEntry& pe = om_prev_[size_t(ci)];
+        bool exact = false;
+        if (pe.key == e.key) {
+          if (shape_match) {
+            if (pe.has_obj && pe.loose == e.loose) {
+              float move = 0.0f, turn = 0.0f;
+              OmObjDiff(e.obj, pe.obj, move, turn);
+              exact = move == 0.0f && turn == 0.0f;
+            }
+          } else if (std::memcmp(&pe.now, &l, sizeof(l)) == 0) {
+            static const float kOrigin0[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            float a0[4];
+            exact = OmProject(l, kOrigin0, a0);
+          }
+        }
+        if (exact) {
+          om_prev_used_[size_t(ci)] = 1;
+          e.prev = pe.now;
+          e.prev_key = pe.key;
+          OmTakeSplit(e, pe);
+          e.has_prev = true;
+          ++om_matched_;
+          ++om_fast_;
+          matched_fast = true;
+        }
+      }
+    }
+    if (!matched_fast) OmBuildPrevIndex();  // (once a frame, only when a search is needed)
+    int best_any = -1;  // the slot the search took (to follow the order shift)
+    if (matched_fast) {
+    } else if (shape_match) {
       // Shape rule: last frame's draws of the same index count and vertex shader, whatever their pixel shader (Gears 3's
       // airship hull switches pixel shader from frame to frame, and the one candidate left under its identity was then a
       // different mesh). The identity's own draws are preferred by a small margin; the best candidate wins otherwise.
@@ -6522,6 +6569,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           OmTakeSplit(e, om_prev_[uint32_t(best)]);
           e.has_prev = true;
           ++om_matched_;
+          best_any = best;
         }
       }
     } else if (const auto it = om_prev_index_.find(e.key); it != om_prev_index_.end()) {
@@ -6551,8 +6599,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         OmTakeSplit(e, om_prev_[uint32_t(best)]);
         e.has_prev = true;
         ++om_matched_;
+        best_any = best;
       }
     }
+    if (best_any >= 0) om_ord_delta_ = int64_t(best_any) - int64_t(om_cur_.size());  // the order shift from here on
     const uint32_t entry = uint32_t(om_cur_.size());
     om_cur_.push_back(e);
     if (!e.has_prev) return;
@@ -6733,9 +6783,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     backend_->Dispatch(om_cs_, b, (rw + 7) / 8, (rh + 7) / 8, 1);
     ++om_frames_;
   }
-  void ObjMotionEndFrame() {
-    om_prev_.swap(om_cur_);
-    om_cur_.clear();
+  // The search's indexes of last frame's draws (0.7.0: built at the first search of a frame, not every frame - with
+  // the in-order match most frames need none).
+  void OmBuildPrevIndex() {
+    if (om_index_built_) return;
+    om_index_built_ = true;
     om_prev_index_.clear();
     om_prev_loose_index_.clear();
     static const bool shape_rule = REXCVAR_GET(gow2_upscale_object_motion_match) >= 0.0;
@@ -6743,6 +6795,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       om_prev_index_[om_prev_[i].key].push_back(i);
       if (shape_rule) om_prev_loose_index_[om_prev_[i].loose].push_back(i);
     }
+  }
+  void ObjMotionEndFrame() {
+    om_prev_.swap(om_cur_);
+    om_cur_.clear();
+    om_index_built_ = false;
+    om_ord_delta_ = 0;
     om_prev_used_.assign(om_prev_.size(), 0);
     om_drawn_geo_.clear();
     om_ids_entry_.clear();
@@ -8756,15 +8814,15 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       vel_frames_ = vel_objects_sum_ = vel_no_camera_ = 0;
       if (om_on_) {  // #147 / #150
         const double f = double(log_every_);
-        REXLOG_INFO("gow2_upscaler: object motion: per frame {:.1f} scene draws tracked, {:.1f} matched to last frame; "
-                    "per-object motion {:.1f} draws/frame (on {} frames; {:.1f} repeat passes); camera-only: {:.1f} "
+        REXLOG_INFO("gow2_upscaler: object motion: per frame {:.1f} scene draws tracked, {:.1f} matched to last frame "
+                    "({:.1f} in order, 0.7.0); per-object motion {:.1f} draws/frame (on {} frames; {:.1f} repeat passes); camera-only: {:.1f} "
                     "static, {:.1f} not matched, table full {}, pipeline not ready {}, other size {}, depth target changed "
                     "{}, over {} entries {} (ID table {} objects); {} moving identities (found moving {:.1f}/frame)",
-                    om_tracked_ / f, om_matched_ / f, om_drawn_ / f, om_frames_, om_dedup_ / f, om_static_ / f,
+                    om_tracked_ / f, om_matched_ / f, om_fast_ / f, om_drawn_ / f, om_frames_, om_dedup_ / f, om_static_ / f,
                     (om_tracked_ - om_matched_) / f, om_full_, om_pending_, om_size_miss_, om_key_miss_, kOmMaxEntries,
                     om_overflow_, kOmMaxObjects, om_moving_.size(), om_moving_found_ / f);
         om_tracked_ = om_matched_ = om_drawn_ = om_dedup_ = om_static_ = om_full_ = om_pending_ = om_overflow_ = 0;
-        om_key_miss_ = om_frames_ = om_moving_found_ = om_size_miss_ = 0;
+        om_key_miss_ = om_frames_ = om_moving_found_ = om_size_miss_ = om_fast_ = 0;
       }
       up_move_from_pos_ = 0;
       up_jittered_ = 0;
@@ -8962,7 +9020,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   }
   void SetPart(Part p) {
     part_cur_ = p;
-    static constexpr uint8_t kCat[kPartCount] = {0xFF, 0xFF, 1, 0xFF, 0xFF, 0xFF, 0xFF, 0, 2, 0xFF, 0xFF, 4, 0xFF};
+    static constexpr uint8_t kCat[kPartCount] = {0xFF, 0xFF, 1, 0xFF, 0xFF, 0xFF, 0xFF, 0, 2, 0xFF, 0xFF, 4, 0xFF, 0xFF};
     uint8_t c = kCat[p];
     if (c == 0 && gpu_by_target_ && draw_cat_) c = draw_cat_;  // job 234: draws carry their target's slot
     if (c != 0xFF && c != gpu_cat_ && backend_) {
@@ -10572,8 +10630,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     textures_part.Switch(kPartConstants);
     rr::ViewportState v = ps.viewport;
     rr::NdcForBottomLeftOrigin(v);  // D3D12: +Y up in NDC
-    if (up_active_ && !up_scene_done_) UpscaleJitter(r, vsg, ps, target, depth_writes, v);  // notes/64 (0145: or inputs)
-    else if (up_active_) UpscaleLateDraw(r, ps, target, v);  // Gears 3 job 120
+    if (up_active_) {
+      textures_part.Switch(kPartUpscale);  // 0.7.0: its own share of the CPU split
+      if (!up_scene_done_) UpscaleJitter(r, vsg, ps, target, depth_writes, v);  // notes/64 (0145: or inputs)
+      else UpscaleLateDraw(r, ps, target, v);  // Gears 3 job 120
+      textures_part.Switch(kPartConstants);
+    }
     const bool remap24 = float24_remap_ && target && (target->key.storage_class & 1);
     if (needs_ps && psg->writes_depth) {
       v.z_min = 0.0f;  // the shader's depth output is halved instead (system flag 64)
@@ -10878,7 +10940,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           backend_->Draw(index_count);
         }
       };
+      textures_part.Switch(kPartUpscale);  // 0.7.0: its own share of the CPU split
       ObjMotionDraw(r, vsg, psg, needs_ps, d, v, ps, target, ib, index_count, vs_hash, ps_hash, draw_again);
+      textures_part.Switch(kPartRecord);
     }
     XENOS_SITE(1);
     // Gears 3 (job 028, Gears 2 chat's diagnosis): the fast clear's half-pitch 4x MSAA surface is redirected to the 1x
