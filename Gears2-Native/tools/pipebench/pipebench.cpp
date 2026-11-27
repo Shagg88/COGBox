@@ -190,6 +190,104 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  // 0.7.0 "threads" mode (TODO doc: shaders stuck behind a large one; Unreal forum: NVIDIA's driver serialises PSO
+  // creation on a heap lock, 4 threads as fast as 95): gn_pipebench <ucode dir> <out.csv> <pairs> threads [1,2,4,8,12]
+  // For each worker count, a new backend whose own pipeline workers (as in the game, pipeline_threads = N) build the same
+  // pairs - the games' variant (slim + canary), freshly salted so the driver's cache cannot answer - queued largest
+  // first. Reported: the time until all are ready, the driver's time per pipeline (in the workers), and how many builds
+  // really ran at once (driver time / wall time). If the driver serialises them, the time per pipeline climbs with N.
+  if (argc > 4 && std::string(argv[4]) == "threads") {
+    std::vector<uint32_t> counts;
+    {
+      std::string list = argc > 5 ? argv[5] : "1,2,4,8,12";
+      size_t at = 0;
+      while (at < list.size()) {
+        const size_t c = list.find(',', at);
+        counts.push_back(uint32_t(std::stoul(list.substr(at, c == std::string::npos ? std::string::npos : c - at))));
+        if (c == std::string::npos) break;
+        at = c + 1;
+      }
+    }
+    backend.reset();
+    ucode::DecodeOptions tdop;
+    tdop.canary_scalar_operand_z = true;
+    tdop.canary_tfetch1d_two_components = true;
+    const uint32_t tpairs = std::min<uint32_t>(want, uint32_t(pss.size()));
+    std::vector<ucode::Program> vprogs, pprogs;
+    for (uint32_t i = 0; i < tpairs; ++i) {
+      const std::vector<uint32_t> vd = ReadUcode(vss[i % vss.size()]), pd = ReadUcode(pss[size_t(i) * pss.size() / tpairs]);
+      vprogs.push_back(ucode::Decode(vd.data(), vd.size(), true, tdop));
+      pprogs.push_back(ucode::Decode(pd.data(), pd.size(), false, tdop));
+    }
+    std::ofstream tcsv(argv[2]);
+    tcsv << "threads,pairs,ready_ms,driver_ms_mean,driver_ms_max,parallel,bytes_kb_mean,failed\n";
+    uint32_t salt = uint32_t(std::chrono::system_clock::now().time_since_epoch().count()) | 1u;
+    for (uint32_t n : counts) {
+      auto be = gpu::CreateD3D12Backend();
+      gpu::BackendOptions tbo;
+      tbo.upload_ring_mb = 16;
+      tbo.guest_memory_bytes = 16ull << 20;
+      tbo.pipeline_threads = int(n);
+      tbo.pipeline_thread_priority = 0;   // normal priority, as a pipeline a draw waits for
+      std::string terr;
+      if (!be || !be->Init(tbo, terr)) {
+        std::printf("pipebench: D3D12 init failed: %s\n", terr.c_str());
+        return 4;
+      }
+      struct Item { gpu::GraphicsPipelineDesc d; size_t bytes; };
+      std::vector<Item> items;
+      for (uint32_t i = 0; i < tpairs; ++i) {
+        hlsl::HlslOptions o;
+        o.tex_sign_by_swizzle = o.canary_r21 = o.compact_float_constants = o.vertex_index_clamp = true;
+        o.dxbc_loop_only_if_needed = o.dxbc_direct_operands = o.dxbc_slim_prologue = true;
+        o.dxbc_canary_minmax = true;
+        o.dxbc_salt = salt++;
+        auto vt = dxbc_gen::TranslateToDxbc(vprogs[i], o);
+        o.dxbc_salt = salt++;
+        auto pt = dxbc_gen::TranslateToDxbc(pprogs[i], o);
+        if (!vt.ok || !pt.ok) continue;
+        Item it;
+        it.d.vs = be->CreateShader(gpu::ShaderStage::kVertex, vt.bytecode.data(), vt.bytecode.size());
+        it.d.ps = be->CreateShader(gpu::ShaderStage::kPixel, pt.bytecode.data(), pt.bytecode.size());
+        it.d.topology = gpu::Topology::kTriangleList;
+        it.d.depth_enable = it.d.depth_write = true;
+        it.d.depth_func = gpu::CompareFunc::kLess;
+        it.d.depth_format = gpu::Format::kD24UnormS8;
+        it.d.color_count = 1;
+        it.d.color_formats[0] = gpu::Format::kR8G8B8A8Unorm;
+        it.d.color_write_masks[0] = 0xF;
+        it.bytes = vt.bytecode.size() + pt.bytecode.size();
+        items.push_back(it);
+      }
+      std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.bytes > b.bytes; });   // largest first
+      double kb = 0;
+      for (const Item& it : items) kb += double(it.bytes) / 1024.0;
+      const auto t0 = std::chrono::steady_clock::now();
+      for (Item& it : items) {
+        bool pending = false;
+        (void)be->GetGraphicsPipeline(it.d, true, &pending);
+      }
+      uint32_t failed = 0;
+      for (Item& it : items) {
+        if (!be->WaitGraphicsPipeline(it.d, 600000.0)) ++failed;
+      }
+      const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      be->SavePipelinesNow();   // refreshes the worker counters
+      const gpu::BackendStats& st = be->Stats();
+      const double built = double(std::max<uint64_t>(st.pipelines_built_async, 1));
+      const double mean = st.pipeline_async_ms / built;
+      std::printf("pipebench THREADS %2u: %zu pipelines ready in %.1f s | driver %.1f ms each on average (longest %.1f ms), "
+                  "%.1f KB bytecode each | builds really at once %.2f | not ready %u\n",
+                  n, items.size(), wall / 1000.0, mean, st.pipeline_async_max_ms, items.empty() ? 0.0 : kb / double(items.size()),
+                  wall > 0 ? st.pipeline_async_ms / wall : 0.0, failed);
+      tcsv << n << ',' << items.size() << ',' << wall << ',' << mean << ',' << st.pipeline_async_max_ms << ','
+           << (wall > 0 ? st.pipeline_async_ms / wall : 0.0) << ',' << (items.empty() ? 0.0 : kb / double(items.size())) << ','
+           << failed << '\n';
+      tcsv.flush();
+    }
+    return 0;
+  }
+
   const Variant variants[] = {{"base", false, false}, {"slim", true, false}, {"canary", false, true}, {"slim+canary", true, true}};
   constexpr size_t kV = sizeof(variants) / sizeof(variants[0]);
   ucode::DecodeOptions dop;
