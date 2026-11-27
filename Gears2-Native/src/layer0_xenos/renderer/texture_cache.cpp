@@ -2580,6 +2580,13 @@ TextureCache::PackPoll TextureCache::TakePackRead(uint64_t hash, const std::file
   return ready ? PackPoll::kReady : PackPoll::kFailed;
 }
 
+size_t TextureCache::PackReadsPendingForTests() {
+  std::lock_guard<std::mutex> lock(pack_io_mutex_);
+  size_t n = 0;
+  for (const auto& [_, r] : pack_io_) n += !r.done;
+  return n;
+}
+
 TextureCache::PackPoll TextureCache::PackReadState(uint64_t hash) {
   if (pack_shared_.count(hash)) return PackPoll::kReady;  // another entry already made the texture: sharing costs nothing
   std::unique_lock<std::mutex> lock(pack_io_mutex_);
@@ -2698,9 +2705,9 @@ bool TextureCache::LoadFromPack(Entry& e, const uint32_t* tf, const std::filesys
     // so nothing is drawn as a stand-in for the pack's sake.
     if (const double budget = REXCVAR_GET(gow2_renderer_texture_load_budget_ms);
         !preloading_ && budget > 0.0 && frame_pack_ms_ >= budget) {
-      (void)PackReadState(hash);  // (keeps or starts the read; takes nothing)
+      // (keeps or starts the read; takes nothing). Counted only when the file was ready - one not read yet waits anyway.
+      if (PackReadState(hash) == PackPoll::kReady) ++pack_held_;
       e.pack_wait = hash;
-      ++pack_held_;
       return false;
     }
     poll = TakePackRead(hash, file, img_read, why);
@@ -2719,16 +2726,20 @@ bool TextureCache::LoadFromPack(Entry& e, const uint32_t* tf, const std::filesys
        !texpack::FitsUpload(img_here, why)))
     return refuse(why, true);  // r95 M3: FitsUpload - a level the upload ring refuses would fail and retry 16 times
   const texpack::DdsImage& img = img_read ? *img_read : img_here;
-  // #481: the texture's creation and upload count on this frame's pack budget (Lookup leaves them out of the budget
-  // new textures wait on); the scope ends on every return below
+  // #481: with the reader threads, the texture's creation and upload count on this frame's pack budget (Lookup leaves
+  // them out of the budget new textures wait on); the scope ends on every return below. A file read here on the render
+  // thread (gow2_texture_pack_async=false, or no reader thread) has no pack-budget hold, so it counts on the new-texture
+  // budget as before (review: otherwise its uploads would count on no budget at all).
   struct PackTime {
     TextureCache& c;
+    bool on;
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
     ~PackTime() {
-      c.frame_pack_ms_ +=
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() + g_pack_upload_test_ms;
+      if (on)
+        c.frame_pack_ms_ +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() + g_pack_upload_test_ms;
     }
-  } pack_time{*this};
+  } pack_time{*this, poll != PackPoll::kInline};
   bool created = false;
   bool counted = true;  // 0.6.4 (#341): e.host_bytes is in stats_ already (false: a new entry, which Lookup counts after Load)
   if (!e.texture || e.pack_hash != hash) {

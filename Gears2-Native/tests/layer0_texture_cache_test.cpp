@@ -709,7 +709,9 @@ TEST_CASE("texture_cache: big pack uploads do not hold the game's own new textur
   REQUIRE(guest_a != 0);
   REQUIRE(guest_b != 0);
   cache.EndFrame(1);
-  std::this_thread::sleep_for(std::chrono::milliseconds(1000));  // the reader threads have both files by now
+  for (int i = 0; i < 400 && cache.PackReadsPendingForTests(); ++i)  // the reader threads read both files
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  REQUIRE(cache.PackReadsPendingForTests() == 0);
 
   // Frame 2: A's file is made into its texture (10 ms: the pack budget is spent), B waits - still its own texture, not
   // a stand-in - and C, new this frame, is loaded at once. Before this change C waited: A's upload had used the budget.

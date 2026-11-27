@@ -128,6 +128,8 @@ class TextureCache {
   bool Preload(const uint32_t* tf, uint64_t frame);
   void FinishPreloads() { RunGpuJobs(); }
   uint64_t PreloadHits() const { return preload_hits_; }  // first binds that found a pre-loaded texture
+  // Unit tests only (#481): pack files asked for and not yet read by the reader threads
+  size_t PackReadsPendingForTests();
   uint64_t CreateRetries() const { return create_retries_total_; }  // patch 0149: session totals
   uint64_t ScaledDropped() const { return scaled_evicted_total_; }
   // GPU loads (upl-n106): uncompressed 2D textures are untiled by this compute pipeline (builtin kUntileCs) from the
