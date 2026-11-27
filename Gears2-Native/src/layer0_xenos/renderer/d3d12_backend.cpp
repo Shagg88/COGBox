@@ -1831,7 +1831,7 @@ class D3D12Backend final : public Backend {
     list_->Drain();
     Texture& t = textures_[h];
     textures_dirty_ = textures_dirty_ || textures_custom_;  // its handle may come back for another texture
-    deferred_releases_.push_back({t.resource, next_fence_, t.heap, t.heap_offset, t.heap_size});
+    deferred_releases_.push_back({t.resource, next_fence_, t.heap, t.heap_offset, t.heap_size, true});
     rtv_heap_.Free(t.rtv);
     rtv_heap_.Free(t.rtv_bits);
     dsv_heap_.Free(t.dsv);
@@ -3408,6 +3408,7 @@ class D3D12Backend final : public Backend {
     uint64_t fence;
     int32_t heap = -1;  // patch 0017: a placed texture's heap range goes back to the heap with it
     uint64_t heap_offset = 0, heap_size = 0;
+    bool texture = false;  // 0.7.0 (review): a texture - only these count for a refused texture's retry
   };
   // Patch 0017: shared heaps for placed textures, each with its free ranges (offset -> size, coalesced).
   struct TextureHeap {
@@ -3503,7 +3504,9 @@ class D3D12Backend final : public Backend {
     f.emplace(offset, size);
   }
   void ReleaseDeferred(DeferredRelease& d) {
-    if (d.resource) ++resources_released_;   // #473: a refused texture may be tried again once something was freed
+    // #473: a refused texture may be tried again once texture memory was freed (0.7.0 review: only textures - index
+    // buffers, the scratch buffer and the zero source are released all the time and made every retry "after a free")
+    if (d.resource && d.texture) ++resources_released_;
     SafeRelease(d.resource);
     if (d.heap >= 0 && d.heap_size) {  // job 306
       placed_live_bytes_ -= std::min(placed_live_bytes_, d.heap_size);

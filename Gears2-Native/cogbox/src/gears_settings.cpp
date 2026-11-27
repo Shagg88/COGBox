@@ -2405,7 +2405,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     if (isGJ) a.push_back("--gowj_loading_fps=30");
     // GitHub #105 (0.4.8): Judgment's post chain has Gears 3's half-size 640-pitch targets and a quarter-size 320-pitch
     // set (colour, 16-bit and its depth); both stay 1x under the renderer's default 1120 threshold otherwise
-    if (isGJ && scale > 1 && avail("DofScale") && on("DofScale")) a.push_back("--gow2_renderer_resolution_scale_pitches=640,320");
+    if (isGJ && scale > 1 && avail("DofScale") && on("DofScale") &&   // (0.7.0 review: not twice with a true upscale)
+        std::none_of(a.begin(), a.end(), [](const std::string& x) { return x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0; }))
+        a.push_back("--gow2_renderer_resolution_scale_pitches=640,320");
     if (isGJ) { a.push_back("--gowj_trilinear=" + fmt_bool(s.b("Trilinear"))); a.push_back("--gowj_fast_mip_fade=" + fmt_bool(s.b("MipFade"))); }
     if (isG1) {   // only when gow1.exe has the switch (can(): trilinear / mipfade)
         if (avail("Trilinear")) a.push_back("--gow1_trilinear=" + fmt_bool(s.b("Trilinear")));

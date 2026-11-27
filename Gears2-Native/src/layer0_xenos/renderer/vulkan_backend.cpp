@@ -825,7 +825,8 @@ class VulkanBackend final : public Backend {
             }
             {
               std::lock_guard<std::mutex> lock(job_mutex_);
-              PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs
+              queued.recipe = pipeline_recipe_;   // (review) a recipe record's own promotion stays a recipe job
+              PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs unless it is one
             }
             ++stats_.pipelines_promoted;
             job_cv_.notify_one();
@@ -3954,6 +3955,7 @@ class VulkanBackend final : public Backend {
     if (cache_thread_.joinable()) cache_thread_.join();  // (review) the last save is done: its thread is joined, not detached
     // 0.7.0 (review): a save that did not reach its rename (no memory, write error) is tried again - the count it was
     // started at no longer stands for "saved"
+    if (cache_save_succeeded_.exchange(false)) cache_fail_streak_ = 0;   // (review: cleared as soon as a save got through)
     if (cache_save_failed_.exchange(false)) { cache_saved_built_ = ~0ull; cache_fail_streak_ = std::min(cache_fail_streak_ + 1, 4u); }
     const uint64_t built = built_async_.load() + stats_.pipelines;
     if (built == cache_saved_built_) return;
@@ -3965,7 +3967,6 @@ class VulkanBackend final : public Backend {
       return;
     if (!now && options_.pipeline_save_seconds <= 0) return;
     cache_saved_at_ = t;
-    if (cache_saved_built_ != ~0ull) cache_fail_streak_ = 0;   // the previous save got through
     cache_saved_built_ = built;
     ++stats_.pipeline_library_saves;
     const std::filesystem::path path = cache_path_;
@@ -3978,11 +3979,16 @@ class VulkanBackend final : public Backend {
     const VkPipelineCache cache = pipeline_cache_vk_;
     const PFN_vkGetPipelineCacheData get_data = vk_.vkGetPipelineCacheData;
     std::atomic<bool>* const failed = &cache_save_failed_;
-    auto write = [path, dev, cache, get_data, failed]() {
+    std::atomic<bool>* const succeeded = &cache_save_succeeded_;
+    auto write = [path, dev, cache, get_data, failed, succeeded]() {
       // GitHub #473 (the D3D12 save crashed this way in 0.6.8): a std::bad_alloc for the copy of the cache must not
       // leave the save thread uncaught (Windows would end the game). The save is skipped; the next one tries again
       // (0.7.0: every way out before the rename sets `failed`, which MaybeSaveCache reads).
       bool done = false;
+      struct Outcome {   // (review: the early returns inside the try skipped the flag) - every way out reports
+        bool& d; std::atomic<bool>* f; std::atomic<bool>* ok;
+        ~Outcome() { (d ? ok : f)->store(true); }
+      } outcome{done, failed, succeeded};
       try {
       // (the workers may add pipelines between the two calls: room to spare, and again on VK_INCOMPLETE)
       auto data = std::make_shared<std::vector<char>>();
@@ -4014,7 +4020,6 @@ class VulkanBackend final : public Backend {
                       "previous file is kept)");
       } catch (...) {
       }
-      if (!done) failed->store(true);
     };
     if (now) {
       write();
@@ -4837,6 +4842,7 @@ class VulkanBackend final : public Backend {
   uint64_t cache_saved_built_ = 0;
   std::atomic<bool> cache_saving_{false};
   std::atomic<bool> cache_save_failed_{false};  // 0.7.0: the last save did not reach its rename (MaybeSaveCache)
+  std::atomic<bool> cache_save_succeeded_{false};  // 0.7.0: the last save was renamed into place
   uint32_t cache_fail_streak_ = 0;               // 0.7.0: failed saves in a row (the save interval doubles each time)
   std::thread cache_thread_;  // 0.6.2: the background save (joined before the next one and at shutdown)
   std::vector<IndexBuffer> index_buffers_;

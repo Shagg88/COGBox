@@ -539,6 +539,19 @@ int summary() {
             if (dof && (!has(dof) || np != 1)) {
                 std::cout << "FAIL true upscale depth-of-field pitches: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1] << "\n"; ++fails; }
         }
+    // 0.7.0 (review): never two depth-of-field pitch switches (Judgment at 1440p with a true upscale had both)
+    for (Game g : { Game::Gears3, Game::Judgment })
+        for (int res = 0; res <= 7; ++res)
+            for (int m = 0; m <= 3; ++m) {
+                Environment e; e.update_ready = true; e.gpus = { "NVIDIA GeForce RTX 4070" };
+                e.cap.exe_has = [](const std::string&) { return true; };
+                e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
+                Store st; Settings s = st.view(g, e);
+                s.set("Resolution", res); s.set("AAMode", m ? 2 : 1); s.set("SceneMode", m); s.set("DofScale", 1);
+                const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
+                int np = 0; for (const std::string& x : a) if (x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0) ++np;
+                if (np > 1) { std::cout << "FAIL two depth-of-field pitch switches: game " << static_cast<int>(g) << " res " << res << " mode " << m << "\n"; ++fails; }
+            }
     // Job b2397e: every planned screen is a clean 16:9 one (a multiple of 72) whose picture is at least the output
     for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
         for (int res = 0; res <= 7; ++res)
