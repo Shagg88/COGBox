@@ -30,6 +30,7 @@ uint64_t XenosSwapCount() { return 0; }
 
 REXCVAR_DECLARE(bool, gow2_texture_pack_async);  // GitHub #481 (texture_cache.cpp)
 REXCVAR_DECLARE(double, gow2_renderer_texture_load_budget_ms);  // 23 Nov texture-load budget (texture_cache.cpp)
+REXCVAR_DECLARE(double, gow2_renderer_texture_pack_budget_ms);  // #481: texture-pack uploads' own budget
 
 namespace {
 
@@ -642,13 +643,18 @@ TEST_CASE("texture_cache: a pack file is read on a worker and the guest texture 
 TEST_CASE("texture_cache: big pack uploads do not hold the game's own new textures back (#481 white textures)",
           "[texture_cache][texture_pack]") {
   namespace fs = std::filesystem;
+  // 0.7.0 defaults: new textures are never held (a held one is drawn white); pack files keep a 4 ms budget of their own
+  CHECK(REXCVAR_GET(gow2_renderer_texture_load_budget_ms) == 0.0);
+  CHECK(REXCVAR_GET(gow2_renderer_texture_pack_budget_ms) == 4.0);
   REXCVAR_SET(gow2_texture_pack_async, true);
-  REXCVAR_SET(gow2_renderer_texture_load_budget_ms, 4.0);
+  REXCVAR_SET(gow2_renderer_texture_load_budget_ms, 4.0);  // the old new-texture hold too: the two budgets stay apart
+  REXCVAR_SET(gow2_renderer_texture_pack_budget_ms, 4.0);
   SetPackUploadCostForTests(10.0);  // each pack texture counts as a 10 ms upload (a 4x pack's 4096x4096 file, roughly)
   struct Restore {
     ~Restore() {
       SetPackUploadCostForTests(0.0);
-      REXCVAR_SET(gow2_renderer_texture_load_budget_ms, 4.0);
+      REXCVAR_SET(gow2_renderer_texture_load_budget_ms, 0.0);
+      REXCVAR_SET(gow2_renderer_texture_pack_budget_ms, 4.0);
     }
   } restore;
   ClearDynamicOverlays();

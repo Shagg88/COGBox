@@ -46,18 +46,24 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_force_trilinear, false, "Gears2",
                     "Blend between mip levels (trilinear) on filtered, mipmapped textures the game samples with point mips");
 REXCVAR_DEFINE_INT32(gow2_texture_cpu_threads, 0, "Gears2",
                      "0.5.1: threads for a big CPU-path texture level (0 = automatic, up to 8; 1 = one thread, as before)");
-REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_load_budget_ms, 4.0, "Gears2",
+REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_load_budget_ms, 0.0, "Gears2",
                       "23 Nov (first-play stutter: G2 loaded 377 new textures in one frame = 59 ms at gameplay start): once "
                       "new-texture loads in a frame have taken this many ms, further NEW textures wait for a later frame "
-                      "(a stand-in is drawn meanwhile; within 8 frames, or up to 60 when every frame is full). Textures already loaded are "
-                      "never held back. 0 = off (load everything at once, as before). Default 4 (jobs 2378e / 2378i: G2 level start 112 -> 64 ms, no visible stand-ins after the fade-in; G1 / G3 / J unchanged)");
+                      "(a WHITE stand-in is drawn meanwhile; within 8 frames, or up to 60 when every frame is full). 0 = off: "
+                      "every new texture is loaded when a draw first needs it (default since 0.7.0, Shagg 26 Nov: \"texture "
+                      "pack or not, there should be no white textures\"; 0.6.8 / 0.6.9 had 4 - G2 level start 112 -> 64 ms "
+                      "worst frame, under the game's fade-in, jobs 2378e / 2378i). Texture-pack files have their own budget "
+                      "(--gow2_renderer_texture_pack_budget_ms), which never draws a stand-in");
+REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_pack_budget_ms, 4.0, "Gears2",
+                      "GitHub #481: once texture-pack uploads in a frame have taken this many ms, further pack files wait "
+                      "for a later frame - the game's own texture is drawn until then, never a stand-in. 0 = no limit");
 REXCVAR_DEFINE_DOUBLE(gow2_texture_phase_log_ms, 0.0, "Gears2",
                       "Diagnostic (job 299): log a frame whose texture loads took longer than this many ms, split into "
                       "phases - page watch arming, page hashing, host texture creation, GPU-path copy + untile, CPU-path "
                       "untile, CPU-path upload. 0 = off");
 REXCVAR_DEFINE_BOOL(gow2_texture_pack_async, true, "Gears2",
                     "GitHub #481: texture-pack DDS files are read on 2 worker threads; the game's own texture is drawn "
-                    "until the file is in memory, then it is replaced (within the texture-load budget). false = read on "
+                    "until the file is in memory, then it is replaced (within --gow2_renderer_texture_pack_budget_ms). false = read on "
                     "the render thread at first use, as in 0.6.9 (a 4x pack file can take the whole budget)");
 
 namespace {
@@ -1100,7 +1106,7 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
   // stand-in. Load hashes the guest bytes again, so content that changed meanwhile takes its own file (or none).
   // (Not in the frame it was loaded: another slot of this Bind may already use the texture the upgrade replaces.)
   if (e.pack_wait && !preloading_ && e.loaded_frame != frame && PackReadState(e.pack_wait) == PackPoll::kReady) {
-    const double budget = REXCVAR_GET(gow2_renderer_texture_load_budget_ms);
+    const double budget = REXCVAR_GET(gow2_renderer_texture_pack_budget_ms);
     // #481 (white textures with a 4x pack): an upgrade uses the pack budget, not the one new textures wait on - the
     // entry already shows the game's own texture, so waiting a frame costs nothing visible.
     if (budget <= 0.0 || frame_pack_ms_ < budget) {
@@ -2703,7 +2709,7 @@ bool TextureCache::LoadFromPack(Entry& e, const uint32_t* tf, const std::filesys
     // #481 (white textures with a 4x pack): this frame's pack budget is spent - the file stays with the readers (asked
     // for now if it isn't yet) and this entry takes it on a later frame (Lookup); the game's own texture is loaded now,
     // so nothing is drawn as a stand-in for the pack's sake.
-    if (const double budget = REXCVAR_GET(gow2_renderer_texture_load_budget_ms);
+    if (const double budget = REXCVAR_GET(gow2_renderer_texture_pack_budget_ms);
         !preloading_ && budget > 0.0 && frame_pack_ms_ >= budget) {
       // (keeps or starts the read; takes nothing). Counted only when the file was ready - one not read yet waits anyway.
       if (PackReadState(hash) == PackPoll::kReady) ++pack_held_;
