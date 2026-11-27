@@ -819,6 +819,9 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
         const Entry* se = sc.entries[kind];
         if (!se) continue;
         if (se->load_failed || se->deferred) slot_load_failed = true;  // 23 Nov: held back = look again
+        // 0.7.0 (job b2397m unit test): a refused creation - Lookup decides when it is tried again. The slot's result
+        // was reused for as long as nothing was written anywhere (same epoch), so that retry never came in a still scene.
+        if (!se->texture && se->failure == "host texture creation failed") slot_load_failed = true;
         // GitHub #481: a pack file being read - Lookup takes it once it's in memory (the slot paths below skip Lookup)
         if (se->pack_wait) slot_load_failed = true;
         // GitHub #481 (review of the 25 Nov TODO): the entry's texture is no longer the one this slot remembered - another slot
