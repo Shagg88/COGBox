@@ -1675,3 +1675,5 @@ The COGBox Discord: people to play with, help and news. Opens in your web browse
 # 26 Nov: Ambient occlusion without XeGTAO
 The soft shadowing in corners, creases and where things touch. Default: the game's own, as it shipped. Off: none - a little faster. = L'ombrage doux dans les coins, les plis et là où les objets se touchent. Par défaut : celui du jeu, d'origine. Non : aucun - un peu plus rapide.
 Gears 1 has no ambient occlusion of its own. = Gears 1 n'a pas d'occlusion ambiante propre.
+DETECT BEST SETTINGS = DÉTECTER LES MEILLEURS PARAMÈTRES
+Picks graphics settings for this PC's graphics card and screen. The changes are listed first and made only if you choose Apply; gameplay and controls are not touched. = Choisit des réglages graphiques adaptés à la carte graphique et à l'écran de ce PC. Les changements sont listés d'abord et appliqués seulement si vous choisissez Appliquer ; le jeu et les commandes ne sont pas modifiés.
