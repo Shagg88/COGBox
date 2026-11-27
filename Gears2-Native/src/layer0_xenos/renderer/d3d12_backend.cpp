@@ -4756,10 +4756,11 @@ class D3D12Backend final : public Backend {
   struct TexRefused { uint64_t released; std::chrono::steady_clock::time_point when; };
   std::unordered_map<uint64_t, TexRefused> tex_refused_;   // #473 (CreateTexture)
   uint64_t resources_released_ = 0, tex_create_not_retried_ = 0;
-  uint64_t tex_create_failures_ = 0;
+  uint64_t tex_create_failures_ = 0;  // to-do list 25 Nov (#473): texture creations the driver refused
   std::mutex live_wait_mutex_;   // 0.7.0: LivePipelineWaitReport
   std::vector<float> live_wait_queue_, live_wait_total_;
-  uint64_t live_wait_with_backlog_ = 0;  // to-do list 25 Nov (#473): texture creations the driver refused
+  uint64_t live_wait_with_backlog_ = 0;
+  std::atomic<uint64_t> live_wait_backlog_building_{0};   // 0.7.0: a draw wanted a backlog job a worker had already taken
   std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> zero_fps_;  // r38: ZeroTexture's footprints, reused
   static constexpr uint64_t kZeroBudgetPerFrame = 64ull << 20;  // r38: 64 MB (was 256) - bounded copy work per frame  // 0.6.2 (#311): zero-filled texture bytes per frame
   uint64_t zeroed_this_frame_ = 0;
@@ -5294,7 +5295,10 @@ class D3D12Backend final : public Backend {
       with_backlog = live_wait_with_backlog_;
       live_wait_with_backlog_ = 0;
     }
-    if (t.empty()) return {};
+    const uint64_t building = live_wait_backlog_building_.exchange(0, std::memory_order_relaxed);
+    if (t.empty() && !building) return {};
+    if (t.empty())
+      return std::format("pipelines a draw asked for: 0 queued | {} were already being built as start-up backlog jobs", building);
     std::sort(q.begin(), q.end());
     std::sort(t.begin(), t.end());
     const size_t n = t.size();
@@ -5303,8 +5307,9 @@ class D3D12Backend final : public Backend {
     for (float x : t) over50 += x > 50.f, over200 += x > 200.f;
     return std::format("pipelines a draw asked for: {} | in the queue median {:.1f} ms, p90 {:.1f}, p99 {:.1f}, max {:.1f} | "
                        "until ready median {:.1f} ms, p90 {:.1f}, p99 {:.1f}, max {:.1f}; over 50 ms {}, over 200 ms {} | taken "
-                       "while backlog jobs were being built {}", n, at(q, 50), at(q, 90), at(q, 99), q.back(), at(t, 50),
-                       at(t, 90), at(t, 99), t.back(), over50, over200, with_backlog);
+                       "while backlog jobs were being built {} | already being built as start-up backlog jobs {}", n, at(q, 50),
+                       at(q, 90), at(q, 99), q.back(), at(t, 50), at(t, 90), at(t, 99), t.back(), over50, over200, with_backlog,
+                       building);
   }
   void PromoteBacklogJob(PipelineHandle handle, Pipeline& p) {
     const uint8_t c = p.backlog_class.exchange(0xFF);
@@ -5326,8 +5331,10 @@ class D3D12Backend final : public Backend {
       }
       // Not found: a worker already took it (it is being built now). 0.6.3 (r61 #3): if it builds it at the lower
       // backlog priority, raise it to the workers' own for the rest of this build (its PrioScope restores it after).
-      if (!moved)
+      if (!moved) {
         if (HANDLE h = p.backlog_builder.load()) SetThreadPriority(h, PrioScope::Win(worker_prio_));
+        live_wait_backlog_building_.fetch_add(1, std::memory_order_relaxed);   // 0.7.0 (review): not in the queue report
+      }
     }
     // 0.6.3 (r61 #1): a worker may be waiting only because the backlog is held back during play - wake one for it.
     if (moved) job_cv_.notify_one();

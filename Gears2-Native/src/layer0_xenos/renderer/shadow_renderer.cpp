@@ -10453,10 +10453,21 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // 0.7.0 (TODO doc: shaders stuck behind a large one): how long this draw kept the render thread waiting for its
     // pipeline, and on which path - "render-thread pipeline waits" in the log.
     const auto rtw_t0 = std::chrono::steady_clock::now();
+    // (review) each step's own time; the longest step names the wait, not the last label set
+    auto rtw_step_t0 = rtw_t0;
+    double rtw_step_max = 0.0;
     const char* rtw_path = async_pso ? "async request" : standin_sync ? "stand-in, built now" : "built on the render thread";
+    const char* rtw_longest = rtw_path;
+    auto rtw_mark = [&](const char* next) {
+      const auto now = std::chrono::steady_clock::now();
+      const double ms = std::chrono::duration<double, std::milli>(now - rtw_step_t0).count();
+      if (ms > rtw_step_max) rtw_step_max = ms, rtw_longest = rtw_path;
+      rtw_path = next;
+      rtw_step_t0 = now;
+    };
     gpu::PipelineHandle pipeline = backend_->GetGraphicsPipeline(d, async_pso, &pipeline_pending);
     if (standin_bounded && pipeline_pending) {
-      rtw_path = "stand-in budget wait";  // 0.5.1: wait for the worker, at most this frame's stand-in budget
+      rtw_mark("stand-in budget wait");  // 0.5.1: wait for the worker, at most this frame's stand-in budget
       if (*standin_left > 0.0 && backend_->WaitGraphicsPipeline(d, *standin_left))
         pipeline = backend_->GetGraphicsPipeline(d, true, &pipeline_pending);
       // GitHub #287: a full-screen pass still not ready waits once more for its worker, past the frame's budget - at
@@ -10475,7 +10486,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           fullscreen_long_waited_.size() < 4096 && fullscreen_long_waited_.insert(fs_hash).second) {
         fullscreen_long_wait_this_frame_ = true;
         ++fullscreen_long_in_window_;
-        rtw_path = "full-screen pass, long wait";
+        rtw_mark("full-screen pass, long wait");
         const auto t1 = std::chrono::steady_clock::now();
         if (backend_->WaitGraphicsPipeline(d, fullscreen_long_wait_ms_))
           pipeline = backend_->GetGraphicsPipeline(d, true, &pipeline_pending);
@@ -10486,7 +10497,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (fs_hash && pipeline_pending && fullscreen_skipped_once_.size() < 4096) fullscreen_skipped_once_.insert(fs_hash);
       ++stats_.standin_bounded_waits;
       if (pipeline_pending && standin_once) {  // one-shot data: build it now (the old behaviour, for these only)
-        rtw_path = "memexport draw, built now";
+        rtw_mark("memexport draw, built now");
         pipeline = backend_->GetGraphicsPipeline(d, false, &pipeline_pending);
         ++stats_.standin_bounded_sync;
       } else if (pipeline_pending) {
@@ -10496,7 +10507,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     XENOS_SITE(1);
     // Patch 0132: a depth-only / shadow draw may wait briefly for its pipeline to come off a worker.
     if (pipeline_pending && colour_count == 0 && depth_bound && depth_wait_left_ms_ > 0.0) {
-      rtw_path = "depth / shadow wait";
+      rtw_mark("depth / shadow wait");
       const auto t0 = std::chrono::steady_clock::now();
       const bool got = backend_->WaitGraphicsPipeline(d, depth_wait_left_ms_);
       const double ms = MsSince(t0);
@@ -10523,11 +10534,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         if (d.ps && created_hashes_.count(ps_hash)) ++stats_.new_ps_from_load;
       }
     }
+    rtw_mark(rtw_path);   // closes the last step
     if (const double rtw_ms = MsSince(rtw_t0); rtw_ms >= 2.0) {   // 0.7.0
       ++rtw_count_;
       rtw_ms_ += rtw_ms;
       if (rtw_ms > 50.0) ++rtw_over50_;
-      if (rtw_ms > rtw_max_ms_) rtw_max_ms_ = rtw_ms, rtw_max_path_ = rtw_path;
+      if (rtw_ms > rtw_max_ms_) rtw_max_ms_ = rtw_ms, rtw_max_path_ = rtw_longest;
     }
     if (budget_sync) {
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pso_t0).count();

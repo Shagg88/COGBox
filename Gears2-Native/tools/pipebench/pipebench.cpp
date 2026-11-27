@@ -222,7 +222,12 @@ int main(int argc, char** argv) {
     std::ofstream tcsv(argv[2]);
     tcsv << "threads,pairs,ready_ms,driver_ms_mean,driver_ms_max,parallel,bytes_kb_mean,failed\n";
     uint32_t salt = uint32_t(std::chrono::system_clock::now().time_since_epoch().count()) | 1u;
-    for (uint32_t n : counts) {
+    // (review) a throwaway first round: the driver's one-time start-up (first device, its compiler) is not charged to
+    // whichever count comes first. Give the counts in mixed order (e.g. 4,12,1,8,2) to rule out drift as well.
+    counts.insert(counts.begin(), 0u);   // 0 = the warm-up round (4 workers, its numbers not kept)
+    for (uint32_t n_in : counts) {
+      const bool warmup = n_in == 0;
+      const uint32_t n = warmup ? 4u : n_in;
       auto be = gpu::CreateD3D12Backend();
       gpu::BackendOptions tbo;
       tbo.upload_ring_mb = 16;
@@ -276,6 +281,7 @@ int main(int argc, char** argv) {
       const gpu::BackendStats& st = be->Stats();
       const double built = double(std::max<uint64_t>(st.pipelines_built_async, 1));
       const double mean = st.pipeline_async_ms / built;
+      if (warmup) { std::printf("pipebench: warm-up round done (%.1f s, not kept)\n", wall / 1000.0); continue; }
       std::printf("pipebench THREADS %2u: %zu pipelines ready in %.1f s | driver %.1f ms each on average (longest %.1f ms), "
                   "%.1f KB bytecode each | builds really at once %.2f | not ready %u\n",
                   n, items.size(), wall / 1000.0, mean, st.pipeline_async_max_ms, items.empty() ? 0.0 : kb / double(items.size()),
