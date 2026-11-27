@@ -3916,6 +3916,9 @@ class VulkanBackend final : public Backend {
     const VkPipelineCache cache = pipeline_cache_vk_;
     const PFN_vkGetPipelineCacheData get_data = vk_.vkGetPipelineCacheData;
     auto write = [path, dev, cache, get_data]() {
+      // GitHub #473 (the D3D12 save crashed this way in 0.6.8): a std::bad_alloc for the copy of the cache must not
+      // leave the save thread uncaught (Windows would end the game). The save is skipped; the next one tries again.
+      try {
       // (the workers may add pipelines between the two calls: room to spare, and again on VK_INCOMPLETE)
       auto data = std::make_shared<std::vector<char>>();
       VkResult r = VK_INCOMPLETE;
@@ -3938,6 +3941,12 @@ class VulkanBackend final : public Backend {
       }
       std::error_code ec;
       std::filesystem::rename(tmp, path, ec);
+      } catch (const std::bad_alloc&) {
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1) < 8)
+          REXLOG_WARN("gow2_renderer: saved pipelines (Vulkan): no memory for the copy of the cache - not saved now (the "
+                      "previous file is kept)");
+      }
     };
     if (now) {
       write();

@@ -5142,7 +5142,19 @@ class D3D12Backend final : public Backend {
       if (!pipeline_library_dirty_.exchange(false)) return false;
       const auto t_ser = std::chrono::steady_clock::now();
       const SIZE_T size = pipeline_library_->GetSerializedSize();
-      out.resize(size);
+      // GitHub #473 (0.6.8 crash dump): on a PC short of memory (16 GB, textures already refused with E_OUTOFMEMORY)
+      // this ~450 MB buffer could not be had; std::bad_alloc left the saver thread uncaught and Windows ended the game.
+      // A save is only a cache: it is skipped (the file on disk stays) and tried again at the next interval.
+      try {
+        out.resize(size);
+      } catch (const std::bad_alloc&) {
+        pipeline_library_dirty_.store(true);
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1) < 8)
+          REXLOG_WARN("gow2_renderer: saved pipelines: no memory for the {} MB copy - not saved now (the previous file "
+                      "is kept); tried again at the next save", size_t(size) >> 20);
+        return false;
+      }
       if (!size || FAILED(pipeline_library_->Serialize(out.data(), size))) {
         REXLOG_WARN("gow2_renderer: saved pipelines: Serialize failed ({} bytes)", size_t(size));
         pipeline_library_dirty_.store(true);  // to-do list 25 Nov (P1): tried again at the next save
