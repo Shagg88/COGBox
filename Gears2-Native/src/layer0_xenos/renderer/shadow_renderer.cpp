@@ -6505,7 +6505,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // and two such maps rebuilt every frame): the draw at the same place in last frame's order (allowing for draws
     // added or left out before it) is tried first. Taken only when the search below would take it with a distance of
     // exactly 0 - the same identity, unused, unmoved and unturned (shape rule) or the same matrix with its origin on
-    // screen (origin rule) - which no other candidate can beat; otherwise the full search runs as before.
+    // screen (origin rule) - which no other candidate can beat; otherwise the full search runs as before. (Review: on a
+    // tie at 0 the search took the LOWEST such slot, which can be a different piece of the same identity - another
+    // rotation about the same pivot, or another scale; this takes the one in order with the identical matrix. So the
+    // A/B switch also changes those rare pairings, towards the right piece.)
     static const bool fast_match = REXCVAR_GET(gow2_upscale_object_motion_fast_match);
     bool matched_fast = false;
     if (fast_match) {
@@ -6523,7 +6526,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           } else if (std::memcmp(&pe.now, &l, sizeof(l)) == 0) {
             static const float kOrigin0[4] = {0.0f, 0.0f, 0.0f, 1.0f};
             float a0[4];
-            exact = OmProject(l, kOrigin0, a0);
+            // (review) as the search's distance would be: the projected origin itself finite, or it never matches
+            exact = OmProject(l, kOrigin0, a0) && std::isfinite(a0[0] / a0[3]) && std::isfinite(a0[1] / a0[3]);
           }
         }
         if (exact) {
