@@ -328,9 +328,9 @@ std::vector<Option> make_options(Game g) {
     add(choice("Sharpening", "Sharpening (AMD CAS)", Tab::Graphics, PG, { "Off", "Low", "Medium", "High" }, 0,
                "Sharpens the whole picture, HUD and text included, with AMD's contrast-adaptive sharpening (RCAS, from "
                "FidelityFX FSR 1): less texture blur, with any anti-aliasing. Light on performance. Off by default. "
-               "Strongest with the 1080p / 768p / 900p render resolutions, which sharpen the picture at your screen's "
-               "size; at 1x (720p) in a bigger window, or 2x-4x on a smaller screen, the game's own picture is sharpened "
-               "and then resized, so it looks milder. On Steam Deck / Linux / Mac (Wine / Proton) it can make text and "
+               "Strongest with the 1x (720p), 1080p, 768p and 900p render resolutions, which sharpen the picture at your "
+               "screen's size; at 2x-4x on a smaller screen the game's own picture is sharpened and then resized, so it "
+               "looks milder. On Steam Deck / Linux / Mac (Wine / Proton) it can make text and "
                "some textures look wrong (GitHub #59) - if so, turn it off.", 0), "presentsharpen");
     add(choice("AAMode", "Anti-aliasing", Tab::Graphics, PG, { "Off", "SMAA (recommended)", "FSR (FSR 4 on RX 6000 or newer, FSR 3.1 otherwise)", "DLSS (NVIDIA RTX, experimental)", "(no longer offered)",   /* fsr049 */   /* 0.4.7: DLSS tested clean in G2/G3/GJ; 0.6.4 (Shagg 16 Nov, GitHub #345): experimental again - scene scaling in Gears 3 / Judgment */
                  "SMAA T2x (temporal)" }, 1,   /* Shagg 11-06: SMAA by default */
@@ -2181,8 +2181,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             a.insert(a.end(), { "--gow2_present_native_size=true", "--gow2_present_upscale_filter=lanczos" });
     }
     // GitHub #496: every other render resolution. With --gow2_present_native_size (true 1080p / 768p / 900p, a saved
-    // "Match my monitor") the present resizes to the window first and sharpens that; at 1x and 2x-4x it sharpens the
-    // game-size image, which the presenter then stretches / shrinks (milder). Native HDR sharpens in its encoder. FSR's own RCAS
+    // "Match my monitor", and since 27 Nov 1x with Sharpening on) the present resizes to the window first and sharpens
+    // that; at 2x-4x it sharpens the game-size image, which the presenter then shrinks (milder). Native HDR sharpens in its encoder. FSR's own RCAS
     // (--gow2_upscale_sharpness) is never sent and DLSS has none, so with an upscaler this is the only sharpening.
     if (cas > 0 && (true1080 || lines == 0)) a.push_back(std::string("--gow2_present_sharpen=") + k_cas[cas]);
     if (cas > 0 && env.wine) notes.push_back("launcher: Wine / Proton - Sharpening (AMD CAS) is on; if text looks wrong, turn it off (GitHub #59)");

@@ -676,7 +676,11 @@ int summary() {
                         else if (oldLive != oldMade) lw = "Upscale sharpening live";
                         else if (newLive) {
                             const std::vector<std::string>& l = live.at("Sharpening");
-                            if (l.size() != 4 || l[1] != "1:gow2_present_sharpen=0.25" || l[3] != "3:gow2_present_sharpen=0.8") lw = "live values";
+                            // 27 Nov: at 1x, Low / Medium / High also resize first (native size + Lanczos), which can't be
+                            // undone live - Off there needs a restart, so it is not offered live; elsewhere all four are
+                            if (res == 0) {
+                                if (l.size() != 3 || l[0] != "1:gow2_present_sharpen=0.25" || l[2] != "3:gow2_present_sharpen=0.8") lw = "live values (1x)";
+                            } else if (l.size() != 4 || l[1] != "1:gow2_present_sharpen=0.25" || l[3] != "3:gow2_present_sharpen=0.8") lw = "live values";
                         }
                         if (!lw.empty()) {
                             std::cout << "FAIL #496 Sharpening in-game (" << lw << "): game " << static_cast<int>(g) << ", cap " << cap
