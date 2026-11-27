@@ -1,0 +1,71 @@
+diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
+index 16096c4..2cc6df3 100644
+--- a/src/input/input_system.cpp
++++ b/src/input/input_system.cpp
+@@ -9,6 +9,7 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
+ #include <algorithm>
+ #include <array>
+ #include <chrono>
+@@ -49,6 +50,22 @@ REXCVAR_DEFINE_BOOL(pad_trigger_rumble, false, "Input",
+                     "controllers, e.g. a short kick per shot (Windows: switches SDL to its raw input controller driver, "
+                     "which reaches the trigger motors through Windows.Gaming.Input; pads without trigger motors are never "
+                     "written to)");
++// SDK patch 130 (COGBox GitHub #468): in split screen with the pause menu over the whole window, a second player's
++// Start opened a second pause menu on top of the first and neither player could close theirs. The game tells us when
++// it is paused (rex_input_set_game_paused, looked up by name so an older runtime only lacks it); while it is, Start
++// reaches the game only from the player who paused - the one who pressed Start last before the pause began.
++namespace {
++std::atomic<int> g_pause_gate_paused{-1};   // -1 = the game never said (gate off), 0 = playing, 1 = paused
++std::atomic<int64_t> g_start_edge_ms[4] = {};   // when each user last pressed Start (ms since start-up, 0 = never)
++int64_t PauseGateNowMs() {
++  static const auto t0 = std::chrono::steady_clock::now();
++  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() + 1;
++}
++}  // namespace
++extern "C" __declspec(dllexport) void rex_input_set_game_paused(int paused) {
++  g_pause_gate_paused.store(paused ? 1 : 0, std::memory_order_relaxed);
++}
++
+ REXCVAR_DEFINE_BOOL(menu_combo_guard, true, "Input",
+                     "Patch 43: Back + Start together (COGBox's in-game menu) never reach the game; Back or Start alone "
+                     "reaches it 0.12 s late (a quick tap is still delivered)");
+@@ -508,6 +525,35 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+     out_state->gamepad.buttons = b;
+   }
+ 
++  // Patch 130 (#468): Start from the other players is held back while one player's pause is on.
++  if (result == X_ERROR_SUCCESS && out_state && user_index < 4 && g_pause_gate_paused.load(std::memory_order_relaxed) >= 0) {
++    constexpr uint16_t kStart = 0x0010;
++    static bool was_down[4] = {};
++    static int owner = -1;
++    static bool was_paused = false;
++    const bool down = (out_state->gamepad.buttons & kStart) != 0;
++    if (down && !was_down[user_index]) g_start_edge_ms[user_index].store(PauseGateNowMs(), std::memory_order_relaxed);
++    was_down[user_index] = down;
++    const bool paused = g_pause_gate_paused.load(std::memory_order_relaxed) == 1;
++    if (paused && !was_paused) {   // the pause began: its owner pressed Start last (within 3 s)
++      int64_t best = 0;
++      owner = -1;
++      for (int u = 0; u < 4; ++u) {
++        const int64_t t = g_start_edge_ms[u].load(std::memory_order_relaxed);
++        if (t > best && PauseGateNowMs() - t < 3000) best = t, owner = u;
++      }
++      REXLOG_INFO("input: pause by player {} - Start from the other players is held back until it ends (patch 130, #468)",
++                  owner >= 0 ? std::to_string(owner + 1) : std::string("? (no recent Start; nobody held back)"));
++    } else if (!paused && was_paused) {
++      owner = -1;
++    }
++    was_paused = paused;
++    if (paused && owner >= 0 && int(user_index) != owner && down) {
++      consumed_buttons_[user_index] |= kStart;   // until let go, also after the pause ends
++      out_state->gamepad.buttons = static_cast<uint16_t>(out_state->gamepad.buttons & ~kStart);
++    }
++  }
++
+   return result;
+ }
+ 

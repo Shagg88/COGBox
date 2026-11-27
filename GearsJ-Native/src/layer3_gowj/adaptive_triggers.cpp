@@ -39,6 +39,11 @@
 
 #include <ue3/objects.h>
 #include <ue3/weapon_state_log.h>  // --gowj_log_weapon_state (shared with the other games)
+#include <ue3/gowj_pause_package_patch.h>  // #468: PauseFullscreenWanted
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -489,10 +494,47 @@ static void TestStateLine(Clock::time_point now) {
               cutscene ? "yes" : "no", !pauseKnown ? "?" : paused ? "yes" : "no", t);
 }
 
+REXCVAR_DECLARE(bool, gowj_pause_fullscreen);   // layer 2 config_install.cpp (GitHub #420)
+
+// GitHub #468 (as Gears 3): with the pause menu over the whole window in split screen, the runtime (SDK patch 130) holds
+// Start back from the other players while one has paused; "paused" comes from here (WorldInfo.Pauser). Looked up by
+// name: with an older runtime nothing changes.
+using SetGamePausedFn = void (*)(int);
+static SetGamePausedFn PauseGateFn() {
+#ifdef _WIN32
+  static SetGamePausedFn fn = [] {
+    HMODULE rt = GetModuleHandleW(L"rexruntime.dll");
+    auto f = rt ? reinterpret_cast<SetGamePausedFn>(GetProcAddress(rt, "rex_input_set_game_paused")) : nullptr;
+    REXLOG_INFO("gowj_pause_gate: split screen with the full-window pause menu - {} (GitHub #468)",
+                f ? "Start from the other players is held back while one has paused" : "this runtime has no pause gate (older than 074)");
+    return f;
+  }();
+  return fn;
+#else
+  return nullptr;
+#endif
+}
+static void PauseGateTick() {
+  static int last = -1;
+  uint32_t wi = 0;
+  if (g_p.worldInfoOfActor >= 0 && g_p.pauser >= 0)
+    if (const uint32_t engine = obj::Read32(kGEngine)) {
+      const uint32_t data = obj::Read32(engine + uint32_t(g_p.gamePlayers));
+      const uint32_t lp = data && obj::Read32(engine + uint32_t(g_p.gamePlayers) + 4) ? obj::Read32(data) : 0;
+      const uint32_t pc = lp && obj::IsA(lp, g_p.localPlayer) ? obj::Read32(lp + uint32_t(g_p.actorOfPlayer)) : 0;
+      if (pc && obj::IsA(pc, g_p.playerController)) wi = obj::Read32(pc + uint32_t(g_p.worldInfoOfActor));
+    }
+  const int paused = wi && obj::Read32(wi + uint32_t(g_p.pauser)) != 0 ? 1 : 0;
+  if (paused == last) return;
+  last = paused;
+  if (SetGamePausedFn fn = PauseGateFn()) fn(paused);
+}
+
 void GowjAdaptiveTriggersTick() {
   static int adaptive = -1;   // --pad_adaptive_triggers / --pad_trigger_rumble are read once (a launcher restart)
   static bool impulse = false;
   static bool test = false;   // --cogbox_test_state
+  static bool pause_gate = false;   // #468
   if (adaptive < 0) {
     test = REXCVAR_GET(cogbox_test_state);
     adaptive = rex::input::InputSystem::AdaptiveTriggersEnabled() ? 1 : 0;
@@ -504,9 +546,11 @@ void GowjAdaptiveTriggersTick() {
     if (impulse)
       REXLOG_INFO("impulse triggers: Judgment trigger pulses for Xbox pads on (GitHub #245), {}",
                   kVersion);
-    if (adaptive || impulse || test || g_weaponLogOn) GowjObjectsReady();   // opens the tables once (shared with the name tags, GitHub #353)
+    pause_gate = gowj::PauseFullscreenWanted(REXCVAR_GET(gowj_pause_fullscreen), rex::cvar::Query<uint32_t>("local_players")) &&
+                 PauseGateFn() != nullptr;
+    if (adaptive || impulse || test || g_weaponLogOn || pause_gate) GowjObjectsReady();   // opens the tables once (shared with the name tags, GitHub #353)
   }
-  if ((!adaptive && !impulse && !test && !g_weaponLogOn) || !obj::Ready() || !g_objects_warm.load(std::memory_order_acquire)) return;
+  if ((!adaptive && !impulse && !test && !g_weaponLogOn && !pause_gate) || !obj::Ready() || !g_objects_warm.load(std::memory_order_acquire)) return;
   const Clock::time_point now = Clock::now();
   static Clock::time_point next{};
   const bool step = now >= next;   // the DualSense feel's (and the table search's) 125 ms step
@@ -522,6 +566,7 @@ void GowjAdaptiveTriggersTick() {
     return;
   }
   if (test) TestStateLine(now);
+  if (pause_gate) PauseGateTick();   // every frame: a pause must be seen before the next Start
   if (g_weaponLogOn && step)   // every 125 ms; logs changes only
     ue3::WeaponStateLogTick("gowj", {kGEngine, g_p.gamePlayers, g_p.actorOfPlayer, g_p.pawnOfController, g_p.weapon,
                                    g_p.localPlayer, g_p.playerController, g_p.pawn},

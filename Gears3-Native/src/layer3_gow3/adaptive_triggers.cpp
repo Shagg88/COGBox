@@ -36,6 +36,11 @@
 #include <ue3/weapon_state_log.h>  // --gow3_log_weapon_state (shared with the other games)
 
 #include "gow3_addresses.h"
+#include "gow3_pause_package_patch.h"   // #468: PauseFullscreenWanted
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -405,10 +410,48 @@ static void TestStateLine(Clock::time_point now, bool in_front_end) {
               cutscene ? "yes" : "no", !pauseKnown ? "?" : paused ? "yes" : "no", in_front_end ? "yes" : "no", t);
 }
 
+REXCVAR_DECLARE(bool, gow3_pause_fullscreen);   // extras.cpp (GitHub #420)
+
+// GitHub #468: in split screen with the pause menu over the whole window (#420), a second player's Start opened a second
+// pause menu on top of the first and neither could be closed. The runtime (SDK patch 130) holds Start back from the
+// other players while the game is paused; it learns "paused" from here (WorldInfo.Pauser, the same read as the test
+// line). Looked up by name: with an older runtime nothing changes.
+using SetGamePausedFn = void (*)(int);
+static SetGamePausedFn PauseGateFn() {
+#ifdef _WIN32
+  static SetGamePausedFn fn = [] {
+    HMODULE rt = GetModuleHandleW(L"rexruntime.dll");
+    auto f = rt ? reinterpret_cast<SetGamePausedFn>(GetProcAddress(rt, "rex_input_set_game_paused")) : nullptr;
+    REXLOG_INFO("gow3_pause_gate: split screen with the full-window pause menu - {} (GitHub #468)",
+                f ? "Start from the other players is held back while one has paused" : "this runtime has no pause gate (older than 074)");
+    return f;
+  }();
+  return fn;
+#else
+  return nullptr;
+#endif
+}
+static void PauseGateTick(bool in_front_end) {
+  static int last = -1;
+  uint32_t wi = 0;
+  if (!in_front_end && g_p.worldInfoOfActor >= 0 && g_p.pauser >= 0)
+    if (const uint32_t engine = obj::Read32(gow3::addr::kGEngine)) {
+      const uint32_t data = obj::Read32(engine + uint32_t(g_p.gamePlayers));
+      const uint32_t lp = data && obj::Read32(engine + uint32_t(g_p.gamePlayers) + 4) ? obj::Read32(data) : 0;
+      const uint32_t pc = lp && obj::IsA(lp, g_p.localPlayer) ? obj::Read32(lp + uint32_t(g_p.actorOfPlayer)) : 0;
+      if (pc && obj::IsA(pc, g_p.playerController)) wi = obj::Read32(pc + uint32_t(g_p.worldInfoOfActor));
+    }
+  const int paused = wi && obj::Read32(wi + uint32_t(g_p.pauser)) != 0 ? 1 : 0;
+  if (paused == last) return;
+  last = paused;
+  if (SetGamePausedFn fn = PauseGateFn()) fn(paused);
+}
+
 void Gow3AdaptiveTriggersTick(bool in_front_end) {
   static int adaptive = -1;   // --pad_adaptive_triggers / --pad_trigger_rumble are read once (a launcher restart)
   static bool impulse = false;
   static bool test = false;   // --cogbox_test_state
+  static bool pause_gate = false;   // #468
   if (adaptive < 0) {
     test = REXCVAR_GET(cogbox_test_state);
     adaptive = rex::input::InputSystem::AdaptiveTriggersEnabled() ? 1 : 0;
@@ -416,8 +459,10 @@ void Gow3AdaptiveTriggersTick(bool in_front_end) {
     g_weaponLogOn = REXCVAR_GET(gow3_log_weapon_state);
     if (adaptive) REXLOG_INFO("adaptive triggers: Gears 3 weapon feel for DualSense pads on (GitHub #245)");
     if (impulse) REXLOG_INFO("impulse triggers: Gears 3 trigger pulses for Xbox pads on (GitHub #245)");
+    pause_gate = gow3::PauseFullscreenWanted(REXCVAR_GET(gow3_pause_fullscreen), rex::cvar::Query<uint32_t>("local_players")) &&
+                 PauseGateFn() != nullptr;
   }
-  if (!adaptive && !impulse && !test && !g_weaponLogOn) return;
+  if (!adaptive && !impulse && !test && !g_weaponLogOn && !pause_gate) return;
   const Clock::time_point now = Clock::now();
   static Clock::time_point next{};
   const bool step = now >= next;   // the DualSense feel's (and the table search's) 125 ms step
@@ -434,6 +479,7 @@ void Gow3AdaptiveTriggersTick(bool in_front_end) {
     return;
   }
   if (test) TestStateLine(now, in_front_end);
+  if (pause_gate) PauseGateTick(in_front_end);   // every frame: a pause must be seen before the next Start
   if (g_weaponLogOn && step)   // every 125 ms; logs changes only
     ue3::WeaponStateLogTick("gow3", {gow3::addr::kGEngine, g_p.gamePlayers, g_p.actorOfPlayer, g_p.pawnOfController, g_p.weapon,
                                    g_p.localPlayer, g_p.playerController, g_p.pawn},
