@@ -539,6 +539,38 @@ int summary() {
             if (dof && (!has(dof) || np != 1)) {
                 std::cout << "FAIL true upscale depth-of-field pitches: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1] << "\n"; ++fails; }
         }
+    // 0.7.0 (27 Nov): Sharpening (AMD CAS) keeps its one strength on a true upscale (the true-upscale rewrite erased it), and
+    // at 1x it resizes to the window first (native size + Lanczos) so RCAS runs at the size shown; Off leaves 1x as it was
+    for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment }) {
+        for (const auto& c : { std::array<int, 2>{ 5, 1 }, std::array<int, 2>{ 5, 3 }, std::array<int, 2>{ 5, 2 }, std::array<int, 2>{ 7, 2 }, std::array<int, 2>{ 7, 1 } })
+            for (int cas = 1; cas <= 3; ++cas) {
+                Environment e; e.update_ready = true; e.gpus = { "NVIDIA GeForce RTX 4070" };
+                e.cap.exe_has = [](const std::string&) { return true; };
+                e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
+                Store st; Settings s = st.view(g, e);
+                s.set("Resolution", c[0]); s.set("AAMode", 2); s.set("SceneMode", c[1]); s.set("Sharpening", cas);
+                const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
+                static const char* const k_want[4] = { "", "--gow2_present_sharpen=0.25", "--gow2_present_sharpen=0.5", "--gow2_present_sharpen=0.8" };
+                int n = 0; bool right = false;
+                for (const std::string& x : a) if (x.rfind("--gow2_present_sharpen=", 0) == 0) { ++n; right = x == k_want[cas]; }
+                if (n != 1 || !right) {
+                    std::cout << "FAIL Sharpening on a true upscale: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1]
+                              << " cas " << cas << " (" << n << " sharpen switches)\n"; ++fails; }
+            }
+        for (int cas = 0; cas <= 3; ++cas) {
+            Environment e; e.update_ready = true; e.gpus = { "NVIDIA GeForce RTX 4070" };
+            e.cap.exe_has = [](const std::string&) { return true; };
+            e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
+            Store st; Settings s = st.view(g, e);
+            s.set("Resolution", 0); s.set("AAMode", 1); s.set("Sharpening", cas);
+            const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
+            auto has = [&](const std::string& v) { for (const std::string& x : a) if (x == v) return true; return false; };
+            int nn = 0; for (const std::string& x : a) if (x.rfind("--gow2_present_native_size=", 0) == 0) ++nn;
+            const bool resized = has("--gow2_present_native_size=true") && has("--gow2_present_upscale_filter=lanczos") && nn == 1;
+            if (resized != (cas > 0) || !has("--gow2_renderer_resolution_scale=1")) {
+                std::cout << "FAIL Sharpening at 1x (resize first): game " << static_cast<int>(g) << " cas " << cas << "\n"; ++fails; }
+        }
+    }
     // 0.7.0 (review): never two depth-of-field pitch switches (Judgment at 1440p with a true upscale had both)
     for (Game g : { Game::Gears3, Game::Judgment })
         for (int res = 0; res <= 7; ++res)

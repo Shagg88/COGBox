@@ -2172,7 +2172,14 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         if (env.wine && sh == 0 && cas == 0) notes.push_back("launcher: Wine / Proton - upscale sharpening off (Automatic; GitHub #59)");
         scale = 1;
     } else if (scale >= 5) { a.push_back("--gow2_renderer_resolution_scale=0"); a.push_back("--gow2_present_native_size=true"); scale = 2; }
-    else a.push_back("--gow2_renderer_resolution_scale=" + std::to_string(scale));
+    else {
+        a.push_back("--gow2_renderer_resolution_scale=" + std::to_string(scale));
+        // 0.7.0 (research 27 Nov: AMD FSR 1 and Xenia resize first and sharpen at the size shown): with Sharpening on at 1x
+        // the picture is resized to the window here (Lanczos, as the upscaled 1080p) and RCAS then runs at the window's
+        // size, instead of sharpening the 720p image and letting the swap chain stretch it (milder, blurred again).
+        if (cas > 0 && scale == 1)
+            a.insert(a.end(), { "--gow2_present_native_size=true", "--gow2_present_upscale_filter=lanczos" });
+    }
     // GitHub #496: every other render resolution. With --gow2_present_native_size (true 1080p / 768p / 900p, a saved
     // "Match my monitor") the present resizes to the window first and sharpens that; at 1x and 2x-4x it sharpens the
     // game-size image, which the presenter then stretches / shrinks (milder). Native HDR sharpens in its encoder. FSR's own RCAS
@@ -2295,6 +2302,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                         }), a.end());
                 a.insert(a.end(), { "--gow2_renderer_resolution_scale=" + std::to_string(t.out), nl + std::to_string(t.lines),
                                     "--gow2_renderer_edram_extended=true", "--gow2_present_native_size=true" });
+                // 0.7.0 (review 27 Nov): the erase above also took Sharpening (AMD CAS)'s strength - give it back
+                if (cas > 0) a.push_back(std::string("--gow2_present_sharpen=") + k_cas[cas]);
                 notes.push_back("launcher: true upscale - the game draws " + std::to_string(t.lines) + " lines; the scene is " +
                                 std::to_string(t.in) + "x of that (" + std::to_string(t.lines * t.in) + " lines) and the picture " +
                                 std::to_string(t.out) + "x (" + std::to_string(t.lines * t.out) + " lines" +

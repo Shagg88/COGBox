@@ -12272,6 +12272,38 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     r.flags |= 4u;
     return true;
   }
+  // Field by field into a description whose bytes are all zero (padding stays zero; the shader handles are not copied).
+  // Every field of GraphicsPipelineDesc but vs / ps / gs - the static_assert below fails when the struct changes size,
+  // so a new field cannot be missed here silently.
+  static void CopyDescFields(gpu::GraphicsPipelineDesc& o, const gpu::GraphicsPipelineDesc& d) {
+    static_assert(sizeof(gpu::GraphicsPipelineDesc) == 120, "GraphicsPipelineDesc changed: copy the new field in CopyDescFields");
+    static_assert(sizeof(gpu::StencilFace) == 4 && sizeof(gpu::BlendDesc) == 7, "a sub-struct gained padding or a field");
+    o.topology = d.topology;
+    o.primitive_restart = d.primitive_restart;
+    o.cull = d.cull;
+    o.front_ccw = d.front_ccw;
+    o.wireframe = d.wireframe;
+    o.depth_bias = d.depth_bias;
+    o.depth_bias_slope = d.depth_bias_slope;
+    o.depth_clip = d.depth_clip;
+    o.depth_enable = d.depth_enable;
+    o.depth_write = d.depth_write;
+    o.depth_func = d.depth_func;
+    o.stencil_enable = d.stencil_enable;
+    o.stencil_read_mask = d.stencil_read_mask;
+    o.stencil_write_mask = d.stencil_write_mask;
+    o.stencil_front = d.stencil_front;   // 4 one-byte fields, no padding
+    o.stencil_back = d.stencil_back;
+    o.color_count = d.color_count;
+    for (uint32_t i = 0; i < gpu::GraphicsPipelineDesc::kMaxColor; ++i) {
+      o.color_formats[i] = d.color_formats[i];
+      o.color_write_masks[i] = d.color_write_masks[i];
+      o.color_blend[i] = d.color_blend[i];   // 7 one-byte fields, no padding
+    }
+    o.depth_format = d.depth_format;
+    o.samples = d.samples;
+    o.color_bits = d.color_bits;
+  }
   static constexpr uint32_t kPipelineListMagic = 0x4C50474Eu;  // "NGPL"
   static constexpr uint32_t kPipelineListVersion = 1;          // bump when GraphicsPipelineDesc's meaning changes
   static uint64_t PipelineRecordKey(const PipelineRecord& r) {
@@ -12534,14 +12566,18 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   }
   void RecordPipeline(const gpu::GraphicsPipelineDesc& d, uint64_t vs_hash, uint64_t ps_hash, uint32_t tess_n,
                       uint32_t ps_variant = 0) {
+    // 0.7.0 (27 Nov, recipe merge b2397s): the description's padding bytes (after wireframe, stencil_back and color_bits)
+    // carried whatever was in memory, so two recordings of the SAME pipeline differed byte for byte and the recipe tools,
+    // which compare whole records, kept both (204 + 198 records of one chapter merged to 402). Every byte is now zero
+    // first and each field copied by name, so a record's bytes are its meaning only.
     PipelineRecord r;
+    std::memset(static_cast<void*>(&r), 0, sizeof(r));
     r.vs_hash = vs_hash;
     r.ps_hash = ps_hash;
     r.tess_n = tess_n;
     // flag 4 (review 19 Nov #11): the pixel shader is the variant without the alpha test - the replay finds that one
     r.flags = (d.ps ? 1u : 0u) | (d.gs ? 2u : 0u) | (d.ps && ps_variant ? 4u : 0u) | kRecVariantAware;
-    r.desc = d;
-    r.desc.vs = r.desc.ps = r.desc.gs = 0;
+    CopyDescFields(r.desc, d);   // vs / ps / gs stay 0
     if (!recorded_.insert(PipelineRecordKey(r)).second) return;
     pipeline_list_->Append(&r, sizeof(r));  // PR #43: flushed by the writer after each batch
     ++stats_.pipelines_recorded;
