@@ -942,7 +942,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         SDL_SetWindowHitTest(win, window_hit, nullptr);
         if (a.ini.geti("Window", "Borderless", small ? 1 : 0)) { a.borderless = true; SDL_SetWindowBordered(win, false); }
         if (small) SDL_MaximizeWindow(win);
-        if (a.ini.geti("Window", "Fullscreen", 0)) { a.fullscreen = true; SDL_SetWindowFullscreen(win, true); }
+        // test switch: COGBOX_SHOT stays windowed - a full-screen window started without focus gets minimized, and the loop
+        // does not draw while minimized, so the shot's frame never came (b2397r)
+        if (a.ini.geti("Window", "Fullscreen", 0) && !getenv("COGBOX_SHOT")) { a.fullscreen = true; SDL_SetWindowFullscreen(win, true); }
     }
     if (const char *t = getenv("COGBOX_WINDOW")) { int w = 0, h = 0; if (sscanf(t, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) SDL_SetWindowSize(win, w, h); }   // test switch
     if (getenv("COGBOX_BORDERLESS")) { a.borderless = true; SDL_SetWindowBordered(win, false); }   // test switch (not saved)
