@@ -1010,14 +1010,22 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
   auto it = entries_.find(key);
   // Patch 0149 (deep-dive review): a texture whose host creation failed (memory pressure) was a stand-in for the rest of
   // the session; retried every 300 frames now (eviction may have freed memory). Slot caches may point at the entry.
-  // Only after something was freed since the failure (review of 0149: a creation that always fails would otherwise
-  // retry - and log an error - every 300 frames).
-  if (it != entries_.end() && !it->second->texture && it->second->failure == "host texture creation failed" &&
-      frame >= it->second->checked_frame + 300 && it->second->freed_at_load != freed_total_) {
-    entries_.erase(it);
-    it = entries_.end();
-    for (SlotCache& sc : slot_cache_) sc.valid = false;
-    ++create_retries_total_;
+  // 0.7.0 (review of 6110f00c: "a refused texture can stay white for good"): 0149 retried only after THIS cache freed a
+  // texture, so a cache under its cap - memory coming back elsewhere - kept the white stand-in all session. Now 300
+  // frames after the failure when something was freed (here, or any resource the backend released), else with a
+  // backoff: 300, 600, 1200, 2400, then every 4800 frames. The backend logs refusals at most 8 + 1 in 64 times.
+  uint32_t create_fails_before = 0;
+  if (it != entries_.end() && !it->second->texture && it->second->failure == "host texture creation failed") {
+    const Entry& f = *it->second;
+    const bool freed = f.freed_at_load != freed_total_ || f.released_at_load != backend_.ResourcesReleased();
+    const uint64_t wait = freed ? 300ull : (300ull << std::min<uint32_t>(f.create_fails ? f.create_fails - 1 : 0, 4));
+    if (frame >= f.checked_frame + wait) {
+      create_fails_before = f.create_fails;
+      entries_.erase(it);
+      it = entries_.end();
+      for (SlotCache& sc : slot_cache_) sc.valid = false;
+      ++create_retries_total_;
+    }
   }
   if (it == entries_.end()) {
     const uint64_t epoch_before = watch_.Epoch();  // a write during the load must trigger the next re-check
@@ -1038,6 +1046,8 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
     frame_load_ms_ += LoadMsLessPack(load_t0, pack_ms_before);
     e->loaded_frame = frame;
     e->freed_at_load = freed_total_;  // patch 0149
+    e->released_at_load = backend_.ResourcesReleased();  // 0.7.0
+    if (!e->texture && e->failure == "host texture creation failed") e->create_fails = create_fails_before + 1;
     if (probe_base) e->probe_load_hash = GuestHash(*e);
     if (e->texture) {
       ++stats_.textures;
@@ -1071,6 +1081,8 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
     frame_load_ms_ += LoadMsLessPack(load_t0, pack_ms_before);
     e.loaded_frame = frame;
     e.freed_at_load = freed_total_;
+    e.released_at_load = backend_.ResourcesReleased();  // 0.7.0
+    if (!e.texture && e.failure == "host texture creation failed") ++e.create_fails;
     if (probe_base) e.probe_load_hash = GuestHash(e);
     if (e.texture) {
       ++stats_.textures;

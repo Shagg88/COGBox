@@ -161,10 +161,19 @@ class RenderTargetCache {
   // To-do list 25 Nov (true FSR / DLSS): a game screen narrower than the threshold (--gowN_native_lines below 720: 640x360)
   // has its full-size targets at or below it - pitches lo..hi (the screen's width and a little less) are drawn at the
   // scale too; the half-size post chains and wider targets (shadow maps) keep the threshold's rule. 0, 0 = off.
-  void SetScreenPitchRange(uint32_t lo, uint32_t hi) { screen_lo_ = lo, screen_hi_ = hi; }
+  // `width` (0.7.0): the narrow screen's width - the #105 pitches below follow it.
+  void SetScreenPitchRange(uint32_t lo, uint32_t hi, uint32_t width = 0) { screen_lo_ = lo, screen_hi_ = hi, screen_w_ = width; }
+  // 0.7.0 (review: a true upscale at 360-576 lines left Gears 3 / Judgment's depth-of-field chain at 1x - its pitches are
+  // given for the 1280-wide screen): with a narrower screen each listed pitch also stands for the same share of that
+  // screen, exactly and rounded up to the 80-pixel EDRAM tile (640 at 1280 -> 320 at 640 wide, 512 / 560 at 1024).
   bool ScaledAnyway(uint32_t pitch_pixels) const {
-    for (uint32_t p : scaled_pitches_)
+    for (uint32_t p : scaled_pitches_) {
       if (p == pitch_pixels) return true;
+      if (screen_w_ && screen_w_ < 1280) {
+        const uint32_t q = p * screen_w_ / 1280u;
+        if (q && (pitch_pixels == q || pitch_pixels == (q + 79u) / 80u * 80u)) return true;
+      }
+    }
     return false;
   }
   // GitHub #212 (--gow2_renderer_resolution_unscaled_pitches): surface pitches kept at 1x although above the threshold
@@ -241,6 +250,7 @@ class RenderTargetCache {
   uint32_t scale_threshold_ = 0;
   std::vector<uint32_t> scaled_pitches_;  // GitHub #105
   uint32_t screen_lo_ = 0, screen_hi_ = 0;  // to-do list 25 Nov: SetScreenPitchRange
+  uint32_t screen_w_ = 0;                   // 0.7.0: the narrow screen's width (0 = 1280 or more)
   std::vector<uint32_t> unscaled_pitches_;  // GitHub #212
   uint32_t phase_scale_ = 1;  // patch 0141
   uint64_t host_bytes_ = 0;

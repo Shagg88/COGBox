@@ -67,7 +67,11 @@ class MockBackend final : public gpu::Backend {
   gpu::ShaderIL GetShaderIL() const override { return gpu::ShaderIL::kDxil; }
   bool IsLost(std::string*) override { return false; }
 
+  int refuse_creates = 0;          // 0.7.0: creations refused (as E_OUTOFMEMORY) while > 0
+  uint64_t released = 0;           // 0.7.0: ResourcesReleased()
+  uint64_t ResourcesReleased() const override { return released; }
   gpu::TextureHandle CreateTexture(const gpu::TextureDesc& desc) override {
+    if (refuse_creates > 0) return 0;
     const gpu::TextureHandle h = next_handle++;
     created.push_back({h, desc});
     live_textures[h] = desc;
@@ -744,4 +748,35 @@ TEST_CASE("texture_cache: big pack uploads do not hold the game's own new textur
   SetTexturePacksForTests("", "");
   ClearDynamicOverlays();
   fs::remove_all(tmp, ec);
+}
+
+TEST_CASE("texture_cache: a refused texture is tried again - backoff, or sooner after the backend frees (0.7.0 review)",
+          "[texture_cache]") {
+  constexpr uint32_t kBase = 0x1000;
+  std::vector<uint8_t> guest(0x20000, 0x5A);
+  uint32_t fetch[192] = {};
+  MakeLinearDxt5Fetch(fetch, kBase, 64, 64);
+  gpu::TextureView views[96] = {};
+  gpu::SamplerDesc samplers[32] = {};
+  MockBackend backend;
+  GuestWatch watch(nullptr);
+  TextureCache cache(backend, guest.data(), watch);
+  backend.refuse_creates = 1;
+  // frame 1: refused -> a stand-in
+  CHECK(cache.Bind(fetch, 1u, 0u, 0u, 1, views, samplers) == 1);
+  cache.EndFrame(1);
+  // nothing freed: the first retry 300 frames later (0149 never retried a cache under its cap - white for good)
+  CHECK(cache.Bind(fetch, 1u, 0u, 0u, 299, views, samplers) == 1);
+  CHECK(cache.CreateRetries() == 0);
+  CHECK(cache.Bind(fetch, 1u, 0u, 0u, 301, views, samplers) == 1);   // tried, refused again (2nd failure)
+  CHECK(cache.CreateRetries() == 1);
+  // the second wait doubles: 600 frames - nothing at 301 + 300 while nothing was freed
+  CHECK(cache.Bind(fetch, 1u, 0u, 0u, 301 + 300, views, samplers) == 1);
+  CHECK(cache.CreateRetries() == 1);
+  // the backend released something: 300 frames are enough again, and the memory is back
+  backend.released = 1;
+  backend.refuse_creates = 0;
+  CHECK(cache.Bind(fetch, 1u, 0u, 0u, 301 + 301, views, samplers) == 0);
+  CHECK(cache.CreateRetries() == 2);
+  CHECK(views[0].texture != 0);
 }

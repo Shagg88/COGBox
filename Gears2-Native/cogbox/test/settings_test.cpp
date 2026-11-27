@@ -523,7 +523,7 @@ int summary() {
             e.cap.exe_has = [](const std::string&) { return true; };
             e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
             Store st; Settings s = st.view(g, e);
-            s.set("Resolution", c[0]); s.set("AAMode", 2); s.set("SceneMode", c[1]);
+            s.set("Resolution", c[0]); s.set("AAMode", 2); s.set("SceneMode", c[1]); s.set("DofScale", 1);
             const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
             auto has = [&](const std::string& v) { for (const std::string& x : a) if (x == v) return true; return false; };
             static const char* const pre[4] = { "gow2", "gow3", "gowj", "gow1" };
@@ -532,6 +532,12 @@ int summary() {
             if (!has(nl + std::to_string(c[2])) || !has("--gow2_renderer_resolution_scale=" + std::to_string(c[3])) || n != 2 ||
                 !has("--gow2_present_native_size=true") || !scene_mode_real(g, c[1], s, e)) {
                 std::cout << "FAIL true upscale: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1] << "\n"; ++fails; }
+            // 0.7.0 (review): Gears 3 / Judgment's depth-of-field pitches go with a true upscale (DofScale on)
+            const char* dof = g == Game::Gears3 ? "--gow2_renderer_resolution_scale_pitches=640"
+                            : g == Game::Judgment ? "--gow2_renderer_resolution_scale_pitches=640,320" : nullptr;
+            int np = 0; for (const std::string& x : a) if (x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0) ++np;
+            if (dof && (!has(dof) || np != 1)) {
+                std::cout << "FAIL true upscale depth-of-field pitches: game " << static_cast<int>(g) << " res " << c[0] << " mode " << c[1] << "\n"; ++fails; }
         }
     // Job b2397e: every planned screen is a clean 16:9 one (a multiple of 72) whose picture is at least the output
     for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })

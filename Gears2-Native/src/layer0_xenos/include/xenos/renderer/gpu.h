@@ -562,6 +562,10 @@ class Backend {
   // Patch 0058: while on, asynchronous requests are start-up backlog (the recorded pipelines of earlier sessions): the
   // workers take them after every pipeline a live draw is waiting for.
   virtual void SetPipelineBacklog(bool on) { (void)on; }
+  // 0.7.0 (review: hot recipe records sat ahead of the draws' own misses in the live queue at play start): while on,
+  // live jobs are marked as recipe jobs - a draw's own request queued later goes ahead of them in its class, and they
+  // are left out of the "pipelines a draw asked for" report. Backends without the queue ignore it.
+  virtual void SetPipelineRecipe(bool on) { (void)on; }
   // 0.6.3 (low-core CPUs): a frame of play has just ended (the recording thread). For the next half second the backend
   // may keep some pipeline workers off the start-up backlog (BackendOptions::backlog_play_workers); no-op elsewhere.
   virtual void NotePlayFrame() {}
@@ -742,6 +746,9 @@ class Backend {
   // The texture cache reads it around a load: a load during which it grew did not complete, so its texture is not
   // marked loaded. Vulkan counts its dropped uploads too since the 25 Nov to-do list (it returned 0).
   virtual uint64_t TextureLoadDrops() const { return 0; }
+  // 0.7.0 (review of 6110f00c): a running count of GPU resources the backend released. The texture cache retries a texture
+  // whose creation was refused sooner once it grew (memory may have come back). Default 0: only the time backoff.
+  virtual uint64_t ResourcesReleased() const { return 0; }
   // 0.6.2 (#311): gives a texture zero contents when its memory may hold another texture's bytes (D3D12: a placed
   // texture in a recycled, not-zeroed heap range; `force` also for a fresh range). True when a clear was recorded.
   // Default: nothing (Vulkan zeroes block-compressed images itself at creation).

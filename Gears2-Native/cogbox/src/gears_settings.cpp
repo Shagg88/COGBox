@@ -2266,6 +2266,12 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                                 (t.lines * t.out == t.output_lines ? std::string(")") : ", resampled to " + std::to_string(t.output_lines) + ")"));
                 scene_scale = t.in;
                 upscaled_true = true;
+                // 0.7.0 (review): the #105 depth-of-field pitches were sent from the render resolution's scale, which is 1
+                // at 720p - 1080p, so a true upscale (the game drawing at 2x-3x) left that chain at 1x. The renderer maps
+                // the 1280-screen pitches to the narrower screen itself; they only have to be sent.
+                if ((isG3 || isGJ) && avail("DofScale") && on("DofScale") &&
+                    std::none_of(a.begin(), a.end(), [](const std::string& x) { return x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0; }))
+                    a.push_back(isGJ ? "--gow2_renderer_resolution_scale_pitches=640,320" : "--gow2_renderer_resolution_scale_pitches=640");
             }
         }
         // to-do 18 (GitHub #98): with the scene at full size the upscaler only anti-aliases (DLSS = DLAA, FSR =

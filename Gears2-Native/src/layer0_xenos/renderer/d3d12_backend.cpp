@@ -345,6 +345,7 @@ struct PipelineJob {
   std::shared_ptr<const std::vector<uint8_t>> code[3];
   std::wstring library_name;  // saved pipelines: stored under this name once created (empty = library off)
   uint8_t priority = 0;       // patch 0057: which queue (PipelinePriority)
+  bool recipe = false;        // 0.7.0: queued for the recipe pack (SetPipelineRecipe), not by a draw
   // 0.7.0: queued (or moved to the front for a draw) - LivePipelineWaitReport
   std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
   uint32_t backlog_busy_at_take = 0;
@@ -1587,9 +1588,12 @@ class D3D12Backend final : public Backend {
     // #473 (0.6.8: 470 refusals of the same 2560x4096 request, then a fail-fast): a request the driver just refused is not
     // sent again until a resource was released since, or a second passed - each refused call costs driver time, and
     // nothing has changed for it to succeed. Counted (with the next failure logged) as "not retried".
-    const uint64_t fail_key = (uint64_t(desc.width) << 44) ^ (uint64_t(desc.height) << 28) ^ (uint64_t(desc.depth_or_layers) << 20) ^
-                              (uint64_t(desc.format) << 12) ^ (uint64_t(desc.mips) << 8) ^ (uint64_t(desc.samples) << 5) ^
-                              uint64_t(desc.usage) ^ (uint64_t(desc.dimension) << 62);
+    // (0.7.0 review: the old shifted XOR overlapped fields - height with 256+ layers, 8 samples with mips; every field
+    // is mixed in on its own now)
+    uint64_t fail_key = 0xcbf29ce484222325ull;
+    for (const uint64_t v : {uint64_t(desc.width), uint64_t(desc.height), uint64_t(desc.depth_or_layers), uint64_t(desc.format),
+                             uint64_t(desc.mips), uint64_t(desc.samples), uint64_t(desc.usage), uint64_t(desc.dimension)})
+      fail_key = (fail_key ^ v) * 0x100000001b3ull;
     if (auto it = tex_refused_.find(fail_key); it != tex_refused_.end()) {
       if (it->second.released == resources_released_ &&
           std::chrono::steady_clock::now() - it->second.when < std::chrono::seconds(1)) {
@@ -1687,6 +1691,11 @@ class D3D12Backend final : public Backend {
       // then one in 64 are logged in full - with the video memory in use and the budget, the placed heaps' live bytes and
       // the usage - and the rest counted (shown with the next one logged)
       ++tex_create_failures_;
+      if (tex_refused_.size() >= 256) {   // (0.7.0 review: the map was never cleaned - past 256 shapes the throttle stopped)
+        const auto now = std::chrono::steady_clock::now();
+        for (auto r = tex_refused_.begin(); r != tex_refused_.end();)
+          r = (now - r->second.when >= std::chrono::seconds(1) || r->second.released != resources_released_) ? tex_refused_.erase(r) : std::next(r);
+      }
       if (tex_refused_.size() < 256) tex_refused_[fail_key] = {resources_released_, std::chrono::steady_clock::now()};
       if (tex_create_failures_ <= 8 || (tex_create_failures_ % 64) == 0) {
         uint64_t used = 0, budget = 0;
@@ -2057,6 +2066,7 @@ class D3D12Backend final : public Backend {
       job->desc = pd;
       job->library_name = library_name;
       job->priority = uint8_t(PipelinePriority(d) + (pipeline_backlog_ ? 0u : kPipelineClasses));  // 0057, 0058
+      job->recipe = pipeline_recipe_ && !pipeline_backlog_;  // 0.7.0
       if (pipeline_backlog_) slot.backlog_class.store(job->priority);  // patch 0062
       const ShaderHandle hs[3] = {d.vs, d.ps, d.gs};
       D3D12_SHADER_BYTECODE* bc[3] = {&job->desc.VS, &job->desc.PS, &job->desc.GS};
@@ -2067,7 +2077,7 @@ class D3D12Backend final : public Backend {
       }
       {
         std::lock_guard<std::mutex> lock(job_mutex_);
-        jobs_[job->priority].push_back(std::move(job));  // patch 0057: one queue per priority
+        PushJobLocked(std::move(job));  // patch 0057: one queue per priority (0.7.0: draws ahead of recipe jobs)
       }
       job_cv_.notify_one();
       ++stats_.pipelines_async;
@@ -3023,6 +3033,7 @@ class D3D12Backend final : public Backend {
     if (b.scratch_u0) scratch_sub_ = UINT_MAX;  // the scratch region was not filled: CopyScratchToTexture must not copy it
   }
   uint64_t TextureLoadDrops() const override { return load_drops_total_; }
+  uint64_t ResourcesReleased() const override { return resources_released_; }   // 0.7.0: the texture cache's retry
 
   // 0.6.2 (GitHub #311): zero contents for a placed texture whose heap range held another texture (the heaps are
   // created NOT_ZEROED). Vulkan does the same for block-compressed images at creation (VKA3). One copy per subresource
@@ -3224,7 +3235,10 @@ class D3D12Backend final : public Backend {
     RefreshWorkerStats();  // patch 0057 / 0061
     if (pipeline_library_dirty_.load(std::memory_order_relaxed)) {  // saved pipelines: at most every ~15 s (0056)
       const auto now = std::chrono::steady_clock::now();
-      if (now - pipeline_library_saved_at_ > std::chrono::seconds(std::max(5, options_.pipeline_save_seconds))) {
+      // (0.7.0 review: after failed saves - no memory for the ~450 MB copy on a PC already refusing textures - the
+      // interval doubles, up to 16x, instead of asking for the copy every 15 s; the save at quit still runs)
+      const uint32_t backoff = std::min(save_fail_streak_.load(std::memory_order_relaxed), 4u);
+      if (now - pipeline_library_saved_at_ > std::chrono::seconds(int64_t(std::max(5, options_.pipeline_save_seconds)) << backoff)) {
         if (!options_.pipeline_save_background) {
           SavePipelineLibrary();
         } else if (!saving_.load(std::memory_order_acquire)) {  // patch 0010: off the recording thread
@@ -4884,6 +4898,7 @@ class D3D12Backend final : public Backend {
           if (p < kPipelineClasses && backlog_capped) continue;  // 0.6.3: start-up backlog held back during play
           job = std::move(jobs_[p].front());
           jobs_[p].pop_front();
+          if (job->recipe && recipe_jobs_queued_[p]) --recipe_jobs_queued_[p];  // 0.7.0
           break;
         }
         // 0.6.3: nothing could be taken after all (the play limit began between the wait and the look) - wait again.
@@ -4957,7 +4972,7 @@ class D3D12Backend final : public Backend {
             if (j->backlog_busy_at_take) ++b->live_wait_with_backlog_;
           }
         }
-      } live_wait{this, job->priority >= kPipelineClasses ? job.get() : nullptr,
+      } live_wait{this, job->priority >= kPipelineClasses && !job->recipe ? job.get() : nullptr,   // 0.7.0: not recipe jobs
                   float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job->queued_at).count())};
       // Patch 0010: a pipeline already saved loads from the library here, off the recording thread. Each pipeline has
       // one job, so no two threads load the same one (the one case the library does not synchronise itself).
@@ -5008,6 +5023,7 @@ class D3D12Backend final : public Backend {
       // Patch 0149 (deep-dive review): so is everything still queued - the workers used to build the whole start-up
       // backlog before quitting (seconds to minutes when the game closed soon after start). Running jobs finish.
       for (auto& q : jobs_) q.clear();
+      for (uint32_t& n : recipe_jobs_queued_) n = 0;  // 0.7.0
     }
     job_cv_.notify_all();
     for (std::thread& t : workers_) t.join();
@@ -5131,7 +5147,21 @@ class D3D12Backend final : public Backend {
   }
   // Patch 0010: also called on the background saver thread (on_recording_thread = false): then it leaves the stats and
   // the save time to the recording thread and reports success by its result.
+  // 0.7.0 (review of 01f65fc9): everything on the saver thread is inside one try - a std::bad_alloc in the path, the
+  // stream, the log formatting or StorePendingLocked was the same fail-fast as #473. A failed save counts towards the
+  // backoff; a save that succeeds clears it.
   bool SavePipelineLibrary(bool on_recording_thread = true) {
+    try {
+      const bool ok = SavePipelineLibraryImpl(on_recording_thread);
+      if (ok) save_fail_streak_.store(0, std::memory_order_relaxed);
+      return ok;
+    } catch (...) {
+      pipeline_library_dirty_.store(true);
+      save_fail_streak_.fetch_add(1, std::memory_order_relaxed);
+      return false;
+    }
+  }
+  bool SavePipelineLibraryImpl(bool on_recording_thread) {
     std::vector<uint8_t> out;
     double serialize_ms = 0;
     {
@@ -5150,6 +5180,7 @@ class D3D12Backend final : public Backend {
         out.resize(size);
       } catch (const std::bad_alloc&) {
         pipeline_library_dirty_.store(true);
+        save_fail_streak_.fetch_add(1, std::memory_order_relaxed);
         static std::atomic<uint32_t> logged{0};
         if (logged.fetch_add(1) < 8)
           REXLOG_WARN("gow2_renderer: saved pipelines: no memory for the {} MB copy - not saved now (the previous file "
@@ -5159,6 +5190,7 @@ class D3D12Backend final : public Backend {
       if (!size || FAILED(pipeline_library_->Serialize(out.data(), size))) {
         REXLOG_WARN("gow2_renderer: saved pipelines: Serialize failed ({} bytes)", size_t(size));
         pipeline_library_dirty_.store(true);  // to-do list 25 Nov (P1): tried again at the next save
+        save_fail_streak_.fetch_add(1, std::memory_order_relaxed);
         return false;
       }
       serialize_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_ser).count();
@@ -5172,6 +5204,7 @@ class D3D12Backend final : public Backend {
     // again (the next save, at the usual interval, tries again) and the failure is logged; the old file stays.
     auto retry_later = [&](const char* what, const std::string& detail) {
       pipeline_library_dirty_.store(true);
+      save_fail_streak_.fetch_add(1, std::memory_order_relaxed);
       static std::atomic<uint32_t> logged{0};
       if (logged.fetch_add(1) < 8)
         REXLOG_WARN("gow2_renderer: saved pipelines: {} failed ({}) - the previous file is kept; tried again at the next save",
@@ -5212,6 +5245,7 @@ class D3D12Backend final : public Backend {
   std::atomic<bool> pending_stores_waiting_{false};
   std::atomic<uint64_t> deferred_stores_{0};  // stores that found a save running (did not wait for it)
   std::atomic<bool> pipeline_library_dirty_{false};
+  std::atomic<uint32_t> save_fail_streak_{0};  // 0.7.0: failed saves in a row (the save interval doubles each, up to 16x)
   std::chrono::steady_clock::time_point pipeline_library_saved_at_{};
   // Patch 0010: background saves and asynchronous library loads.
   std::thread saver_;
@@ -5224,6 +5258,7 @@ class D3D12Backend final : public Backend {
   // Patch 0058.
   uint64_t pipeline_misses_ = 0;
   bool pipeline_backlog_ = false;
+  bool pipeline_recipe_ = false;   // 0.7.0: SetPipelineRecipe
   uint64_t PipelineMisses() const override { return pipeline_misses_; }
   uint64_t jobs_busy_ = 0;  // patch 0061: jobs taken by a worker and not finished (under job_mutex_)
   // 0.6.3 (StartPipelineWorkers; the play limit and priorities are fixed before the workers start).
@@ -5267,6 +5302,21 @@ class D3D12Backend final : public Backend {
     if (pipeline_library_ && pipeline_library_dirty_.load()) SavePipelineLibrary();
   }
   void SetPipelineBacklog(bool on) override { pipeline_backlog_ = on; }
+  void SetPipelineRecipe(bool on) override { pipeline_recipe_ = on; }   // 0.7.0 (recording thread)
+  // 0.7.0 (review: hot recipe records sat ahead of the draws' own requests at play start; under job_mutex_): a draw's own
+  // live job goes ahead of the recipe jobs in its queue (behind the draws' earlier ones, so draws keep their order);
+  // recipe and start-up backlog jobs go to the back as before.
+  void PushJobLocked(std::unique_ptr<PipelineJob> job) {
+    auto& q = jobs_[job->priority];
+    if (job->priority >= kPipelineClasses && !job->recipe && recipe_jobs_queued_[job->priority]) {
+      auto pos = q.end();
+      while (pos != q.begin() && (*std::prev(pos))->recipe) --pos;
+      q.insert(pos, std::move(job));
+      return;
+    }
+    if (job->recipe) ++recipe_jobs_queued_[job->priority];
+    q.push_back(std::move(job));
+  }
   bool PipelinePending(const GraphicsPipelineDesc& d) override {  // patch 0063 (the renderer's load hold)
     auto it = pipeline_cache_.find(HashPipelineDesc(d));
     if (it == pipeline_cache_.end()) return false;
@@ -5353,6 +5403,8 @@ class D3D12Backend final : public Backend {
           if (c == kPipelinePriorities - 1 && it == from.begin()) { moved = true; break; }  // already first
           std::unique_ptr<PipelineJob> job = std::move(*it);
           from.erase(it);
+          // 0.7.0: the renderer waits for it - no longer a recipe job (counted and reported as a draw's own)
+          if (job->recipe) { job->recipe = false; if (recipe_jobs_queued_[c]) --recipe_jobs_queued_[c]; }
           jobs_[kPipelinePriorities - 1].push_front(std::move(job));
           ++urged_jobs_;
           moved = true;
@@ -5375,7 +5427,7 @@ class D3D12Backend final : public Backend {
         from.erase(it);
         job->priority = uint8_t(c + kPipelineClasses);
         job->queued_at = std::chrono::steady_clock::now();   // 0.7.0: a draw waits for it from now
-        jobs_[job->priority].push_back(std::move(job));
+        PushJobLocked(std::move(job));   // 0.7.0: ahead of recipe jobs
         ++stats_.pipelines_promoted;
         moved = true;
         break;
@@ -5396,6 +5448,7 @@ class D3D12Backend final : public Backend {
   std::vector<std::thread> workers_;
   std::deque<std::unique_ptr<PipelineJob>> jobs_[kPipelinePriorities];  // patch 0057: by PipelinePriority
   uint64_t urged_jobs_ = 0, urged_reported_ = 0;  // 0.7.0 (under job_mutex_): UrgeJob moves
+  uint32_t recipe_jobs_queued_[kPipelinePriorities] = {};  // 0.7.0 (under job_mutex_): recipe jobs in each queue
   bool JobsQueued() const {  // under job_mutex_
     for (uint32_t p = kPipelineClasses; p < kPipelinePriorities; ++p)  // the live queues
       if (!jobs_[p].empty()) return true;

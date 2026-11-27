@@ -266,6 +266,7 @@ struct PipelineJob {
   // the next start, and the recording thread swaps it in for the linked one (ApplyPipelineSwaps, after a submit).
   bool cache_fill = false;
   bool live = false;  // vk_fast_first: taken from the live queue (a draw waits for it), set by the worker
+  bool recipe = false;  // 0.7.0: queued for the recipe pack (SetPipelineRecipe), not by a draw
 };
 
 struct Buffer {
@@ -824,7 +825,7 @@ class VulkanBackend final : public Backend {
             }
             {
               std::lock_guard<std::mutex> lock(job_mutex_);
-              jobs_.push_back(queued);
+              PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs
             }
             ++stats_.pipelines_promoted;
             job_cv_.notify_one();
@@ -859,7 +860,14 @@ class VulkanBackend final : public Backend {
       pipelines_[handle]->ready.store(false);
       {
         std::lock_guard<std::mutex> lock(job_mutex_);
-        (pipeline_backlog_ ? backlog_jobs_ : jobs_).push_back(job);  // patch 0076: live requests first
+        if (pipeline_backlog_) {
+          backlog_jobs_.push_back(job);  // patch 0076: live requests first
+        } else {
+          // 0.7.0 (review, as D3D12): a draw's own request goes ahead of the recipe pack's hot records (behind the
+          // draws' earlier ones); recipe jobs go to the back
+          job.recipe = pipeline_recipe_;
+          PushLiveLocked(job);
+        }
       }
       job_cv_.notify_one();
       ++stats_.pipelines_async;
@@ -888,6 +896,19 @@ class VulkanBackend final : public Backend {
     return jobs_.size() + (jobs_busy_ > backlog_busy_ ? jobs_busy_ - backlog_busy_ : 0);
   }
   void SetPipelineBacklog(bool on) override { pipeline_backlog_ = on; }  // patch 0076
+  void SetPipelineRecipe(bool on) override { pipeline_recipe_ = on; }     // 0.7.0
+  // 0.7.0 (under job_mutex_): a live job into jobs_ - a draw's own goes ahead of the recipe pack's hot records (behind
+  // the draws' earlier ones), a recipe job to the back
+  void PushLiveLocked(const PipelineJob& job) {
+    if (!job.recipe && recipe_queued_) {
+      auto pos = jobs_.end();
+      while (pos != jobs_.begin() && std::prev(pos)->recipe) --pos;
+      jobs_.insert(pos, job);
+      return;
+    }
+    if (job.recipe) ++recipe_queued_;
+    jobs_.push_back(job);
+  }
   // A queued (not started) job for this pipeline, removed from its queue.
   bool TakeQueued(PipelineHandle handle, PipelineJob& out, bool backlog_only = false) {  // 0.6.5: backlog_only
     std::lock_guard<std::mutex> lock(job_mutex_);
@@ -896,6 +917,8 @@ class VulkanBackend final : public Backend {
       for (auto it = q->begin(); it != q->end(); ++it)
         if (it->handle == handle && !it->cache_fill) {
           out = *it;
+          if (q == &jobs_ && out.recipe && recipe_queued_) --recipe_queued_;   // 0.7.0
+          out.recipe = false;   // taken because a draw needs it: a draw's own from now on
           q->erase(it);
           return true;
         }
@@ -918,7 +941,7 @@ class VulkanBackend final : public Backend {
         if (TakeQueued(handle, queued, /*backlog_only=*/true)) {
           {
             std::lock_guard<std::mutex> lock(job_mutex_);
-            jobs_.push_back(queued);
+            PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs
           }
           ++stats_.pipelines_promoted;
           job_cv_.notify_one();
@@ -926,16 +949,27 @@ class VulkanBackend final : public Backend {
       }
       // 0.7.0 (as D3D12's UrgeJob): a job still queued goes to the very front of the live queue, so the next free worker
       // builds it while this thread waits - before, the wait usually ran out with the job not started.
+      // (0.7.0 review: only the live queue is searched - a backlog job was moved into it just above - and the job is
+      // taken and put back under one lock, so the queue counts never miss it)
       if (options_.pipeline_wait_urgent && !p.ready.load(std::memory_order_acquire) && !p.urged.exchange(true)) {
-        PipelineJob queued;
-        if (TakeQueued(handle, queued)) {
-          {
-            std::lock_guard<std::mutex> lock(job_mutex_);
-            jobs_.push_front(queued);
-            ++urged_jobs_;
+        bool moved = false;
+        {
+          std::lock_guard<std::mutex> lock(job_mutex_);
+          for (auto q = jobs_.begin(); q != jobs_.end(); ++q) {
+            if (q->handle != handle || q->cache_fill) continue;
+            if (q != jobs_.begin()) {
+              PipelineJob job = *q;
+              if (job.recipe && recipe_queued_) --recipe_queued_;
+              job.recipe = false;
+              jobs_.erase(q);
+              jobs_.push_front(job);
+              ++urged_jobs_;
+              moved = true;
+            }
+            break;
           }
-          job_cv_.notify_one();
         }
+        if (moved) job_cv_.notify_one();
       }
       return WaitPipelineResult(p, max_ms);   // to-do list 25 Nov: sleeps until ready or max_ms (was a yield loop)
     }
@@ -2138,6 +2172,7 @@ class VulkanBackend final : public Backend {
         auto& q = !backlog ? jobs_ : !backlog_jobs_.empty() ? backlog_jobs_ : fill_jobs_;
         job = q.front();
         q.pop_front();
+        if (&q == &jobs_ && job.recipe && recipe_queued_) --recipe_queued_;   // 0.7.0
         ++jobs_busy_;
         if (backlog) ++backlog_busy_;
       }
@@ -3644,6 +3679,7 @@ class VulkanBackend final : public Backend {
         std::lock_guard<std::mutex> lock(job_mutex_);
         stop_workers_ = true;
         jobs_.clear();
+        recipe_queued_ = 0;   // 0.7.0
         backlog_jobs_.clear();
         fill_jobs_.clear();
         warm_jobs_.clear();
@@ -3916,14 +3952,20 @@ class VulkanBackend final : public Backend {
   void MaybeSaveCache(bool now) {
     if (cache_path_.empty() || !pipeline_cache_vk_ || cache_saving_.load()) return;
     if (cache_thread_.joinable()) cache_thread_.join();  // (review) the last save is done: its thread is joined, not detached
+    // 0.7.0 (review): a save that did not reach its rename (no memory, write error) is tried again - the count it was
+    // started at no longer stands for "saved"
+    if (cache_save_failed_.exchange(false)) { cache_saved_built_ = ~0ull; cache_fail_streak_ = std::min(cache_fail_streak_ + 1, 4u); }
     const uint64_t built = built_async_.load() + stats_.pipelines;
     if (built == cache_saved_built_) return;
     const auto t = std::chrono::steady_clock::now();
+    // (0.7.0: after failed saves the interval doubles, up to 16x - a PC short of memory is not asked for the copy every
+    // 15 s; the save at quit still runs)
     if (!now && options_.pipeline_save_seconds > 0 &&
-        t - cache_saved_at_ < std::chrono::seconds(options_.pipeline_save_seconds))
+        t - cache_saved_at_ < std::chrono::seconds(int64_t(options_.pipeline_save_seconds) << cache_fail_streak_))
       return;
     if (!now && options_.pipeline_save_seconds <= 0) return;
     cache_saved_at_ = t;
+    if (cache_saved_built_ != ~0ull) cache_fail_streak_ = 0;   // the previous save got through
     cache_saved_built_ = built;
     ++stats_.pipeline_library_saves;
     const std::filesystem::path path = cache_path_;
@@ -3935,9 +3977,12 @@ class VulkanBackend final : public Backend {
     const VkDevice dev = device_;
     const VkPipelineCache cache = pipeline_cache_vk_;
     const PFN_vkGetPipelineCacheData get_data = vk_.vkGetPipelineCacheData;
-    auto write = [path, dev, cache, get_data]() {
+    std::atomic<bool>* const failed = &cache_save_failed_;
+    auto write = [path, dev, cache, get_data, failed]() {
       // GitHub #473 (the D3D12 save crashed this way in 0.6.8): a std::bad_alloc for the copy of the cache must not
-      // leave the save thread uncaught (Windows would end the game). The save is skipped; the next one tries again.
+      // leave the save thread uncaught (Windows would end the game). The save is skipped; the next one tries again
+      // (0.7.0: every way out before the rename sets `failed`, which MaybeSaveCache reads).
+      bool done = false;
       try {
       // (the workers may add pipelines between the two calls: room to spare, and again on VK_INCOMPLETE)
       auto data = std::make_shared<std::vector<char>>();
@@ -3961,12 +4006,15 @@ class VulkanBackend final : public Backend {
       }
       std::error_code ec;
       std::filesystem::rename(tmp, path, ec);
+      done = !ec;
       } catch (const std::bad_alloc&) {
         static std::atomic<uint32_t> logged{0};
         if (logged.fetch_add(1) < 8)
           REXLOG_WARN("gow2_renderer: saved pipelines (Vulkan): no memory for the copy of the cache - not saved now (the "
                       "previous file is kept)");
+      } catch (...) {
       }
+      if (!done) failed->store(true);
     };
     if (now) {
       write();
@@ -4622,6 +4670,8 @@ class VulkanBackend final : public Backend {
   std::deque<PipelineJob> backlog_jobs_;  // patch 0076: start-up backlog / guessed pipelines, after live requests
   std::deque<PipelineJob> fill_jobs_;  // 0.6.5: whole builds for the pipeline cache (after links), last of all
   bool pipeline_backlog_ = false;
+  bool pipeline_recipe_ = false;   // 0.7.0: SetPipelineRecipe (recording thread)
+  size_t recipe_queued_ = 0;       // 0.7.0 (under job_mutex_): recipe jobs in jobs_
   // 0.6.1: the game's occlusion queries (see BeginOcclusionQuery).
   static constexpr uint32_t kGqBlock = 256, kGqBlocks = 128, kGqMaxParts = 256;
   struct GameQueryPart {
@@ -4786,6 +4836,8 @@ class VulkanBackend final : public Backend {
   std::chrono::steady_clock::time_point cache_saved_at_{};
   uint64_t cache_saved_built_ = 0;
   std::atomic<bool> cache_saving_{false};
+  std::atomic<bool> cache_save_failed_{false};  // 0.7.0: the last save did not reach its rename (MaybeSaveCache)
+  uint32_t cache_fail_streak_ = 0;               // 0.7.0: failed saves in a row (the save interval doubles each time)
   std::thread cache_thread_;  // 0.6.2: the background save (joined before the next one and at shutdown)
   std::vector<IndexBuffer> index_buffers_;
   std::vector<DescriptorPool> pools_;

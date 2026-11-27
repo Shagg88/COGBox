@@ -279,6 +279,8 @@ class TextureCache {
     uint64_t host_bytes = 0;
     uint64_t last_used = 0;  // frame of the last Bind
     uint64_t freed_at_load = 0;  // patch 0149: freed_total_ when it was loaded (a failed creation retries after a free)
+    uint64_t released_at_load = 0;  // 0.7.0: the backend's ResourcesReleased() then (a free outside this cache counts too)
+    uint32_t create_fails = 0;      // 0.7.0: refused creations of this content in a row (the retry waits 300 frames << n)
     uint64_t loaded_frame = ~0ull;  // frame of the last (re)load (job 150 diagnostic)
     uint64_t probe_load_hash = 0;   // job 284: XXH3 of the guest bytes at the last (re)load (probed textures only)
     uint64_t verify_hash = 0, verify_frame = 0;  // --gow2_renderer_texture_verify_frames (#131 / #59 Proton fallback)

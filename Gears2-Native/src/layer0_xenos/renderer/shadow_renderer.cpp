@@ -1716,7 +1716,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       scene_full_h_ = narrow_fb ? fb_height : kSceneFullHeight;
       // the screen's own targets drawn at the scale although their pitch is under the threshold (1120): from 4/5 of
       // its width up to the width rounded up to the 80-pixel EDRAM tile
-      if (rts_) rts_->SetScreenPitchRange(narrow_fb ? fb_width * 4u / 5u : 0u, narrow_fb ? (fb_width + 79u) / 80u * 80u : 0u);
+      if (rts_) rts_->SetScreenPitchRange(narrow_fb ? fb_width * 4u / 5u : 0u, narrow_fb ? (fb_width + 79u) / 80u * 80u : 0u,
+                                          narrow_fb ? fb_width : 0u);
     }
     box_memo_.valid = false;  // O6
     XENOS_SITE(1);
@@ -12904,7 +12905,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           backlog = !live;
         }
         const uint64_t m = backend_->PipelineMisses();
+        if (hot) backend_->SetPipelineRecipe(true);   // 0.7.0 (review): behind the draws' own requests in the live queue
         backend_->GetGraphicsPipeline(d, true, nullptr);
+        if (hot) backend_->SetPipelineRecipe(false);
         if (backend_->PipelineMisses() != m) {
           ++rcp_n_.queued;
           if (wanted) {  // 0.6.1: a hold waits for exactly these
