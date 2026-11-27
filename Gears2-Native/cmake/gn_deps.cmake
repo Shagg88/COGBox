@@ -19,7 +19,11 @@ if(NOT EXISTS ${GN_DXC_DIR}/bin/x64/dxcompiler.dll)
 endif()
 
 # DirectX 12 Agility SDK (NuGet Microsoft.Direct3D.D3D12, unpacked: build\native\bin\x64\D3D12Core.dll).
-set(GN_AGILITY_DIR ${_tp}/agility-sdk-1.620.1)
+# 0.7.0: 1.620.2 (retail 9 Nov 2026, the same D3D12SDKVersion 620) when a job has fetched it, else 1.620.1 as before.
+set(GN_AGILITY_DIR ${_tp}/agility-sdk-1.620.2)
+if(NOT EXISTS ${GN_AGILITY_DIR}/build/native/bin/x64/D3D12Core.dll)
+    set(GN_AGILITY_DIR ${_tp}/agility-sdk-1.620.1)
+endif()
 set(GN_AGILITY_SDK_VERSION 620)
 if(NOT EXISTS ${GN_AGILITY_DIR}/build/native/bin/x64/D3D12Core.dll)
     message(WARNING "no ${GN_AGILITY_DIR} (job 1415) - using third_party/agility-sdk (1.614.0)")
