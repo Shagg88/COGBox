@@ -1679,3 +1679,8 @@ The soft shadowing in corners, creases and where things touch. Default: the game
 Gears 1 has no ambient occlusion of its own. = Gears 1 には独自のアンビエントオクルージョンがありません。
 DETECT BEST SETTINGS = 最適な設定を検出
 Picks graphics settings for this PC's graphics card and screen. The changes are listed first and made only if you choose Apply; gameplay and controls are not touched. = このPCのグラフィックカードと画面に合わせてグラフィック設定を選びます。変更内容は先に一覧表示され、「適用」を選んだときだけ反映されます。ゲームプレイと操作の設定は変わりません。
+Sharpening (AMD CAS) = シャープ化（AMD CAS）
+Low = 低
+Medium = 中
+Sharpens the whole picture, HUD and text included, with AMD's contrast-adaptive sharpening (RCAS, from FidelityFX FSR 1): less texture blur, with any anti-aliasing. Light on performance. Off by default. Strongest with the 1080p / 768p / 900p render resolutions, which sharpen the picture at your screen's size; at 1x (720p) in a bigger window, or 2x-4x on a smaller screen, the game's own picture is sharpened and then resized, so it looks milder. On Steam Deck / Linux / Mac (Wine / Proton) it can make text and some textures look wrong (GitHub #59) - if so, turn it off. = AMD のコントラスト適応シャープ化（RCAS、FidelityFX FSR 1 由来）で、HUD や文字も含めて画面全体をシャープにします。テクスチャのぼやけが減り、どのアンチエイリアスとも使えます。負荷は軽めです。初期設定はオフです。レンダリング解像度 1080p / 768p / 900p では画面サイズの画像をシャープにするため効果が最も強く、1x（720p）で大きなウィンドウの場合や 2x～4x で小さな画面の場合は、ゲーム本来の画像をシャープにしてから拡大縮小するので効果は弱めになります。Steam Deck / Linux / Mac（Wine / Proton）では文字や一部のテクスチャがおかしく見えることがあります（GitHub #59）。その場合はオフにしてください。
+Set by Sharpening (AMD CAS). = シャープ化（AMD CAS）で決まります。

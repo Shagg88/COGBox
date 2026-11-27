@@ -1679,3 +1679,8 @@ The soft shadowing in corners, creases and where things touch. Default: the game
 Gears 1 has no ambient occlusion of its own. = Gears 1 没有自带的环境光遮蔽。
 DETECT BEST SETTINGS = 检测最佳设置
 Picks graphics settings for this PC's graphics card and screen. The changes are listed first and made only if you choose Apply; gameplay and controls are not touched. = 根据这台电脑的显卡和屏幕选择图形设置。更改会先列出，只有选择“应用”后才会生效；游戏玩法和控制设置不受影响。
+Sharpening (AMD CAS) = 锐化（AMD CAS）
+Low = 低
+Medium = 中
+Sharpens the whole picture, HUD and text included, with AMD's contrast-adaptive sharpening (RCAS, from FidelityFX FSR 1): less texture blur, with any anti-aliasing. Light on performance. Off by default. Strongest with the 1080p / 768p / 900p render resolutions, which sharpen the picture at your screen's size; at 1x (720p) in a bigger window, or 2x-4x on a smaller screen, the game's own picture is sharpened and then resized, so it looks milder. On Steam Deck / Linux / Mac (Wine / Proton) it can make text and some textures look wrong (GitHub #59) - if so, turn it off. = 用 AMD 的对比度自适应锐化（RCAS，来自 FidelityFX FSR 1）锐化整个画面，包括 HUD 和文字：纹理更清晰，适用于任何抗锯齿。性能开销很小。默认关闭。在 1080p / 768p / 900p 渲染分辨率下效果最强，因为锐化的是屏幕尺寸的画面；在 1x（720p）且窗口更大、或 2x-4x 且屏幕更小时，锐化的是游戏原始画面，之后再缩放，所以效果较弱。在 Steam Deck / Linux / Mac（Wine / Proton）上可能使文字和部分纹理显示异常（GitHub #59），如出现请关闭。
+Set by Sharpening (AMD CAS). = 由“锐化（AMD CAS）”决定。
