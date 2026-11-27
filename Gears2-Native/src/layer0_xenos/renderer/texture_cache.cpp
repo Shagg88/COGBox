@@ -670,6 +670,12 @@ void ClearDynamicOverlays() {
   g_overlay_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
+namespace {
+double g_pack_upload_test_ms = 0.0;  // SetPackUploadCostForTests
+}  // namespace
+
+void SetPackUploadCostForTests(double ms) { g_pack_upload_test_ms = ms; }
+
 void SetTexturePacksForTests(const std::string& pack_dirs, const std::string& pack_dump_dir) {
   g_swap.Init();
   std::lock_guard<std::mutex> lock(g_swap.mutex);
@@ -783,7 +789,7 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
   last_scaled_mask_ = 0;
   // b2397c (gn_tests): the texture-load budget is per frame - a Bind of a new frame starts it again even when EndFrame
   // was not called in between (the tests never call it, so one big load held back every later new texture)
-  if (frame != budget_frame_) { frame_load_ms_ = 0.0; budget_frame_ = frame; }
+  if (frame != budget_frame_) { frame_load_ms_ = 0.0; frame_pack_ms_ = 0.0; budget_frame_ = frame; }
   const uint64_t epoch = watch_.Epoch();
   if (epoch != last_bind_epoch_) {  // patch 0137
     ++stats_.epoch_changes;
@@ -1021,8 +1027,9 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
     }
     auto e = std::make_unique<Entry>();
     const auto load_t0 = std::chrono::steady_clock::now();
+    const double pack_ms_before = frame_pack_ms_;  // #481: a pack upload inside counts on its own budget
     Load(*e, tf, host_kind);
-    frame_load_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_t0).count();
+    frame_load_ms_ += LoadMsLessPack(load_t0, pack_ms_before);
     e->loaded_frame = frame;
     e->freed_at_load = freed_total_;  // patch 0149
     if (probe_base) e->probe_load_hash = GuestHash(*e);
@@ -1053,8 +1060,9 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
     const uint64_t epoch_before = watch_.Epoch();
     e.deferred = false;
     const auto load_t0 = std::chrono::steady_clock::now();
+    const double pack_ms_before = frame_pack_ms_;  // #481: a pack upload inside counts on its own budget
     Load(e, tf, host_kind);
-    frame_load_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_t0).count();
+    frame_load_ms_ += LoadMsLessPack(load_t0, pack_ms_before);
     e.loaded_frame = frame;
     e.freed_at_load = freed_total_;
     if (probe_base) e.probe_load_hash = GuestHash(e);
@@ -1093,12 +1101,15 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
   // (Not in the frame it was loaded: another slot of this Bind may already use the texture the upgrade replaces.)
   if (e.pack_wait && !preloading_ && e.loaded_frame != frame && PackReadState(e.pack_wait) == PackPoll::kReady) {
     const double budget = REXCVAR_GET(gow2_renderer_texture_load_budget_ms);
-    if (budget <= 0.0 || frame_load_ms_ < budget) {
+    // #481 (white textures with a 4x pack): an upgrade uses the pack budget, not the one new textures wait on - the
+    // entry already shows the game's own texture, so waiting a frame costs nothing visible.
+    if (budget <= 0.0 || frame_pack_ms_ < budget) {
       const uint64_t epoch_before = watch_.Epoch();
       const auto load_t0 = std::chrono::steady_clock::now();
       e.loaded_frame = frame;
+      const double pack_ms_before = frame_pack_ms_;
       Load(e, tf, host_kind);
-      frame_load_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_t0).count();
+      frame_load_ms_ += LoadMsLessPack(load_t0, pack_ms_before);
       if (e.pack_hash) ++pack_upgrades_;
       e.verify_hash = 0;
       e.checked_frame = frame;
@@ -1519,6 +1530,7 @@ void TextureCache::EndFrame(uint64_t frame) {
     }
   }
   frame_load_ms_ = 0.0;
+  frame_pack_ms_ = 0.0;
   deferred_this_frame_ = 0;
   // Patch 0149 (deep-dive review): scaled resolve textures (scale > 1) were never freed and are outside the cap; one
   // unused for 3600 frames is dropped now (it is made again from its resolve if a draw needs it).
@@ -1557,9 +1569,10 @@ void TextureCache::EndFrame(uint64_t frame) {
     }
     REXLOG_INFO("gow2_texture_pack: frame {}: {} file(s) read, {} reuse(s) without a read, {} shared texture(s) ({} "
                 "unused, {} MB), {} freed | cache {} of {} MB | files taken from the reader threads {}, guest textures "
-                "switched to their file {}, waiting to be read {}, read and not yet taken {} MB (GitHub #481)",
+                "switched to their file {}, waiting to be read {}, read and not yet taken {} MB (GitHub #481) | pack uploads moved to a later frame by "
+                "the pack budget {}",
                 frame, pack_reads_, pack_reuses_, pack_shared_.size(), kept, kept_bytes >> 20, pack_freed_,
-                stats_.host_bytes >> 20, cap_bytes_ >> 20, pack_async_reads_, pack_upgrades_, queued, in_memory);
+                stats_.host_bytes >> 20, cap_bytes_ >> 20, pack_async_reads_, pack_upgrades_, queued, in_memory, pack_held_);
   }
   if (!cap_bytes_) {  // review r1938: no cap - pack textures nothing shows are freed at once (as before sharing)
     FreeUnusedPacks(0);
@@ -2680,6 +2693,16 @@ bool TextureCache::LoadFromPack(Entry& e, const uint32_t* tf, const std::filesys
   std::string why;
   PackPoll poll = PackPoll::kInline;
   if (REXCVAR_GET(gow2_texture_pack_async) && !pack_io_broken_) {  // GitHub #481: read on a worker; the guest texture shows meanwhile
+    // #481 (white textures with a 4x pack): this frame's pack budget is spent - the file stays with the readers (asked
+    // for now if it isn't yet) and this entry takes it on a later frame (Lookup); the game's own texture is loaded now,
+    // so nothing is drawn as a stand-in for the pack's sake.
+    if (const double budget = REXCVAR_GET(gow2_renderer_texture_load_budget_ms);
+        !preloading_ && budget > 0.0 && frame_pack_ms_ >= budget) {
+      (void)PackReadState(hash);  // (keeps or starts the read; takes nothing)
+      e.pack_wait = hash;
+      ++pack_held_;
+      return false;
+    }
     poll = TakePackRead(hash, file, img_read, why);
     if (poll == PackPoll::kPending) {
       e.pack_wait = hash;  // Lookup loads the file into this entry once it is read
@@ -2696,6 +2719,16 @@ bool TextureCache::LoadFromPack(Entry& e, const uint32_t* tf, const std::filesys
        !texpack::FitsUpload(img_here, why)))
     return refuse(why, true);  // r95 M3: FitsUpload - a level the upload ring refuses would fail and retry 16 times
   const texpack::DdsImage& img = img_read ? *img_read : img_here;
+  // #481: the texture's creation and upload count on this frame's pack budget (Lookup leaves them out of the budget
+  // new textures wait on); the scope ends on every return below
+  struct PackTime {
+    TextureCache& c;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~PackTime() {
+      c.frame_pack_ms_ +=
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() + g_pack_upload_test_ms;
+    }
+  } pack_time{*this};
   bool created = false;
   bool counted = true;  // 0.6.4 (#341): e.host_bytes is in stats_ already (false: a new entry, which Lookup counts after Load)
   if (!e.texture || e.pack_hash != hash) {

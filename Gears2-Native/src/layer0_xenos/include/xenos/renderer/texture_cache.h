@@ -14,6 +14,7 @@
 // texture_load_dxt3a / texture_load_ctx1 shaders. Our code (MIT) otherwise.
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -52,6 +53,9 @@ void ClearDynamicOverlays();
 // Unit tests only (0.6.4, GitHub #341): the texture-pack folders and the pack dump folder, as --gow2_texture_pack_dirs /
 // --gow2_texture_pack_dump_dir would give them at start-up ("" = none); what was refused or dumped before is forgotten.
 void SetTexturePacksForTests(const std::string& pack_dirs, const std::string& pack_dump_dir);
+// Unit tests only (#481 white textures): extra milliseconds counted for every pack texture made from a file, so a test
+// can stand in for a 4x pack's upload cost (0 = none, the default).
+void SetPackUploadCostForTests(double ms);
 uint64_t OverlayGeneration();
 
 struct TextureCacheStats {
@@ -361,6 +365,16 @@ class TextureCache {
   bool preloading_ = false;     // 23 Nov: inside Preload (no load-budget hold-back)
   uint64_t preload_hits_ = 0;
   double frame_load_ms_ = 0.0;      // 23 Nov: time spent loading new textures this frame (load budget)
+  // #481 (white textures with a 4x pack): time spent making pack textures from files this frame. It has a budget of its
+  // own (the same number of ms), so big pack uploads no longer hold the game's own new textures back as stand-ins;
+  // a pack file that does not fit this frame waits, with the game's own texture drawn meanwhile.
+  double frame_pack_ms_ = 0.0;
+  uint64_t pack_held_ = 0;  // pack uploads moved to a later frame by that budget (log)
+  // ms since t0, less what pack uploads added to frame_pack_ms_ since pack_ms_before (never below 0)
+  double LoadMsLessPack(std::chrono::steady_clock::time_point t0, double pack_ms_before) const {
+    const double all = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return std::max(0.0, all - (frame_pack_ms_ - pack_ms_before));
+  }
   uint64_t budget_frame_ = ~0ull;  // b2397c: the frame frame_load_ms_ counts (Bind starts it again on a new frame)
   uint32_t deferred_this_frame_ = 0;  // new textures held back this frame
   uint64_t deferred_total_ = 0;

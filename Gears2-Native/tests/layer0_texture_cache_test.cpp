@@ -29,6 +29,7 @@
 uint64_t XenosSwapCount() { return 0; }
 
 REXCVAR_DECLARE(bool, gow2_texture_pack_async);  // GitHub #481 (texture_cache.cpp)
+REXCVAR_DECLARE(double, gow2_renderer_texture_load_budget_ms);  // 23 Nov texture-load budget (texture_cache.cpp)
 
 namespace {
 
@@ -632,6 +633,105 @@ TEST_CASE("texture_cache: a pack file is read on a worker and the guest texture 
   CHECK(backend.uploads.size() == uploads);
   CHECK(cache.Stats().textures == 2);             // two entries show it
   CHECK(cache.Stats().host_bytes == big.size());  // counted once
+
+  SetTexturePacksForTests("", "");
+  ClearDynamicOverlays();
+  fs::remove_all(tmp, ec);
+}
+
+TEST_CASE("texture_cache: big pack uploads do not hold the game's own new textures back (#481 white textures)",
+          "[texture_cache][texture_pack]") {
+  namespace fs = std::filesystem;
+  REXCVAR_SET(gow2_texture_pack_async, true);
+  REXCVAR_SET(gow2_renderer_texture_load_budget_ms, 4.0);
+  SetPackUploadCostForTests(10.0);  // each pack texture counts as a 10 ms upload (a 4x pack's 4096x4096 file, roughly)
+  struct Restore {
+    ~Restore() {
+      SetPackUploadCostForTests(0.0);
+      REXCVAR_SET(gow2_renderer_texture_load_budget_ms, 4.0);
+    }
+  } restore;
+  ClearDynamicOverlays();
+  const fs::path tmp = fs::temp_directory_path() / "gn_tests_pack481w";
+  std::error_code ec;
+  fs::remove_all(tmp, ec);
+  const fs::path dump = tmp / "dump", pack = tmp / "pack";
+  auto utf8 = [](const fs::path& p) {
+    const auto u = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u.data()), u.size());
+  };
+  fs::create_directories(pack, ec);
+
+  // A and B have pack files; C (the game's own texture of a new room) has none.
+  constexpr uint32_t kW = 256, kH = 256, kBytes = (kW / 4) * (kH / 4) * 16;
+  constexpr uint32_t kA = 0x10000, kB = 0x30000, kC = 0x50000;
+  std::vector<uint8_t> guest(0x80000, 0);
+  for (uint32_t i = 0; i < kBytes; ++i) {
+    guest[kA + i] = uint8_t(i * 7 + 3);
+    guest[kB + i] = uint8_t(i * 11 + 5);
+    guest[kC + i] = uint8_t(i * 13 + 1);
+  }
+  uint32_t fetch[192] = {};
+  MakeLinearDxt5Fetch(fetch + 0, kA, kW, kH);
+  MakeLinearDxt5Fetch(fetch + 6, kB, kW, kH);
+  MakeLinearDxt5Fetch(fetch + 12, kC, kW, kH);
+  gpu::TextureView views[96] = {};
+  gpu::SamplerDesc samplers[32] = {};
+
+  SetTexturePacksForTests("", utf8(dump));  // the pack names of A and B, as a pack maker's dump gives them
+  {
+    MockBackend backend;
+    GuestWatch watch(nullptr);
+    TextureCache cache(backend, guest.data(), watch);
+    REQUIRE(cache.Bind(fetch, 0b011u, 0u, 0u, 1, views, samplers) == 0);
+  }
+  std::vector<std::string> names;
+  for (const auto& f : fs::directory_iterator(dump, ec)) names.push_back(f.path().filename().string());
+  REQUIRE(names.size() == 2);
+  std::vector<uint8_t> big(size_t(1024 / 4) * (1024 / 4) * 16, 0x6B);
+  const std::vector<uint8_t> dds = texpack::WriteDds(gpu::Format::kBC3, 1024, 1024, big.data(), big.size());
+  REQUIRE(!dds.empty());
+  for (const std::string& n : names) {
+    REQUIRE(n.size() > 17);
+    std::ofstream out(pack / (n.substr(0, 16) + "_4x.dds"), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(dds.data()), std::streamsize(dds.size()));
+  }
+  SetTexturePacksForTests(utf8(pack), "");
+
+  MockBackend backend;
+  GuestWatch watch(nullptr);
+  TextureCache cache(backend, guest.data(), watch);
+  cache.SetHostMemoryCap(64ull << 20);
+
+  // Frame 1: A and B show the game's own textures while their files are read.
+  REQUIRE(cache.Bind(fetch, 0b011u, 0u, 0u, 1, views, samplers) == 0);
+  const gpu::TextureHandle guest_a = views[0].texture, guest_b = views[1].texture;
+  REQUIRE(guest_a != 0);
+  REQUIRE(guest_b != 0);
+  cache.EndFrame(1);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1000));  // the reader threads have both files by now
+
+  // Frame 2: A's file is made into its texture (10 ms: the pack budget is spent), B waits - still its own texture, not
+  // a stand-in - and C, new this frame, is loaded at once. Before this change C waited: A's upload had used the budget.
+  const uint32_t stand_ins = cache.Bind(fetch, 0b111u, 0u, 0u, 2, views, samplers);
+  CHECK(stand_ins == 0);
+  CHECK(views[0].texture != guest_a);
+  CHECK(views[1].texture == guest_b);
+  CHECK(views[2].texture != 0);
+  const gpu::TextureHandle shown_c = views[2].texture;
+  size_t big_made = 0;
+  for (const auto& c : backend.created) big_made += c.desc.width == 1024;
+  CHECK(big_made == 1);
+  cache.EndFrame(2);
+
+  // Frame 3: a new frame's pack budget - B takes its file now; A and C stay as they are.
+  CHECK(cache.Bind(fetch, 0b111u, 0u, 0u, 3, views, samplers) == 0);
+  CHECK(views[1].texture != guest_b);
+  CHECK(views[2].texture == shown_c);
+  big_made = 0;
+  for (const auto& c : backend.created) big_made += c.desc.width == 1024;
+  CHECK(big_made == 2);
+  cache.EndFrame(3);
 
   SetTexturePacksForTests("", "");
   ClearDynamicOverlays();
