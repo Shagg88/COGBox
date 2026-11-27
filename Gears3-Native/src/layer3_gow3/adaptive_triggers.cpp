@@ -421,6 +421,7 @@ static SetGamePausedFn PauseGateFn() {
 #ifdef _WIN32
   static SetGamePausedFn fn = [] {
     HMODULE rt = GetModuleHandleW(L"rexruntime.dll");
+    if (!rt) rt = GetModuleHandleW(L"rexruntimerd.dll");   // (review) the RelWithDebInfo runtime's name
     auto f = rt ? reinterpret_cast<SetGamePausedFn>(GetProcAddress(rt, "rex_input_set_game_paused")) : nullptr;
     REXLOG_INFO("gow3_pause_gate: split screen with the full-window pause menu - {} (GitHub #468)",
                 f ? "Start from the other players is held back while one has paused" : "this runtime has no pause gate (older than 074)");
@@ -432,19 +433,39 @@ static SetGamePausedFn PauseGateFn() {
 #endif
 }
 static void PauseGateTick(bool in_front_end) {
+  // 0 = playing, 1-4 = paused by that controller (WorldInfo.Pauser is the pausing player's PlayerReplicationInfo: the
+  // local player whose controller has it), 5 = paused but no local player matched (the runtime then guesses from the
+  // last Start). (Review of 7e2a0bea: the runtime's guess picked the wrong owner when two Starts landed together or the
+  // pause came from elsewhere.)
   static int last = -1;
-  uint32_t wi = 0;
-  if (!in_front_end && g_p.worldInfoOfActor >= 0 && g_p.pauser >= 0)
+  static const int pri_of_controller = g_p.controller ? obj::PropertyOffset(g_p.controller, "PlayerReplicationInfo") : -1;
+  int state = 0;
+  if (g_p.worldInfoOfActor >= 0 && g_p.pauser >= 0)
     if (const uint32_t engine = obj::Read32(gow3::addr::kGEngine)) {
       const uint32_t data = obj::Read32(engine + uint32_t(g_p.gamePlayers));
-      const uint32_t lp = data && obj::Read32(engine + uint32_t(g_p.gamePlayers) + 4) ? obj::Read32(data) : 0;
-      const uint32_t pc = lp && obj::IsA(lp, g_p.localPlayer) ? obj::Read32(lp + uint32_t(g_p.actorOfPlayer)) : 0;
-      if (pc && obj::IsA(pc, g_p.playerController)) wi = obj::Read32(pc + uint32_t(g_p.worldInfoOfActor));
+      const uint32_t count = std::min<uint32_t>(obj::Read32(engine + uint32_t(g_p.gamePlayers) + 4), 4);
+      uint32_t wi = 0;
+      for (uint32_t i = 0; data && i < count && !wi; ++i) {
+        const uint32_t lp = obj::Read32(data + 4 * i);
+        const uint32_t pc = lp && obj::IsA(lp, g_p.localPlayer) ? obj::Read32(lp + uint32_t(g_p.actorOfPlayer)) : 0;
+        if (pc && obj::IsA(pc, g_p.playerController)) wi = obj::Read32(pc + uint32_t(g_p.worldInfoOfActor));
+      }
+      const uint32_t pauser = wi ? obj::Read32(wi + uint32_t(g_p.pauser)) : 0;
+      if (pauser) {
+        state = 5;
+        for (uint32_t i = 0; data && i < count && pri_of_controller >= 0; ++i) {
+          const uint32_t lp = obj::Read32(data + 4 * i);
+          const uint32_t pc = lp && obj::IsA(lp, g_p.localPlayer) ? obj::Read32(lp + uint32_t(g_p.actorOfPlayer)) : 0;
+          if (!pc || obj::Read32(pc + uint32_t(pri_of_controller)) != pauser) continue;
+          const uint32_t user = obj::Read32(lp + uint32_t(g_p.controllerId));
+          if (user < 4) state = int(user) + 1;
+          break;
+        }
+      }
     }
-  const int paused = wi && obj::Read32(wi + uint32_t(g_p.pauser)) != 0 ? 1 : 0;
-  if (paused == last) return;
-  last = paused;
-  if (SetGamePausedFn fn = PauseGateFn()) fn(paused);
+  if (state == last) return;
+  last = state;
+  if (SetGamePausedFn fn = PauseGateFn()) fn(state);
 }
 
 void Gow3AdaptiveTriggersTick(bool in_front_end) {
@@ -472,6 +493,7 @@ void Gow3AdaptiveTriggersTick(bool in_front_end) {
     if (!obj::Ready() && !obj::Init(gow3::addr::kGNamesVar, gow3::addr::kGObjectsVar)) return;
     if (!g_p.Find()) return;
   }
+  if (pause_gate && g_p.done) PauseGateTick(in_front_end);   // #468: before the weapon properties' check (review)
   if (!g_p.Usable()) {
     static bool warned = false;
     if (!warned) REXLOG_WARN("adaptive triggers: player properties not found - triggers left alone");
@@ -479,7 +501,6 @@ void Gow3AdaptiveTriggersTick(bool in_front_end) {
     return;
   }
   if (test) TestStateLine(now, in_front_end);
-  if (pause_gate) PauseGateTick(in_front_end);   // every frame: a pause must be seen before the next Start
   if (g_weaponLogOn && step)   // every 125 ms; logs changes only
     ue3::WeaponStateLogTick("gow3", {gow3::addr::kGEngine, g_p.gamePlayers, g_p.actorOfPlayer, g_p.pawnOfController, g_p.weapon,
                                    g_p.localPlayer, g_p.playerController, g_p.pawn},
