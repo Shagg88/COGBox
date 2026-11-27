@@ -344,6 +344,9 @@ struct PipelineJob {
   std::shared_ptr<const std::vector<uint8_t>> code[3];
   std::wstring library_name;  // saved pipelines: stored under this name once created (empty = library off)
   uint8_t priority = 0;       // patch 0057: which queue (PipelinePriority)
+  // 0.7.0: queued (or moved to the front for a draw) - LivePipelineWaitReport
+  std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
+  uint32_t backlog_busy_at_take = 0;
 };
 // Patch 0057 (Canary pipeline_util.h CalculatePipelinePriority, refined): the order the workers take new pipelines.
 // 4 = writes colour target 0 and depth (opaque scene geometry: characters, walls, ground), 3 = writes colour target 0
@@ -4753,7 +4756,10 @@ class D3D12Backend final : public Backend {
   struct TexRefused { uint64_t released; std::chrono::steady_clock::time_point when; };
   std::unordered_map<uint64_t, TexRefused> tex_refused_;   // #473 (CreateTexture)
   uint64_t resources_released_ = 0, tex_create_not_retried_ = 0;
-  uint64_t tex_create_failures_ = 0;  // to-do list 25 Nov (#473): texture creations the driver refused
+  uint64_t tex_create_failures_ = 0;
+  std::mutex live_wait_mutex_;   // 0.7.0: LivePipelineWaitReport
+  std::vector<float> live_wait_queue_, live_wait_total_;
+  uint64_t live_wait_with_backlog_ = 0;  // to-do list 25 Nov (#473): texture creations the driver refused
   std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> zero_fps_;  // r38: ZeroTexture's footprints, reused
   static constexpr uint64_t kZeroBudgetPerFrame = 64ull << 20;  // r38: 64 MB (was 256) - bounded copy work per frame  // 0.6.2 (#311): zero-filled texture bytes per frame
   uint64_t zeroed_this_frame_ = 0;
@@ -4881,6 +4887,7 @@ class D3D12Backend final : public Backend {
         // 0.6.3: nothing could be taken after all (the play limit began between the wait and the look) - wait again.
         if (!job) continue;
         // Patch 0061: under job_mutex_, so PipelineJobsLeft never sees a job in neither place (0068: warm jobs apart).
+        job->backlog_busy_at_take = uint32_t(backlog_busy_);   // 0.7.0
         ++(job->target ? jobs_busy_ : warm_busy_);
         if (job->target && job->priority < kPipelineClasses) {  // 0.6.3
           ++backlog_busy_;
@@ -4933,6 +4940,23 @@ class D3D12Backend final : public Backend {
         SetThreadPriority(GetCurrentThread(), PrioScope::Win(worker_prio_));
       ID3D12PipelineState* pso = nullptr;
       Pipeline& p = *job->target;
+      // 0.7.0: a pipeline a draw asked for - its time in the queue now, its time until ready when it leaves
+      struct LiveWait {
+        D3D12Backend* b;
+        const PipelineJob* j;
+        float queue_ms;
+        ~LiveWait() {
+          if (!j) return;
+          const float total = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - j->queued_at).count());
+          std::lock_guard<std::mutex> l(b->live_wait_mutex_);
+          if (b->live_wait_total_.size() < 65536) {
+            b->live_wait_queue_.push_back(queue_ms);
+            b->live_wait_total_.push_back(total);
+            if (j->backlog_busy_at_take) ++b->live_wait_with_backlog_;
+          }
+        }
+      } live_wait{this, job->priority >= kPipelineClasses ? job.get() : nullptr,
+                  float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job->queued_at).count())};
       // Patch 0010: a pipeline already saved loads from the library here, off the recording thread. Each pipeline has
       // one job, so no two threads load the same one (the one case the library does not synchronise itself).
       if (pipeline_library_ && options_.pipeline_load_async && !job->library_name.empty() &&
@@ -5260,6 +5284,28 @@ class D3D12Backend final : public Backend {
     }
     return false;
   }
+  std::string LivePipelineWaitReport() override {   // 0.7.0
+    std::vector<float> q, t;
+    uint64_t with_backlog = 0;
+    {
+      std::lock_guard<std::mutex> l(live_wait_mutex_);
+      q.swap(live_wait_queue_);
+      t.swap(live_wait_total_);
+      with_backlog = live_wait_with_backlog_;
+      live_wait_with_backlog_ = 0;
+    }
+    if (t.empty()) return {};
+    std::sort(q.begin(), q.end());
+    std::sort(t.begin(), t.end());
+    const size_t n = t.size();
+    auto at = [n](const std::vector<float>& v, size_t pct) { return v[std::min(n - 1, n * pct / 100)]; };
+    size_t over50 = 0, over200 = 0;
+    for (float x : t) over50 += x > 50.f, over200 += x > 200.f;
+    return std::format("pipelines a draw asked for: {} | in the queue median {:.1f} ms, p90 {:.1f}, p99 {:.1f}, max {:.1f} | "
+                       "until ready median {:.1f} ms, p90 {:.1f}, p99 {:.1f}, max {:.1f}; over 50 ms {}, over 200 ms {} | taken "
+                       "while backlog jobs were being built {}", n, at(q, 50), at(q, 90), at(q, 99), q.back(), at(t, 50),
+                       at(t, 90), at(t, 99), t.back(), over50, over200, with_backlog);
+  }
   void PromoteBacklogJob(PipelineHandle handle, Pipeline& p) {
     const uint8_t c = p.backlog_class.exchange(0xFF);
     if (c >= kPipelineClasses) return;  // not a waiting backlog job (or already moved)
@@ -5272,6 +5318,7 @@ class D3D12Backend final : public Backend {
         std::unique_ptr<PipelineJob> job = std::move(*it);
         from.erase(it);
         job->priority = uint8_t(c + kPipelineClasses);
+        job->queued_at = std::chrono::steady_clock::now();   // 0.7.0: a draw waits for it from now
         jobs_[job->priority].push_back(std::move(job));
         ++stats_.pipelines_promoted;
         moved = true;

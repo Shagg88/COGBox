@@ -14739,6 +14739,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                     stats_.pipelines_recorded, pipeline_list_ ? pipeline_list_->Errors() : 0,
                     bs.pipelines_promoted - b0.pipelines_promoted);
       }
+      {  // 0.7.0: how long the pipelines a draw asked for waited (TODO doc: shaders stuck behind a large one)
+        const std::string lw = backend_->LivePipelineWaitReport();
+        if (!lw.empty()) REXLOG_INFO("gow2_renderer: frames {}-{}: {}", frame_ - uint64_t(log_every_) + 1, frame_, lw);
+      }
       {  // 0.6.5: Vulkan pipeline libraries (the counts were kept since 0.6.2 but never logged); when they change
         static std::string last_gpl_report;  // (one renderer per process)
         std::string gpl = backend_->PipelineLibraryReport();

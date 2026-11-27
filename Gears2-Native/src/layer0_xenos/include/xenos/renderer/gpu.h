@@ -562,6 +562,9 @@ class Backend {
   virtual void NotePlayFrame() {}
   // 0.6.2 (Vulkan, BackendOptions::vk_pipeline_libraries): counts and driver times of the libraries and links so far.
   virtual std::string PipelineLibraryReport() { return {}; }
+  // 0.7.0 (TODO doc: shaders stuck behind a large one): for the pipelines a draw asked for since the last call, how long
+  // they waited in the queue and until ready; empty when there were none. Each call starts a new window.
+  virtual std::string LivePipelineWaitReport() { return {}; }
   // Patch 0061 ("Preparing shaders"): asynchronous pipeline jobs not finished yet (queued + being built), and a save of
   // the saved-pipeline library now (on this thread) if it has new entries.
   virtual uint64_t PipelineJobsLeft() { return 0; }
