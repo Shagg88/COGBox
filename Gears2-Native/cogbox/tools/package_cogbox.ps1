@@ -34,10 +34,13 @@ $ports = @(
 $projects = @('Gears2-Native', 'Gears3-Native', 'GearsJ-Native', 'Gears1-Native')
 # 0.4.9 (deps049): the vendor SDK versions the games build with (cmake/gn_deps.cmake) - their licence folders, and below
 # a check that every port ships exactly those DLLs (a stale build folder would otherwise ship the old ones).
-$sdks = @('rexglue-sdk', 'dlss-sdk', 'fidelityfx-sdk', 'dxc-1.9.2609', 'antilag2-sdk', 'nvapi', 'streamline-sdk', 'agility-sdk-1.620.1')
 $tpd = "$docs\Gears2-Native\third_party"
+# 0.7.0: the Agility SDK folder the builds take (cmake/gn_deps.cmake: 1.620.2 when it is there, else 1.620.1) - the
+# packer pins the same one, or every build would fail the check below once 1.620.2 has been fetched (review of eddbfd07)
+$agility = if (Test-Path -LiteralPath "$tpd\agility-sdk-1.620.2\build\native\bin\x64\D3D12Core.dll") { 'agility-sdk-1.620.2' } else { 'agility-sdk-1.620.1' }
+$sdks = @('rexglue-sdk', 'dlss-sdk', 'fidelityfx-sdk', 'dxc-1.9.2609', 'antilag2-sdk', 'nvapi', 'streamline-sdk', $agility)
 $pinned = [ordered]@{
-  'D3D12\D3D12Core.dll' = "$tpd\agility-sdk-1.620.1\build\native\bin\x64\D3D12Core.dll"   # must match the exe's D3D12SDKVersion 620
+  'D3D12\D3D12Core.dll' = "$tpd\$agility\build\native\bin\x64\D3D12Core.dll"   # must match the exe's D3D12SDKVersion 620 (1.620.x)
   'dxcompiler.dll'       = "$tpd\dxc-1.9.2609\bin\x64\dxcompiler.dll"
   'dxil.dll'             = "$tpd\dxc-1.9.2609\bin\x64\dxil.dll"
 }
@@ -323,7 +326,7 @@ $licRules = [ordered]@{
   '^(rexruntime|rexgpu-xenos)\.dll$'             = @('rexglue-sdk\LICENSE', 'Xenia-LICENSE.txt', 'FFmpeg-NOTICE.txt', 'FFmpeg-LGPL-2.1.txt')
   '^(avcodec|avutil)-\d+\.dll$'                  = @('FFmpeg-NOTICE.txt', 'FFmpeg-LGPL-2.1.txt')
   '^sdl3\.dll$'                                  = @('SDL3-LICENSE.txt')
-  '^d3d12core\.dll$'                             = @('agility-sdk-1.620.1\LICENSE.txt', 'Microsoft-DirectX-redist-NOTICE.txt')
+  '^d3d12core\.dll$'                             = @("$agility\LICENSE.txt", 'Microsoft-DirectX-redist-NOTICE.txt')
   '^(dxcompiler|dxil)\.dll$'                     = @('dxc-1.9.2609\LICENSE-MS.txt', 'Microsoft-DirectX-redist-NOTICE.txt')
   '^nvngx_dlss(g)?\.dll$'                        = @('dlss-sdk\LICENSE.txt', 'NVIDIA-Streamline-DLSS-G-NOTICE.txt')
   '^sl\..+\.dll$'                                = @('streamline-sdk\license.txt', 'streamline-release\reflex.license.txt', 'NVIDIA-Streamline-DLSS-G-NOTICE.txt')
