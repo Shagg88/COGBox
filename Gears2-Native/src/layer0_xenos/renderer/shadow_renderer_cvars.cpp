@@ -1003,6 +1003,12 @@ REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_fast_match, true, "Gears2",
                     "0.7.0 (Gears 3 upscaled cost ~2.4 ms more CPU a frame): object motion first tries the draw at the same "
                     "place in last frame's order and takes it when the full search would (same identity, not moved); the "
                     "search and its indexes run only otherwise. false = every draw searched, as 0.6.9");
+REXCVAR_DEFINE_INT32(gow2_upscale_object_motion_confirm, 2, "Gears2",
+                     "perf071 (b2397v: Judgment with the jitter on found ~90 identities a frame moving, ~19 with jitter 0 - "
+                     "objects at the edge of visibility come and go and get paired with another piece of the same mesh): an "
+                     "identity counts as moving by itself only after this many consecutive frames that each differ from "
+                     "the camera's reprojection (1-8; 1 = every single frame, as 0.7.0). A truly moving object gets camera-only "
+                     "motion for this many frames minus one when it starts moving");
 REXCVAR_DEFINE_DOUBLE(gow2_upscale_object_motion_match, -1.0, "Gears2",
                       "Notes/80 s.15: how object motion pairs a draw with last frame's. Below 0: the nearest origin of the same "
                       "draw identity (0.4.7). 0 or more: by the object rows - same mesh and vertex shader, rotation within ~14 "

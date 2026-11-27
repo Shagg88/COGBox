@@ -243,6 +243,7 @@ REXCVAR_DECLARE(bool, gow2_upscale_depth_at_resolve);
 REXCVAR_DECLARE(bool, gow2_upscale_character_motion);
 REXCVAR_DECLARE(bool, gow2_upscale_object_motion_address_key);
 REXCVAR_DECLARE(double, gow2_upscale_object_motion_match);
+REXCVAR_DECLARE(int32_t, gow2_upscale_object_motion_confirm);
 REXCVAR_DECLARE(bool, gow2_upscale_object_motion_fast_match);
 REXCVAR_DECLARE(bool, gow2_upscale_object_motion_carry);
 REXCVAR_DECLARE(bool, gow2_upscale_object_motion_unique);

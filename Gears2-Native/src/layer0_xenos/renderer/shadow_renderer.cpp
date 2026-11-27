@@ -6387,6 +6387,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   std::unordered_map<uint64_t, uint64_t> om_moving_;  // identity -> the last frame it was seen moving by itself
   bool om_carried_on_ = false, om_ambiguous_on_ = false;  // 0.7.1: --gow2_upscale_object_motion_carry / _unique
   uint64_t om_carried_hits_ = 0, om_ambiguous_ = 0;       // 0.7.1 (log window)
+  struct OmRun {        // perf071: consecutive evaluated frames an identity's matched draw differed from the camera's
+    uint64_t last = 0;  // reprojection; last = om_eval_ of the last such frame
+    uint32_t n = 0;
+  };
+  uint64_t om_eval_ = 0;  // perf071: frames on which ObjectMotion tested the identities (camera move known, no cut)
+  std::unordered_map<uint64_t, OmRun> om_moving_run_;
+  uint64_t om_moving_seen_ = 0, om_moving_unconfirmed_ = 0;  // log window: draws that differed / not yet confirmed
   std::unordered_set<uint64_t> om_drawn_geo_;         // this frame's ID draws (geometry + matrix): drawn once
   std::vector<uint32_t> om_ids_entry_;                // object n (1-based) -> om_cur_[om_ids_entry_[n - 1]]
   // Log window.
@@ -6778,11 +6785,36 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         t(0, 3) = move[0], t(1, 3) = move[1], t(2, 3) = move[2];
         const rr::upscale::Mat4 c = rr::upscale::Multiply(prev, rr::upscale::Multiply(t, inv));
         static const bool screen_probes = REXCVAR_GET(gow2_upscale_object_motion_match) >= 0.0;
-        for (const OmEntry& e : om_cur_)
-          if (e.has_prev && !(e.ambiguous && om_ambiguous_on_) && OmMovesByItself(e, c, rw, rh, screen_probes)) {
-            om_moving_[e.key] = frame_ + 1;
-            ++om_moving_found_;
+        // perf071 (b2397v: with the jitter on, Judgment found ~90 identities a frame "moving" and redrew ~505 draws; with
+        // jitter 0 ~19 and ~241): the jitter changes which objects pass the game's occlusion queries, so objects at the
+        // edge of visibility come and go between frames; one whose own last-frame entry is missing is paired with
+        // ANOTHER piece of the same identity and looks moved - and then stays "moving" (redrawn, with that wrong
+        // piece's motion) for kOmMovingFrames. A self-moving object differs on every frame, so an identity counts as
+        // moving only after --gow2_upscale_object_motion_confirm consecutive frames that each differ (1 = as before).
+        // (Review: "in a row" counts the frames this test runs on - a frame without a known camera move or with a cut
+        // does not break a run; and an identity already moving, under its own key or the matched draw's (the shape rule
+        // carries the status across pixel shaders), stays moving without a new run.)
+        static const uint32_t confirm = uint32_t(std::clamp(REXCVAR_GET(gow2_upscale_object_motion_confirm), 1, 8));
+        ++om_eval_;
+        const auto fresh = [&](uint64_t key) {
+          const auto it = om_moving_.find(key);
+          return it != om_moving_.end() && frame_ + 1 - it->second <= kOmMovingFrames;
+        };
+        for (const OmEntry& e : om_cur_) {
+          if (!e.has_prev || (e.ambiguous && om_ambiguous_on_) || !OmMovesByItself(e, c, rw, rh, screen_probes)) continue;
+          ++om_moving_seen_;
+          OmRun& run = om_moving_run_[e.key];
+          if (run.last != om_eval_) {  // (once per evaluated frame)
+            run.n = run.last + 1 == om_eval_ ? std::min<uint32_t>(run.n + 1, 255) : 1;  // the evaluated frame before?
+            run.last = om_eval_;
           }
+          if (run.n < confirm && !fresh(e.key) && !(e.prev_key && fresh(e.prev_key))) {
+            ++om_moving_unconfirmed_;
+            continue;
+          }
+          om_moving_[e.key] = frame_ + 1;
+          ++om_moving_found_;
+        }
       }
     }
     if (cut || !om_ids_frame_ || om_ids_entry_.empty()) return;
@@ -6860,6 +6892,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (om_moving_.size() > 16384)
       for (auto it = om_moving_.begin(); it != om_moving_.end();)
         it = frame_ + 1 - it->second > 600 ? om_moving_.erase(it) : std::next(it);
+    if (om_moving_run_.size() > 16384)  // perf071: a run older than the last evaluated frame is over anyway
+      for (auto it = om_moving_run_.begin(); it != om_moving_run_.end();)
+        it = om_eval_ - it->second.last > 1 ? om_moving_run_.erase(it) : std::next(it);
   }
 
   // GitHub #323 (upscale::ResizeMode::kPadded): the frame's colour, depth and motion (rw x rh) copied into textures of
@@ -8869,13 +8904,14 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         REXLOG_INFO("gow2_upscaler: object motion: per frame {:.1f} scene draws tracked, {:.1f} matched to last frame "
                     "({:.1f} in order, 0.7.0); per-object motion {:.1f} draws/frame (on {} frames; {:.1f} repeat passes); camera-only: {:.1f} "
                     "static, {:.1f} not matched, table full {}, pipeline not ready {}, other size {}, depth target changed "
-                    "{}, over {} entries {} (ID table {} objects); {} moving identities (found moving {:.1f}/frame); came "
-                    "back to their own carried entry {:.1f}/frame, ambiguous pairings {:.1f}/frame (0.7.1)",
+                    "{}, over {} entries {} (ID table {} objects); {} moving identities (found moving {:.1f}/frame; differed "
+                    "{:.1f}/frame, not yet confirmed {:.1f}/frame - perf071); came back to their own carried entry {:.1f}/frame, "
+                    "ambiguous pairings {:.1f}/frame (0.7.1)",
                     om_tracked_ / f, om_matched_ / f, om_fast_ / f, om_drawn_ / f, om_frames_, om_dedup_ / f, om_static_ / f,
                     (om_tracked_ - om_matched_) / f, om_full_, om_pending_, om_size_miss_, om_key_miss_, kOmMaxEntries,
-                    om_overflow_, kOmMaxObjects, om_moving_.size(), om_moving_found_ / f, om_carried_hits_ / f,
-                    om_ambiguous_ / f);
-        om_carried_hits_ = om_ambiguous_ = 0;
+                    om_overflow_, kOmMaxObjects, om_moving_.size(), om_moving_found_ / f, om_moving_seen_ / f,
+                    om_moving_unconfirmed_ / f, om_carried_hits_ / f, om_ambiguous_ / f);
+        om_moving_seen_ = om_moving_unconfirmed_ = om_carried_hits_ = om_ambiguous_ = 0;
         om_tracked_ = om_matched_ = om_drawn_ = om_dedup_ = om_static_ = om_full_ = om_pending_ = om_overflow_ = 0;
         om_key_miss_ = om_frames_ = om_moving_found_ = om_size_miss_ = om_fast_ = 0;
       }
