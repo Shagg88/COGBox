@@ -12937,6 +12937,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       rcp_state_[i] = 3;
       rcp_waiting_.push_back(i);
     }
+    // r070 (review): an idle slice that only polls for background results (nothing taken in, nothing queued, none
+    // waiting for a free job last time) skips the scan below - nothing it looks at has changed.
+    if (idle && rcp_async_ && !adopted_now && !made && rcp_need_.empty() && !rcp_last_cap_blocked_ &&
+        cache_->LaterOutstanding() != 0 && rcp_n_.queued + rcp_n_.known == done_before && files_in.empty() && opened_in.empty() && in.empty())
+      return true;
     // 3. Records whose shaders are both ready: queued as the start-up backlog is (patch 0058), while fewer than
     // gow2_renderer_recipe_pack_jobs pipeline jobs are in flight (the draws' own jobs go first). A shader the game drew
     // itself counts too; one still missing keeps the record waiting (a later package may bring it).
@@ -13072,6 +13077,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       rcp_waiting_.resize(keep);
       if (backlog) backend_->SetPipelineBacklog(false);
     }
+    rcp_last_cap_blocked_ = cap_blocked != 0;  // r070 (review): for the idle poll's skip above
     if (idle)
       return !rcp_need_.empty() || made || cap_blocked || rcp_n_.queued + rcp_n_.known != done_before ||
              adopted_now || cache_->LaterOutstanding() != 0;  // r070 (review): results still due - poll again (~1 ms,
@@ -13271,6 +13277,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   };
   std::unordered_map<uint64_t, RcpWait> rcp_file_wait_;              // opened by the game, its list not here yet
   bool rcp_current_first_ = false;                                   // #437: --gow2_renderer_recipe_pack_current_first
+  bool rcp_last_cap_blocked_ = false;  // r070: the last scan had ready records waiting for a free job
   bool rcp_async_ = false;   // r070: --gow2_renderer_recipe_translate_async (the pack's shaders on background threads)
   std::unordered_set<uint64_t> rcp_file_marked_;                     // its records are wanted already
   std::vector<uint8_t> rcp_rec_want_;
