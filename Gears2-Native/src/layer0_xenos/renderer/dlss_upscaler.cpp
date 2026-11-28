@@ -21,12 +21,15 @@
 #include "shared_dlls.h"  // shared049: nvngx_dlss.dll from the exe folder or <COGBox>\shared
 
 #include <rex/cvar.h>
+#include "shadow_renderer_cvars.h"  // perf072: gow2_upscale_record_native
 #include <rex/logging/macros.h>
 
 #include <windows.h>
 
+#include <atomic>
 #include <chrono>
 #include <format>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -174,6 +177,40 @@ class DlssUpscaler final : public Upscaler {
 
   bool Evaluate(gpu::Backend& backend, const FrameInputs& in) override {
     if (!feature_ || failed_) return false;
+    // perf072: recorded on the recording thread, in order, without waiting for it (Backend::RecordNative). After a
+    // failed evaluate there (logged once) every later frame takes the waiting path below, which can report failure.
+    static const bool record_native = REXCVAR_GET(gow2_upscale_record_native);
+    if (record_native && !deferred_failed_->load(std::memory_order_relaxed)) {
+      NVSDK_NGX_D3D12_DLSS_Eval_Params e{};
+      e.InJitterOffsetX = in.jitter.x;
+      e.InJitterOffsetY = in.jitter.y;
+      e.InRenderSubrectDimensions = {in.render_width, in.render_height};
+      e.InReset = in.reset ? 1 : 0;
+      e.InMVScaleX = 1.0f;
+      e.InMVScaleY = 1.0f;
+      e.InPreExposure = in.pre_exposure;
+      e.InExposureScale = 1.0f;
+      e.InFrameTimeDeltaInMsec = in.frame_ms;
+      const gpu::TextureHandle tex[4] = {in.color, in.output, in.depth, in.motion};
+      const uint32_t states[4] = {kStateShaderRead, kStateUav, kStateShaderRead, kStateShaderRead};
+      // (feature_ / params_ are released only after a BeginNative or the backend's shutdown, both of which wait for this)
+      if (backend.RecordNative(tex, states, 4,
+                               [e, feature = feature_, params = params_, failed = deferred_failed_](
+                                   void* list, void* const* r) mutable {
+                                 e.Feature.pInColor = static_cast<ID3D12Resource*>(r[0]);
+                                 e.Feature.pInOutput = static_cast<ID3D12Resource*>(r[1]);
+                                 e.pInDepth = static_cast<ID3D12Resource*>(r[2]);
+                                 e.pInMotionVectors = static_cast<ID3D12Resource*>(r[3]);
+                                 const NVSDK_NGX_Result res = NGX_D3D12_EVALUATE_DLSS_EXT(
+                                     static_cast<ID3D12GraphicsCommandList*>(list), feature, params, &e);
+                                 if (!NVSDK_NGX_SUCCEED(res) && !failed->exchange(true))
+                                   REXLOG_WARN("upscale: DLSS evaluate failed ({:08X}); the next frames wait as before",
+                                               uint32_t(res));
+                               })) {
+        ++frames_;
+        return true;
+      }
+    }
     void* dev = nullptr;
     void* list = nullptr;
     if (!backend.BeginNative(&dev, &list)) return false;
@@ -344,6 +381,7 @@ class DlssUpscaler final : public Upscaler {
   }
 
   bool initialised_ = false, failed_ = false, hdr_ = false, eval_error_logged_ = false;
+  std::shared_ptr<std::atomic<bool>> deferred_failed_ = std::make_shared<std::atomic<bool>>(false);  // perf072
   bool dll_logged_ = false;
   bool inverted_ = false;  // notes/80 s.6: the depth input is reversed-Z
   ID3D12Device* device_ = nullptr;

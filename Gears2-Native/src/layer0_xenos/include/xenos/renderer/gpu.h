@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -467,6 +468,7 @@ struct BackendStats {
   uint64_t textures_placed = 0, texture_heaps = 0;  // patch 0017: placed textures created, 64 MB heaps made
   uint64_t vk_targets_made_mutable = 0, vk_views_refused = 0;  // patch 0087 (Vulkan)
   uint64_t depth_decompressions = 0;  // patch 0089 (D3D12, MSAA depth with programmable sample positions)
+  uint64_t native_recorded = 0;       // perf072: RecordNative calls (DLSS / FSR without the recording-thread wait)
   uint64_t vk_dedicated_images = 0, vk_images = 0;  // patch 0097 (Vulkan): images made / in a dedicated allocation
   uint64_t vk_passes = 0, vk_full_barriers = 0;  // patch 0089 (Vulkan): render passes begun, full barriers queued
   uint64_t vk_attachment_layout_changes = 0;     // patch 0100 (Vulkan): attachments moved into an attachment layout
@@ -815,6 +817,16 @@ class Backend {
   // b2399j: the ID3D12Device* alone, at any time after the backend started (no command list, nothing recorded) - for an
   // SDK's start-up that needs only the device (DLSS's NGX, upscaler.h Prewarm). Null on other backends.
   virtual void* NativeDevice() { return nullptr; }
+  // perf072 (DLSS / FSR inside resolves: BeginNative waits for the recording thread to replay everything queued so far,
+  // ~0.5 ms of Judgment's DLSS resolve cost): the same work without that wait. textures[i] are moved to states[i]
+  // (queued barriers, as NativeTexture), then `fn` runs IN ORDER on the recording thread with the real command list and
+  // the textures' native resources (same order), and the backend's bindings are re-applied after it, as EndNative does.
+  // For SDK calls that only record into the list. Whatever fn reads must stay alive until the next BeginNative / submit
+  // (both wait for it). false = not available here (nothing done; use BeginNative). At most 8 textures.
+  virtual bool RecordNative(const TextureHandle* textures, const uint32_t* states, uint32_t count,
+                            std::function<void(void* command_list, void* const* resources)> fn) {
+    (void)textures; (void)states; (void)count; (void)fn; return false;
+  }
   // Notes/83 (frame generation on Vulkan): the same for the Vulkan backend, kept apart so the D3D12-only SDK paths
   // above never see Vulkan objects. BeginNativeVulkan ends any pass and returns the VkDevice and the recording
   // VkCommandBuffer; NativeTextureVulkan moves a texture to `layout` (a VkImageLayout), with the barrier recorded at

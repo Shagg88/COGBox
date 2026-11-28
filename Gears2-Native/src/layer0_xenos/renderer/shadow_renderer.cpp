@@ -7460,6 +7460,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       return;
     }
 #endif
+    // perf072: the copy recorded in order on the recording thread, without waiting for it (Backend::RecordNative)
+    static const bool record_native = REXCVAR_GET(gow2_upscale_record_native);
+    if (record_native && hl_snap_) {
+      const gpu::TextureHandle tex[2] = {c->texture, hl_snap_};
+      const uint32_t states[2] = {D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+      if (backend_->RecordNative(tex, states, 2, [](void* l, void* const* r) {
+            static_cast<ID3D12GraphicsCommandList*>(l)->CopyResource(static_cast<ID3D12Resource*>(r[1]),
+                                                                     static_cast<ID3D12Resource*>(r[0]));
+          })) {
+        ++hl_takes_;
+        return;
+      }
+    }
     if (!hl_snap_ || !backend_->BeginNative(&dev, &list)) {
       ++hl_st_.take_fail;
       hl_taken_ = false;

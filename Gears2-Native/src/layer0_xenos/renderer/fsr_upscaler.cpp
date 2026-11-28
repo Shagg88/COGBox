@@ -28,9 +28,12 @@
 #include "fsr_vulkan.h"  // fsr049: the Vulkan half (its own file: ffx_api_vk.h clashes with ffx_api_dx12.h)
 
 #include <rex/cvar.h>
+#include "shadow_renderer_cvars.h"  // perf072: gow2_upscale_record_native
 #include <rex/logging/macros.h>
 
+#include <atomic>
 #include <format>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -282,6 +285,38 @@ class FsrUpscaler final : public Upscaler {
     d.viewSpaceToMetersFactor = 0.01f;  // Unreal units are centimetres
     d.flags = 0;
     bool ok = false;
+    static const bool record_native = REXCVAR_GET(gow2_upscale_record_native);
+    if (api_ == Api::kD3D12 && record_native && !deferred_failed_->load(std::memory_order_relaxed)) {
+      // perf072: recorded in order on the recording thread, without waiting for it (Backend::RecordNative). A failed
+      // dispatch there is logged once and later frames take the waiting path; a driver fault closes as before.
+      const gpu::TextureHandle tex[4] = {in.color, in.depth, in.motion, in.output};
+      const uint32_t states[4] = {kStateShaderRead, kStateShaderRead, kStateShaderRead, kStateUav};
+      if (backend.RecordNative(tex, states, 4,
+                               [d, dispatch = fn_.Dispatch, context = context_, failed = deferred_failed_](
+                                   void* list, void* const* r) mutable {
+                                 d.commandList = list;
+                                 d.color = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(r[0]),
+                                                                 FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                                 d.depth = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(r[1]),
+                                                                 FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                                 d.motionVectors = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(r[2]),
+                                                                         FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                                 d.output = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(r[3]),
+                                                                  FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+                                 bool faulted = false;
+                                 const ffxReturnCode_t res = GuardedDispatch(dispatch, &context, &d.header, &faulted);
+                                 if (faulted) FsrFatal();
+                                 if (res != FFX_API_RETURN_OK && !failed->exchange(true))
+                                   REXLOG_WARN("upscale: FSR dispatch failed ({}); the next frames wait as before",
+                                               uint32_t(res));
+                               })) {
+        if (!first_logged_) {
+          first_logged_ = true;
+          REXLOG_INFO("upscale: FSR: first frame recorded ({}; on the recording thread)", status_);
+        }
+        return true;
+      }
+    }
     if (api_ == Api::kD3D12) {
       void* dev = nullptr;
       void* list = nullptr;
@@ -354,6 +389,7 @@ class FsrUpscaler final : public Upscaler {
   std::vector<Retired> retired_;   // 0.2.0 (#6): old contexts the GPU may still be using
   ffxContext context_ = nullptr;
   bool failed_ = false, hdr_ = false, infinite_ = false, eval_error_logged_ = false;
+  std::shared_ptr<std::atomic<bool>> deferred_failed_ = std::make_shared<std::atomic<bool>>(false);  // perf072
   bool inverted_ = false;  // notes/80 s.6
   bool versions_logged_ = false, first_logged_ = false;
   uint64_t override_id_ = 0;  // fsr049: --gow2_fsr_version (0 = the SDK's choice)

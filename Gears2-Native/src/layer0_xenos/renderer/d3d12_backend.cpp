@@ -783,6 +783,13 @@ class CommandListProxy {
     }
     pending_.clear();
   }
+  // perf072 (RecordNative): `fn` runs on the recording thread in order with the other calls (at once when not threaded).
+  void Callback(std::function<void(ID3D12GraphicsCommandList*)> fn) {
+    FlushBarriers();
+    if (!threaded_) return fn(real_);
+    Put(kCallback);
+    Pod(new std::function<void(ID3D12GraphicsCommandList*)>(std::move(fn)));  // freed by the replay (Stop drains)
+  }
   void BeginQuery(ID3D12QueryHeap* heap, D3D12_QUERY_TYPE type, UINT index) {
     FlushBarriers();
     if (!threaded_) return real_->BeginQuery(heap, type, index);
@@ -924,7 +931,8 @@ class CommandListProxy {
     kResolveQueryData, kBeginEvent, kEndEvent, kSetDescriptorHeaps, kSetGraphicsRootSignature, kSetGraphicsRootSrv,
     kSetGraphicsRootDescriptorTable, kSetGraphicsRootCbv, kOMSetRenderTargets, kIASetPrimitiveTopology,
     kRSSetViewports, kRSSetScissorRects, kOMSetStencilRef, kOMSetBlendFactor, kSetGraphicsRootUav,
-    kSetSamplePositions, kDecompressDepth  // patch 0089
+    kSetSamplePositions, kDecompressDepth,  // patch 0089
+    kCallback  // perf072: RecordNative
   };
   static constexpr size_t kBlockBytes = 32 << 10;  // handed to the recording thread when full (and at Drain)
 
@@ -1180,6 +1188,12 @@ class CommandListProxy {
           std::memcpy(rgba, r.p, 16);
           r.p += 16;
           l->OMSetBlendFactor(rgba);
+          break;
+        }
+        case kCallback: {
+          auto* fn = r.Pod<std::function<void(ID3D12GraphicsCommandList*)>*>();
+          (*fn)(l);
+          delete fn;
           break;
         }
         default:
@@ -3782,9 +3796,29 @@ class D3D12Backend final : public Backend {
     }
     return t.resource;
   }
+  bool RecordNative(const TextureHandle* textures, const uint32_t* states, uint32_t count,
+                    std::function<void(void*, void* const*)> fn) override {
+    if (native_open_ || count > 8 || !fn || !Recording()) return false;
+    for (uint32_t i = 0; i < count; ++i)
+      if (!ValidTexture(textures[i])) return false;  // (checked before anything is changed)
+    TsCat();
+    std::array<void*, 8> res{};
+    for (uint32_t i = 0; i < count; ++i) {
+      Texture& t = textures_[textures[i]];
+      Transition(t, D3D12_RESOURCE_STATES(states[i]));  // queued: emitted by the proxy just before fn
+      res[i] = t.resource;
+    }
+    proxy_.Callback([fn = std::move(fn), res](ID3D12GraphicsCommandList* l) { fn(l, res.data()); });
+    ++stats_.native_recorded;
+    RestoreAfterNative();
+    return true;
+  }
   void EndNative() override {
     if (!native_open_) return;
     native_open_ = false;
+    RestoreAfterNative();
+  }
+  void RestoreAfterNative() {
     // The SDK may have set its own heaps, root signatures, pipeline, render targets and views: re-apply ours (through the
     // proxy, after the SDK's calls) and mark every recorded binding dirty, as for a new list.
     ID3D12DescriptorHeap* heaps[] = {shader_heap_, Pool().heap};
