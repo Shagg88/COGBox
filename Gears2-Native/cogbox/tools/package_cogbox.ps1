@@ -9,7 +9,12 @@ param(
   [string]$Version = '',
   [string]$Out = '',
   [switch]$WhatIf,
-  [switch]$NoNormalCode   # ignored since 0.6.3 (no "-normal" exes ship any more); still accepted so older job scripts run
+  [switch]$NoNormalCode,  # ignored since 0.6.3 (no "-normal" exes ship any more); still accepted so older job scripts run
+  # 0.7.0 (Shagg 28 Nov): a second download for CPUs without AVX2 - the LAST one (later versions are AVX2 only). -Variant noavx2
+  # packs each game's baseline build (GN_CPU_ARCH=x86-64, its build folder + '-noavx2') as COGBox-<version>-noavx2.7z into
+  # releases\<version>\noavx2\ (its own SHA256SUMS.txt; the AVX2 archive's folder is untouched). The updater only takes
+  # "COGBox-<version>.7z", so it never picks this file; the launcher turns updates off on a CPU without AVX2.
+  [ValidateSet('', 'noavx2')][string]$Variant = ''
 )
 $ErrorActionPreference = 'Stop'
 $docs = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath)))   # ...\COGBox-Project (the project folder)
@@ -55,8 +60,18 @@ if (-not $Version) {
   $m = Select-String -Path (Join-Path $cogbox 'src\app.h') -Pattern '#define COGBOX_VERSION "([0-9.]+)"' | Select-Object -First 1
   if ($m) { $Version = $m.Matches[0].Groups[1].Value } else { $problems += 'no version (src\app.h COGBOX_VERSION)' }
 }
+if ($Variant -eq 'noavx2') { foreach ($p in $ports) { $p.from = "$($p.from)-noavx2" } }
 foreach ($p in $ports) {
   if (-not (Test-Path (Join-Path $p.from $p.exe))) { $problems += "missing port: $($p.from)\$($p.exe)" }
+  else {
+    # the exe's own CPU level text (cpu_check.cpp "gn_cpu_level=" GN_CPU_LEVEL; the launcher's blocked_by_cpu reads it):
+    # the normal archive takes AVX2 (x86-64-v3) exes only, the noavx2 one baseline exes only - an x86-64-v2 / v3 exe would be
+    # refused by the launcher on exactly the CPUs that download it
+    $txt = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Join-Path $p.from $p.exe)))
+    $lv = @([regex]::Matches($txt, 'gn_cpu_level=([0-9A-Za-z-]+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    $wantLv = if ($Variant -eq 'noavx2') { 'x86-64' } else { 'x86-64-v3' }
+    if ($lv.Count -ne 1 -or $lv[0] -ne $wantLv) { $problems += "$($p.from)\$($p.exe) is built for CPU level '$($lv -join ', ')' - this archive needs '$wantLv'" }
+  }
   if (-not (Test-Path (Join-Path $p.from 'D3D12\D3D12Core.dll'))) { $problems += "no D3D12\D3D12Core.dll beside $($p.from)\$($p.exe) (Agility SDK, 0.2.0)" }
   foreach ($f in $needDlls) { if ($p.noShared -and $f -eq 'dxcompiler.dll') { continue }; if (-not (Test-Path (Join-Path $p.from $f))) { $problems += "missing next to $($p.to): $($p.from)\$f" } }
   if (-not @(Get-ChildItem -LiteralPath $p.from -Filter 'rexruntime*.dll' -File -ErrorAction SilentlyContinue).Count) { $problems += "no rexruntime*.dll in $($p.from)" }
@@ -198,8 +213,8 @@ if ($uncovered.Count) {
 }
 if ($problems.Count) { $problems | ForEach-Object { Write-Host "PROBLEM: $_" }; Write-Host 'RESULT: FAIL (nothing written)'; exit 1 }
 
-$name = "COGBox-$Version"
-if (-not $Out) { $Out = Join-Path $docs "releases\$Version" }
+$name = if ($Variant) { "COGBox-$Version-$Variant" } else { "COGBox-$Version" }
+if (-not $Out) { $Out = if ($Variant) { Join-Path $docs "releases\$Version\$Variant" } else { Join-Path $docs "releases\$Version" } }
 $stage = Join-Path (Split-Path -Parent $cogbox) "out\pack\$name"
 Write-Host "Packing $name into $Out"
 # to-do list 25 Nov: refused before anything is written - an existing archive of this version (never overwritten) and no 7-Zip
