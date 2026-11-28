@@ -1270,7 +1270,7 @@ static void option_row(App &a, int g, const gs::Option &o)
                 ImGui::PushID(i);   // translations can make two choices read the same
                 if (ImGui::Selectable(items[i].c_str(), i == idx)) { nv = i; changed = true; }
                 ImGui::PopID();
-                if (!ca.ok) { ImGui::EndDisabled(); if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !ca.why.empty()) ImGui::SetTooltip("%s", a.wine ? tr(ca.why).c_str() : ca.why.c_str()); }
+                if (!ca.ok) { ImGui::EndDisabled(); if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !ca.why.empty()) ImGui::SetTooltip("%s", tr(ca.why).c_str()); }   // #499: translated everywhere (was only under Wine)
                 if (i == idx) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();

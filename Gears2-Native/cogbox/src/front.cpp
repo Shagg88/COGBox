@@ -1063,8 +1063,17 @@ void front_draw(App &a, ImVec2 size)
                 art_download_start();
                 set_message(a, "Getting the box art and backgrounds from the x360db archive on GitHub...", false);
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("Downloads each game's Xbox Marketplace box art and background from the x360db archive on GitHub\n(the one Xenia Manager uses) into the covers folder. To use your own picture (.png / .jpg, e.g. 600x900),\ndrag it onto this window while that game is in front.");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                // #499: the text as the language files hold it (one paragraph), translated, wrapped like the other tips
+                ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(S(460), FLT_MAX));
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(S(440));
+                ImGui::TextUnformatted(tr("Downloads each game's Xbox Marketplace box art and background from the x360db archive on GitHub (the one "
+                                          "Xenia Manager uses) into the covers folder. To use your own picture (.png / .jpg, e.g. 600x900), drag "
+                                          "it onto this window while that game is in front."));
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
         }
         // Shagg 1 Nov: ADD GAME (Back / View) - the carousel has no boxes for games not added yet (same import as a drop)
         if (nLib > 0) {
