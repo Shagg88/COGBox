@@ -1,7 +1,7 @@
 # Gears2-Native build: Visual Studio environment + portable LLVM/CMake, configure, codegen + compile.
 # Usage: tools\build.ps1 [-Config RelWithDebInfo|Release|Debug] [-Jobs N]
 # Measures the time of each phase and the lowest free RAM seen while building (R12: size jobs so nothing swaps).
-param([string]$Config = 'RelWithDebInfo', [int]$Jobs = 0, [switch]$KeepGoing, [switch]$DebugSdk, [switch]$Tu6, [string]$CMakeDefs = '')   # -CMakeDefs 'A=ON B=OFF': extra -D options (kept in the CMake cache)
+param([string]$Config = 'RelWithDebInfo', [int]$Jobs = 0, [switch]$KeepGoing, [switch]$DebugSdk, [switch]$Tu6, [string]$CMakeDefs = '', [string]$Name = '')   # -CMakeDefs 'A=ON B=OFF': extra -D options (kept in the CMake cache)
 $Tu6 = $true   # 0.6.6: Title Update 6 is the only version built (the disc version is gone); -Tu6 is kept so old command lines still work
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -26,9 +26,10 @@ $env:PATH = "$llvmBin;$(Split-Path $cmake);" + $env:PATH
 try { (Get-Process -Id $PID).PriorityClass = 'High' } catch {}
 if ($Jobs -le 0) { $Jobs = (Get-CimInstance Win32_Processor | Measure-Object NumberOfLogicalProcessors -Sum).Sum }
 # -Tu6 (notes/63): the Title Update 6 build - gow2_manifest_tu6.toml, generated\tu6, build\<Config>-tu6.
-$bd = Join-Path $root "build\$Config$(if ($Tu6) { '-tu6' })"
+$bd = Join-Path $root "build\$(if ($Name) { $Name } else { "$Config$(if ($Tu6) { '-tu6' })" })"   # -Name: as Gears 1 / 3 / J (0.7.0 noavx2: Release-tu6-noavx2)
 $genDir = Join-Path $root $(if ($Tu6) { 'generated\tu6' } else { 'generated\default' })
-$logSfx = if ($Tu6) { '-tu6' } else { '' }   # out\codegen-tu6.log / build-tu6.log keep the base logs
+$logSfx = if ($Name) { "-$Name" } elseif ($Tu6) { '-tu6' } else { '' }   # (review: -Name keeps its own logs)
+# (without -Name) out\codegen-tu6.log / build-tu6.log keep the base logs
 Write-Host "BUILD sdk=$(Split-Path $sdk -Leaf) config=$Config game=$(if ($Tu6) { 'tu6' } else { 'base' }) jobs=$Jobs | clang $(& "$llvmBin\clang++.exe" --version | Select-Object -First 1) | MSVC $env:VCToolsVersion"
 
 # Free-RAM sampler (every 3 s) for the whole build.

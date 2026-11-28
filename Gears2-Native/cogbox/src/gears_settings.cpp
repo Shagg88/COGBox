@@ -3172,7 +3172,10 @@ bool blocked_by_cpu(Game g, const Environment& env, std::string* message) {   //
         *message = std::string("This build of ") + k_gameNames[static_cast<int>(g)] + " needs a CPU with AVX2 (Intel Haswell / AMD "
                    "Ryzen, about 2013 and newer), and this PC's CPU does not report it.\n\n" +
                    std::string(env.mac ? "On a Mac this needs macOS 15 (Sequoia) or newer, whose Rosetta runs AVX2, and an up-to-date CrossOver."
-                                       : "If this is a virtual machine, turn on passing the host CPU's features through to it.");
+                                       : "If this is a virtual machine, turn on passing the host CPU's features through to it.") +
+                   // 0.7.0 (review): where the build for such a CPU is
+                   "\n\nCOGBox 0.7.0 also comes as COGBox-0.7.0-noavx2.7z on COGBox's Releases page, for CPUs without AVX2 "
+                   "(the last version for them).";
     return true;
 }
 

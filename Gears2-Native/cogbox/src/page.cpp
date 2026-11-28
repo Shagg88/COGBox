@@ -1900,7 +1900,8 @@ static void about_tab(App &a, int g)
             ImGui::SameLine();
             if (small_button("Release page")) shell_open(update_page());
         }
-    } else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates is off.");
+    } else if (!a.hasAvx2) lamp_line(0, "COGBox " COGBOX_VERSION " - updates are off on this PC (its CPU has no AVX2; newer versions need it).");   // 0.7.0 (review)
+    else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates is off.");
     else lamp_line(update_checked() ? 1 : 0, update_checked() ? "COGBox " COGBOX_VERSION " - the latest (or the update server couldn't be reached)." : "COGBox " COGBOX_VERSION " - checking for updates...");
     // to-do list 25 Nov (Discord, first step): the community link the README has, in one place (no account, no SDK)
     if (small_button("Discord community")) shell_open("https://discord.gg/Y6qGbzBKQZ");

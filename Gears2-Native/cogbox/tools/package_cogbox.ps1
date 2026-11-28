@@ -67,7 +67,7 @@ foreach ($p in $ports) {
     # the exe's own CPU level text (cpu_check.cpp "gn_cpu_level=" GN_CPU_LEVEL; the launcher's blocked_by_cpu reads it):
     # the normal archive takes AVX2 (x86-64-v3) exes only, the noavx2 one baseline exes only - an x86-64-v2 / v3 exe would be
     # refused by the launcher on exactly the CPUs that download it
-    $txt = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Join-Path $p.from $p.exe)))
+    $txt = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Join-Path $p.from $p.exe)))
     $lv = @([regex]::Matches($txt, 'gn_cpu_level=([0-9A-Za-z-]+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
     $wantLv = if ($Variant -eq 'noavx2') { 'x86-64' } else { 'x86-64-v3' }
     if ($lv.Count -ne 1 -or $lv[0] -ne $wantLv) { $problems += "$($p.from)\$($p.exe) is built for CPU level '$($lv -join ', ')' - this archive needs '$wantLv'" }
@@ -189,7 +189,7 @@ foreach ($relDir in @(Get-ChildItem -LiteralPath $relRoot -Directory -ErrorActio
     } catch { $unread += "$($arc.FullName) ($($_.Exception.Message))" }
   }
   # 0.6.2 on: releases are .7z only - their SHA256SUMS.txt is read with 7-Zip (the copy beside each is read above too)
-  foreach ($arc in @(Get-ChildItem -LiteralPath $relDir.FullName -File | Where-Object { $_.Name -match '^COGBox-[0-9.]+\.7z(\.old-\d+|\.\d+)?$' })) {
+  foreach ($arc in @(Get-ChildItem -LiteralPath $relDir.FullName -File | Where-Object { $_.Name -match '^COGBox-[0-9.]+(-noavx2)?\.7z(\.old-\d+|\.\d+)?$' })) {
     if (-not $sevenZip) { $unread += "$($arc.FullName) (no 7z.exe)"; continue }
     $txt = (& $sevenZip e -so -bd $arc.FullName 'SHA256SUMS.txt' 2>$null) -join "`n"
     if ($LASTEXITCODE -eq 0 -and $txt) { Add-PastSums $txt $arc.FullName; $pastLists++ } else { $unread += "$($arc.FullName) (no SHA256SUMS.txt inside)" }

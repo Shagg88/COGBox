@@ -144,6 +144,7 @@ struct App {
     bool playWasMax = false;          // job 526: the window as it was when Play was pressed, put back afterwards
     bool wine = false;                // job 523: running under Wine / Proton (Linux, Steam Deck)
     bool setupFolderChecked = false;  // 0.6.1: the unpack-folder check (main.cpp startup_notices) ran this start
+    bool avx2Checked = false;         // 0.7.0: the "no AVX2" start-up notice (main.cpp startup_notices) ran this start
     bool adminChecked = false;        // 0.6.1: the "running as administrator - drag and drop is off" check ran this start
     bool mac = false;                 // job 643: ... on a Mac (CrossOver)
     proton::Info proton;              // proton049: Proton / SteamOS / Steam Deck details (all empty on Windows)
