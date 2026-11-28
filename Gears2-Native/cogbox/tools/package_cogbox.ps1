@@ -94,7 +94,8 @@ else {
 # 0.2.2 (Shagg: developer tools never ship): no profiler, debug runtime, symbols or test program in any port folder, and
 # no shipped program may load Tracy (TracyClient*.dll opens a network port; antivirus flags it, GitHub #24).
 # 0.6.6: Intel's upscaler and frame generation are dropped - their DLLs (the first three names) left in an old build folder must not ship
-$deny = '^(libxess\.dll|libxess_fg\.dll|libxell\.dll|TracyClient.*\.dll|rexruntimerd\.dll|rexgpu-.*rd\.dll|.*\.pdb|.*\.ilk|.*\.exp|.*\.lib|gn_tests\.exe|.*\.pre.*|.*\.old-.*|.*\.bak)$'
+# 28 Nov (review): never a dxgi.dll beside a game (the MFG Unlocker's - Shagg's rule; Windows has its own)
+$deny = '^(dxgi\.dll|libxess\.dll|libxess_fg\.dll|libxell\.dll|TracyClient.*\.dll|rexruntimerd\.dll|rexgpu-.*rd\.dll|.*\.pdb|.*\.ilk|.*\.exp|.*\.lib|gn_tests\.exe|.*\.pre.*|.*\.old-.*|.*\.bak)$'
 foreach ($p in $ports) {
   if (-not (Test-Path $p.from)) { continue }
   foreach ($f in @(Get-ChildItem -LiteralPath $p.from -File -Filter *.dll -ErrorAction SilentlyContinue)) {

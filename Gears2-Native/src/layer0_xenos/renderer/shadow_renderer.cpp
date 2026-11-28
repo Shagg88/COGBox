@@ -2464,7 +2464,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     TexturePreloadItem item{header, base, XenosSwapCount(), {}};
     const uint8_t* p = memory_->TranslateVirtual<const uint8_t*>(header + 4);   // dword 1 of every candidate offset
     if (!p) return;
-    for (uint32_t k = 0; k < kTpOffsets; ++k) {
+    // (review) the header is ~0x34 bytes and this reads to +0x44: never past the header's own 4 KB page (a dword not
+    // read stays 0 and simply never matches)
+    const uint32_t in_page = (0x1000u - ((header + 4) & 0xFFFu)) / 4;
+    for (uint32_t k = 0; k < std::min(kTpOffsets, in_page); ++k) {
       uint32_t v;
       std::memcpy(&v, p + 4 * k, 4);
       item.old1[k] = std::byteswap(v);
