@@ -329,7 +329,7 @@ struct BackendOptions {
   int backlog_play_workers = -1;
   // 0.7.1 ("Building shaders" sat at ~64 for ~30 s at half the frame rate): chapter recipe pack jobs being built at once
   // while the game is played (0 = no limit, as 0.7.0); they run at the backlog priority. A draw's own job is never held.
-  int recipe_play_workers = 2;
+  int recipe_play_workers = 0;   // b2398p2: off by default (0 = 0.7.0)
   // 0.7.1: Windows priority of a recipe pack job: -3 auto (the backlog priority while recipe_play_workers limits them, else
   // the worker's own), -2 lowest, -1 below normal, 0 normal.
   int recipe_thread_priority = -3;

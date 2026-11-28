@@ -63,12 +63,13 @@ REXCVAR_DEFINE_INT32(gow2_renderer_recipe_priority, -3, "Gears2",
                      "0.7.1: Windows priority of the pipeline workers while they build chapter recipe pack pipelines: -3 "
                      "auto (below normal while gow2_renderer_recipe_play_workers limits them, else the workers' own), -2 "
                      "lowest, -1 below normal, 0 normal (0.7.0). A pipeline a draw needs is never a recipe job");
-REXCVAR_DEFINE_INT32(gow2_renderer_recipe_play_workers, 2, "Gears2",
+REXCVAR_DEFINE_INT32(gow2_renderer_recipe_play_workers, 0, "Gears2",
                      "0.7.1 (Gears 3 / Judgment: 'Building shaders' near 64 for ~30 s at about half the frame rate): at most "
                      "this many chapter recipe pack pipelines are built at once while the game is being played, at the "
                      "start-up backlog priority (they were taken like a draw's own request: every worker, normal priority). "
                      "A pipeline a draw is waiting for is never held back; in menus, loading and pause all workers take "
-                     "them. 0 = no limit (0.7.0)");
+                     "them. 0 = no limit (0.7.0, the default: b2398p2, Gears 3 from a cold cache, 2 = up to 591 draws skipped and 12.9 ms "
+                     "frames while the pack drained for longer; neither option was reliably better than 0.7.0)");
 REXCVAR_DEFINE_INT32(gow2_renderer_backlog_play_workers, -1, "Gears2",
                      "0.6.3: the most pipeline workers on start-up backlog pipelines at once while the game is being "
                      "played (frames of 64+ draws); loading screens, menus and videos keep every worker, and pipelines a "
