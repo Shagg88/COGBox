@@ -1663,6 +1663,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // queued queries once (a batch, never one GPU wait per query) and lands what it can; true = some still out.
   bool StrictQueries() const { return queries_mode_ == QueriesMode::kStrict; }
   void* IdleGpuEvent() {
+    // perf072 (Proton / Wine): --gow2_renderer_query_wake_event=false - the idle loop polls the answers every ~1 ms
+    // instead of sleeping on the GPU's completion event (a Win32 event the D3D12 fence / Vulkan timeline signals; under
+    // vkd3d-proton that bridge is untested here, and a missed signal would leave answers up to the 100 ms timeout late)
+    static const bool wake_event = REXCVAR_GET(gow2_renderer_query_wake_event);
+    if (!wake_event) return nullptr;
     return StrictQueries() && !occ_pending_.empty()
         ? backend_->OcclusionCompletionEvent(occ_pending_.front().handle) : nullptr;
   }

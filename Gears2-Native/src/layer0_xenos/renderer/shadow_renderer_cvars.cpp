@@ -411,6 +411,10 @@ REXCVAR_DEFINE_STRING(gow2_renderer_vulkan_pass_barriers, "when_needed", "Gears2
                       "jobs 423-424: 110 pass breaks between draws take 0.35 ms on Vulkan, 0.05 on D3D12) = as "
                       "when_needed, but when the only conflict is that the pass's attachments were drawn to since, a "
                       "barrier between attachment writes and attachment reads / writes only, not a full one");
+REXCVAR_DEFINE_BOOL(gow2_renderer_query_wake_event, true, "Gears2",
+                    "Strict queries: the renderer's idle loop sleeps on the GPU's completion event while answers are out "
+                    "(woken the moment one lands). false = it polls them every ~1 ms instead (the launcher sets it under "
+                    "Wine / Proton, where that event bridge is not tested)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_const_dirty_span, true, "Gears2",
                     "Upload049 (D3D12 and Vulkan): a changed constant block of the same size updates only the span "
                     "of its CPU shadow between the first and last changed 16-byte rows (was the whole block). The "

@@ -451,7 +451,7 @@ std::vector<Option> make_options(Game g) {
     add(make("FilmGrain", "Film grain", Tab::Graphics, Kind::Bool, PG, 1,
              "Judgment's film grain noise over the picture. Off: a clean picture.", 0), "filmgrain");
     // GitHub #102 (Shagg): no Lens flares option any more - the launcher decides per game at launch (below): on where the
-    // game's occlusion queries are answered (Real occlusion, DirectX 12, not under Wine / Proton), off where they can't
+    // game's occlusion queries are answered (Real occlusion; under Wine / Proton too since perf072), off where they can't
     // be, since every flare would show through the scenery there.
     // Notes/80 (Gears2-Native): XeGTAO screen-space ambient occlusion in place of the game's own (Gears 2), or added
     // where a level has none (Gears 3 s.9: opt-in there, default "Game's own").
@@ -2414,9 +2414,14 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // hidden as DirectX 12. Only with an exe that has them (told by an option new in 0.6.1), and not under Wine /
     // Proton, where it is not tested yet.
     const bool vkQueries = s.i("Api") != 0 && runs_vulkan(s, env) && cap_exe(env, "gow2_renderer_resolve_readback_max_kb");
-    const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && !env.wine && g != Game::Gears1 &&
+    // perf072 (Shagg 27 Nov: "make the fix"): also under Wine / Proton (not a Mac: CrossOver's D3DMetal is untested) with
+    // an exe that can poll the answers instead of waiting on the completion event - without strict queries the games
+    // draw ~3x as much there (Gears 2 ~4,630 vs ~1,365 draws a frame). The poll needs no Win32-event bridge.
+    const bool wineQueries = env.wine && !env.mac && cap_exe(env, "gow2_renderer_query_wake_event");
+    const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && (!env.wine || wineQueries) && g != Game::Gears1 &&
                                (g != Game::Gears2 || cap_exe(env, "gow2_renderer_queries"));
     if (realOcclusion) a.push_back("--gow2_renderer_queries=strict");
+    if (realOcclusion && env.wine) a.push_back("--gow2_renderer_query_wake_event=false");
     // 0.6.6 speed set (Shagg 20 Nov: "all four gears games need to have the same speed up gears 2 has"): the speed
     // study's renderer switches, which took Gears 2 chapter 9 at 1440p from about 8 ms a frame to about 5 (jobs 2146 /
     // 2161: 5.04 / 4.96 ms). Since 0.6.6 they are also the renderer's own defaults; passing them keeps an exe built
@@ -2530,7 +2535,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         }
         if (avail("FilmGrain") && !s.b("FilmGrain")) a.push_back("--gowj_no_film_grain=true");
         // GitHub #102: lens flares are not a player setting. Flares are hidden behind walls only by the game's occlusion
-        // queries, which only Real occlusion answers (DirectX 12, not under Wine / Proton); without them every flare shows
+        // queries, which only Real occlusion answers (also under Wine / Proton since perf072); without them every flare shows
         // through the scenery, so they are off for that launch. Gears 1's engine has no lens-flare switch.
         if (!isG1) {
             const bool occlusion = realOcclusion;   // to-do 23: the fixed per-game value above

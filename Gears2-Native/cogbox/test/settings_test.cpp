@@ -406,6 +406,29 @@ int summary() {
             std::cout << "FAIL languages not on the copy (" << (miss ? "missing" : "present") << ")\n"; ++fails;
         }
     }
+    {   // perf072: Real occlusion under Wine / Proton too (not a Mac), with the answers polled; never in Gears 1; an exe
+        // without the poll switch keeps it off under Wine
+        for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
+            for (int wine = 0; wine <= 1; ++wine)
+                for (int mac = 0; mac <= wine; ++mac)
+                    for (int poll = 0; poll <= 1; ++poll) {
+                        Environment e; e.update_ready = true; e.wine = wine != 0; e.mac = mac != 0;
+                        e.cap.exe_has = [poll](const std::string& n) { return poll || n != "gow2_renderer_query_wake_event"; };
+                        e.cap.runtime_has = [](const std::string&) { return true; };
+                        e.cap.file_next_to_exe = e.cap.runtime_has;
+                        Store st; Settings s = st.view(g, e);
+                        const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
+                        auto has = [&](const std::string& v) { for (const std::string& x : a) if (x == v) return true; return false; };
+                        const bool want = g != Game::Gears1 && (!wine || (!mac && poll));
+                        const bool strict = has("--gow2_renderer_queries=strict");
+                        const bool polled = has("--gow2_renderer_query_wake_event=false");
+                        if (strict != want || polled != (want && wine)) {
+                            std::cout << "FAIL real occlusion under Wine (game " << int(g) << ", wine " << wine << ", mac " << mac
+                                      << ", poll " << poll << "): strict " << strict << ", polled " << polled << "\n";
+                            ++fails;
+                        }
+                    }
+    }
     {   // job b2397d: Dynamic shadows Off - the games' own [SystemSettings] key in Gears 2 / 3 / Judgment (Gears 3 also
         // the patch), not offered in Gears 1
         for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment }) {
