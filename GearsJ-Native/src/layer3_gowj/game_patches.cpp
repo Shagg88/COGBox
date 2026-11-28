@@ -104,6 +104,13 @@ void GowjInstallFilmGrainSwitch(rex::Runtime* runtime) {
 //  - pixel shader 82995CF8: at 82995E58 `bl 82BE2F60` (XDK pixel-shader header init), r4 = the microcode, r27 = its size.
 void GowjShaderCreatedVertex(PPCRegister& r4, PPCRegister& r28) { XenosGuestShaderCreated(true, r4.u32, r28.u32); }
 void GowjShaderCreatedPixel(PPCRegister& r4, PPCRegister& r27) { XenosGuestShaderCreated(false, r4.u32, r27.u32); }
+// Parity (Gears 2's WatchXGOffsetBaseTextureAddress, 28 Nov, job b2398t): the XDK's XGOffsetBaseTextureAddress(header r3,
+// base r4, mip r5) - sub_82BF72E0, the only function in the generated code with Gears 2's sub_829BAD88 sequence (24 of 26
+// instructions the same, two loads ordered differently) - hands each texture's memory to the renderer's texture pre-load.
+// A no-op unless --gow2_renderer_texture_preload is on (off by default); the renderer checks the header layout.
+void GowjWatchXGOffsetBaseTextureAddress(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
+  XenosGuestTextureAddressed(r3.u32, r4.u32, r5.u32);
+}
 
 void GowjNoFilmGrain(PPCRegister& f0) {   // before `stfs f0,316(r31)` at 0x8243CF68
   if (g_no_film_grain.load(std::memory_order_relaxed)) f0.f64 = 0.0;

@@ -105,6 +105,13 @@ REXCVAR_DEFINE_BOOL(gow3_patch_show_fps, false, "Gears3", "Turn on the engine's 
 //  - pixel shader 829751C0: at 82975320 `bl 82B05DC8` (XDK pixel-shader header init), r4 = the microcode, r27 = its size.
 void Gow3ShaderCreatedVertex(PPCRegister& r4, PPCRegister& r28) { XenosGuestShaderCreated(true, r4.u32, r28.u32); }
 void Gow3ShaderCreatedPixel(PPCRegister& r4, PPCRegister& r27) { XenosGuestShaderCreated(false, r4.u32, r27.u32); }
+// Parity (Gears 2's WatchXGOffsetBaseTextureAddress, 28 Nov, job b2398t): the XDK's XGOffsetBaseTextureAddress(header r3,
+// base r4, mip r5) - TU6 sub_82B1CCA0, the only function in the generated code with Gears 2's sub_829BAD88 sequence (24 of
+// 26 instructions the same, two loads ordered differently) - hands each texture's memory to the renderer's texture
+// pre-load. A no-op unless --gow2_renderer_texture_preload is on (off by default); the renderer checks the header layout.
+void Gow3WatchXGOffsetBaseTextureAddress(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
+  XenosGuestTextureAddressed(r3.u32, r4.u32, r5.u32);
+}
 
 void Gow3PatchAniso16(PPCRegister& r5) {
   if (!REXCVAR_GET(gow3_patch_aniso16)) return;

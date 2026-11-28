@@ -381,6 +381,11 @@ name = "Gow3ScopeSplitParams"
 registers = ["r3", "r4", "f1"]
 
 [[entrypoint.midasm_hook]]
+address = 0x82B1CCA0  # `mflr r12`, first instruction of XGOffsetBaseTextureAddress (TU6; b2398t: G2 829BAD88's sequence)
+name = "Gow3WatchXGOffsetBaseTextureAddress"
+registers = ["r3", "r4", "r5"]
+
+[[entrypoint.midasm_hook]]
 address = 0x82975134  # patch 0066: `bl 82B060B0` in the vertex-shader constructor 82974FD8 (TU6)
 name = "Gow3ShaderCreatedVertex"
 registers = ["r4", "r28"]

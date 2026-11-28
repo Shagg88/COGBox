@@ -404,6 +404,11 @@ name = "GowjCanvasMaterialTileFit"
 registers = ["f1", "f3", "f4", "f5", "f6", "f7", "f8", "r3"]
 
 [[entrypoint.midasm_hook]]
+address = 0x82BF72E0  # `mflr r12`, first instruction of XGOffsetBaseTextureAddress (b2398t: G2 829BAD88's sequence)
+name = "GowjWatchXGOffsetBaseTextureAddress"
+registers = ["r3", "r4", "r5"]
+
+[[entrypoint.midasm_hook]]
 address = 0x82995C6C  # patch 0066: `bl 82BE3158` in the vertex-shader constructor 82995B10
 name = "GowjShaderCreatedVertex"
 registers = ["r4", "r28"]
