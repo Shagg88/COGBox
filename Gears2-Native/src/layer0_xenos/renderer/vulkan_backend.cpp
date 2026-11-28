@@ -581,6 +581,10 @@ class VulkanBackend final : public Backend {
     if (rec_) rec_->SetDirect(false, vkrec::kWhyNative);  // the barrier went in directly; encode again from here
   }
   uint64_t native_recorded_ = 0;  // perf072: RecordNativeVulkan calls
+  // perf072 review rule: the renderer waits here before dropping an upscaler whose SDK objects queued work may use
+  void WaitNativeRecorded() override {
+    if (rec_) rec_->Drain(vkrec::kWhyNative);
+  }
   // The SDK changed our bound pipeline / sets: a full memory barrier after its work, every binding dirty.
   void AfterNativeVulkan() {
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
