@@ -18,6 +18,13 @@ cr_as_local = true
 # 0.4.9 (cg049, plan-049-perf item 7): r14-r31 / f14-f31 / v in host locals. docs/scan-049-codegen-safety.md: statically
 # safe, exclusion list empty (no guest unwind/exception resume in this runtime; setjmp/longjmp already non-functional).
 non_volatile_as_local = true
+# perf072 (Gears 2 jobs 2175 / 2176: ctr, xer, reserved and non_argument in host locals, with tools/localize_fix.py run
+# after codegen by the shared cmake/rexglue.cmake - 4.92 -> 4.83 ms a frame in chapter 9, ~2%, clean): on in all four games.
+# The game thread is what limits Gears 1 / 2 / 3. Needs a boot + chapter sweep of each game before it ships.
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+non_argument_as_local = true
 
 [entrypoint.functions]
 # Job 670 codegen: "UnresolvedCall ... b <target> - target not in any function" (branches used as tail calls into code

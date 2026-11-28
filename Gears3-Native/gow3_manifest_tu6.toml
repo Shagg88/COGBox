@@ -22,6 +22,16 @@ includes = []
 # 0.4.9 (cg049, plan-049-perf item 1; docs/scan-049-codegen-safety.md section 5: statically safe, no G3 code reads ctx.cr):
 # CR fields in host locals, as Gears 1, Gears 2 and Judgment already ship (Gears 2 job 223: -10% game-thread frame time).
 cr_as_local = true
+# perf072: r14-r31 / f14-f31 / v in host locals, as Gears 1, Gears 2 and Judgment ship since 0.4.9 (Gears 2 job 233: -4 to
+# -5%). Gears 3's own hooks read only argument registers from the context (r3-r10; midasm hooks get theirs passed).
+non_volatile_as_local = true
+# perf072 (Gears 2 jobs 2175 / 2176: ctr, xer, reserved and non_argument in host locals, with tools/localize_fix.py run
+# after codegen by the shared cmake/rexglue.cmake - 4.92 -> 4.83 ms a frame in chapter 9, ~2%, clean): on in all four games.
+# The game thread is what limits Gears 1 / 2 / 3. Needs a boot + chapter sweep of each game before it ships.
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+non_argument_as_local = true
 
 [entrypoint.functions]
 # TU6 codegen without hints (2026-10-24): "UnresolvedCall 0x82DE11F0 from 0x82DE5DDC" and "0x82DCB448 from 0x82DCB5B4"

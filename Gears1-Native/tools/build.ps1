@@ -46,6 +46,13 @@ if ($genOk) {
   $errs | Select-Object -First 60 | ForEach-Object { Write-Host "  ERR $($_.Line)" }
   if (-not $ok) { $out | Select-Object -Last 15 | ForEach-Object { Write-Host "  | $_" } }
 }
+# perf072: with non_argument_as_local in the manifest the compiled code must be the localize_fix'd code (the shared
+# cmake\rexglue.cmake runs tools\localize_fix.py inside the codegen step; Gears 2 job 2172 crashed at start without it).
+if ($ok -and (Select-String -LiteralPath (Join-Path $G1Root 'gow1_manifest.toml') -Pattern '^\s*non_argument_as_local\s*=\s*true' -Quiet)) {
+  $marks = (Get-ChildItem (Join-Path $G1Root 'generated\default') -Filter '*.cpp' | Select-String -Pattern 'LOCALIZE_FIX' -SimpleMatch | Measure-Object).Count
+  Write-Host "  localize_fix marks in the generated code: $marks"
+  if ($marks -lt 100) { $ok = $false; Write-Host '  ERR the generated code has no LOCALIZE_FIX marks - the compiled code is not the fixed code' }
+}
 $exe = Join-Path $bd 'gow1.exe'
 Write-Host ("BUILD RESULT ok={0} | configure {1} s, codegen {2} s, compile {3} s | exe {4}" -f $ok, $tc, $tg, $tb, $(if (Test-Path $exe) { "{0} ({1:N0} MB)" -f $exe, ((Get-Item $exe).Length/1MB) } else { 'missing' }))
 & $Sccache --show-stats 2>&1 | Select-String 'Compile requests executed|Cache hits  |Cache misses  ' | ForEach-Object { Write-Host "  sccache: $($_.Line.Trim())" }

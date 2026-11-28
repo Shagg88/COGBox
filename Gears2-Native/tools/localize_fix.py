@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # From santiquiroz/gears-of-war-2-pc-port (tools/localize_fix.py, commit 00e3085), BSD 3-Clause, unmodified below this
-# header. Copyright (c) 2026, Santiago Quiroz Upegui and the gow2-recomp contributors - the licence text is in
-# tools/localize_fix.LICENSE.txt and THIRD_PARTY_NOTICES.md. A build-time tool: it is not part of any release.
+# header except for one marked change (perf072: save_helpers finds <game>_init.cpp, not only gow2_init.cpp, so Gears 1 / 3 /
+# Judgment get their __save*/__rest* helpers too). Copyright (c) 2026, Santiago Quiroz Upegui and the gow2-recomp
+# contributors - the licence text is in tools/localize_fix.LICENSE.txt and THIRD_PARTY_NOTICES.md. A build-time tool: it
+# is not part of any release.
 # Run by tools/build.ps1 after code generation when the manifest sets non_argument_as_local = true.
 # Post-codegen pass for the *_as_local codegen options. A register codegen made a C++ local is
 # private to each function, but guest code shares registers across calls: CRT funclets take the
@@ -394,6 +396,10 @@ def helper_regs(kind, n):
 
 def save_helpers(gen_dir):
     path = gen_dir / "gow2_init.cpp"
+    if not path.exists():  # COGBox perf072 change: the other games' <project>_init.cpp
+        found = sorted(gen_dir.glob("*_init.cpp"))
+        if found:
+            path = found[0]
     text = path.read_text(errors="replace") if path.exists() else ""
     return {a.lower(): helper_regs(kind, int(n)) for a, kind, n in SAVE_HELPER.findall(text)}
 
