@@ -448,9 +448,9 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_destroy_no_drain, false, "Gears2",
                     "then. Its other views and the resource were never read by the replay (fence-deferred as before). "
                     "false = as 0.7.0 (wait)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_reserve_upload, true, "Gears2",
-                    "r070 (87e3d8a7 / 1a1d4db2, D3D12 and Vulkan): before a draw's first upload, room for its worst case "
-                    "(8 MB) is made in the upload ring - older lists waited for, the open list sent only when it alone "
-                    "holds the space - so a full ring never forces a submit in the middle of a draw's uploads (its vertex "
+                    "r070 (87e3d8a7 / 1a1d4db2, D3D12 and Vulkan): before a draw's first upload, room for up to 8 MB (a "
+                    "quarter of a small ring) is made in the upload ring - older lists waited for, the open list sent only "
+                    "when it alone holds the space - so a full ring does not force a submit in the middle of a draw's uploads (its vertex "
                     "data / kept indices would sit in reused space). A test switch (28 Nov review): false = as 0.7.0");
 REXCVAR_DEFINE_BOOL(gow2_renderer_sampler_frame_heaps, true, "Gears2",
                     "perf071 (D3D12; b2397v Judgment wrote ~160-205 sampler tables a frame standing still): a sampler table "

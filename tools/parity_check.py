@@ -144,9 +144,11 @@ def game_defaults(root):
     """Review 28 Nov: every game_default() switch in the four app.h files, and the ones docs/parity.md's per-game
     defaults table does not list (a new one must be reviewed there)."""
     apps = {"G1": "Gears1-Native/src/layer3_gow1/gow1_app.h", "G2": "Gears2-Native/src/layer3_gow2/gow2_app.h",
-            "G3": "Gears3-Native/src/layer3_gow3/gow3_app.h", "J": "GearsJ-Native/src/layer3_gowj/gowj_app.h"}
+            "G3": "Gears3-Native/src/layer3_gow3/gow3_app.h", "J": "GearsJ-Native/src/layer3_gowj/gowj_app.h",
+            "G1 ": "Gears1-Native/src/layer3_gow1/game_patches.cpp"}   # (review) Gears 1's second game_default lambda
     keys = {}
     for g, rel in apps.items():
+        g = g.strip()
         with open(os.path.join(root, rel), encoding="utf-8") as f:
             for k, v in re.findall(r'game_default\("([^"]*)",\s*"([^"]*)"\)', f.read()):
                 keys.setdefault(k, {})[g] = v

@@ -2460,14 +2460,15 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
  public:
   void OnGuestTextureAddressed(uint32_t header, uint32_t base, uint32_t mip) {  // the game's loading thread
     (void)mip;
-    if (!texture_preload_on_ || tp_off_.load(std::memory_order_relaxed) || !header || !base) return;
+    if (!texture_preload_on_ || tp_off_.load(std::memory_order_relaxed) || !header || !(base & ~0xFFFu)) return;  // (review) a base under 4 KB tells nothing apart
     TexturePreloadItem item{header, base, XenosSwapCount(), {}};
     const uint8_t* p = memory_->TranslateVirtual<const uint8_t*>(header + 4);   // dword 1 of every candidate offset
     if (!p) return;
-    // (review) the header is ~0x34 bytes and this reads to +0x44: never past the header's own 4 KB page (a dword not
-    // read stays 0 and simply never matches)
+    // (review) the header is ~0x34 bytes and this reads to +0x44: never past the header's own 4 KB page (an offset
+    // whose dword is not read is not checked either - TpRead keeps to the same page)
     const uint32_t in_page = (0x1000u - ((header + 4) & 0xFFFu)) / 4;
-    for (uint32_t k = 0; k < std::min(kTpOffsets, in_page); ++k) {
+    item.read = std::min(kTpOffsets, in_page);
+    for (uint32_t k = 0; k < item.read; ++k) {
       uint32_t v;
       std::memcpy(&v, p + 4 * k, 4);
       item.old1[k] = std::byteswap(v);
@@ -2483,8 +2484,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     uint32_t header = 0, base = 0;
     uint64_t swap = 0;
     std::array<uint32_t, kTpOffsets> old1{};  // at the hook (function entry): dword 1 (the base) of each offset
+    uint32_t read = 0;                         // how many of them were read (the rest lie past the header's page)
   };
   bool TpRead(uint32_t header, uint32_t offset, uint32_t tf[6]) const {
+    if (((header + offset) & 0xFFFu) + 24u > 0x1000u) return false;  // (review) never into the next page
     const uint8_t* p = memory_->TranslateVirtual<const uint8_t*>(header + offset);
     if (!p) return false;
     for (int i = 0; i < 6; ++i) {
@@ -2521,7 +2524,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       ++used;
       if (tp_offset_ == kTpLearning) {  // the once-only layout check
         for (uint32_t k = 0; k < kTpOffsets; ++k)
-          if (TpRead(it.header, k * 4, tf) && TpMatches(tf, it.base, it.old1[k])) ++tp_votes_[k];
+          if (k < it.read && TpRead(it.header, k * 4, tf) && TpMatches(tf, it.base, it.old1[k])) ++tp_votes_[k];
         if (++tp_checked_ >= 64) {
           const uint32_t best = uint32_t(std::max_element(tp_votes_.begin(), tp_votes_.end()) - tp_votes_.begin());
           const bool ok = tp_votes_[best] * 4 >= tp_checked_ * 3;
@@ -2537,7 +2540,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         }
         continue;  // the learning headers are not pre-loaded (their draws load them as before)
       }
-      if (!TpRead(it.header, tp_offset_, tf)) continue;
+      if (tp_offset_ / 4 >= it.read || !TpRead(it.header, tp_offset_, tf)) continue;
       if (!TpMatches(tf, it.base, it.old1[tp_offset_ / 4])) {  // header reused / freed / moved since the hook
         ++tp_stale_;
         continue;

@@ -222,7 +222,7 @@ Options added or changed by the 23 Nov parity pass. One line each: game, what to
 | G2 / J | `--gow2_aspect=auto` / `--gowj_aspect=auto` with ultrawide | start-up | `<tag>: monitor is {}x{}` (the shared ue3/aspect.h now measures the monitor) |
 
 
-## Per-game renderer defaults (`game_default()` in each `gowN_app.h`)
+## Per-game renderer defaults (`game_default()` in each `gowN_app.h`, and Gears 1's game_patches.cpp)
 
 Review 28 Nov: parity_check did not look at these. Each game's app.h turns shared renderer switches on for that game only,
 because the switch serves that game's own shaders, render targets or resolve paths (the reason is in the comment next to
@@ -232,7 +232,7 @@ fails when a `game_default()` switch is not listed here, so a new one gets revie
 | Switch | G1 | G2 | G3 | J |
 |---|---|---|---|---|
 | `gow2_renderer_shader_backend` | dxbc |  |  | dxbc |
-| `gow2_present_aa` | smaa |  |  |  |
+| `gow2_present_aa` | smaa (only with `gow1_tiling_off`) |  |  |  |
 | `gow2_renderer_decal_min_bias` | 0.01 |  |  | 0.01 |
 | `gow2_upscale_camera_matrix` | -1 |  |  |  |
 | `gow2_upscale_object_constants` | 0 |  | 7 | 7 |
@@ -261,3 +261,6 @@ fails when a `game_default()` switch is not listed here, so a new one gets revie
 | `gow2_ao_add_power` |  |  | 1.6 |  |
 | `gow2_upscale_scene_after_fog` |  |  |  | true |
 | `gow2_renderer_overlay_depth_nudge` |  |  |  | 2 |
+| `ue3_ini_bundle_dir` | WarGame\Config\Xenon\Cooked |  |  |  |
+| `gow2_renderer_force_aniso` | 16 (only with `gow1_aniso16`) |  |  |  |
+| `gow2_renderer_force_trilinear` | true (only with `gow1_trilinear`) |  |  |  |

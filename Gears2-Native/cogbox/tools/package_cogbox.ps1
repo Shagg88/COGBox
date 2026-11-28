@@ -50,6 +50,7 @@ $launcherSdl = '3.4.20'   # SDL3.dll beside CogBox.exe (SDL3-devel-3.4.20-mingw,
 $problems = @()
 $launcher = Join-Path $cogbox 'build'
 foreach ($f in 'CogBox.exe', 'SDL3.dll') { if (-not (Test-Path (Join-Path $launcher $f))) { $problems += "missing launcher file: $launcher\$f" } }
+if (Test-Path (Join-Path $launcher 'dxgi.dll')) { $problems += "a dxgi.dll beside the launcher would ship: $launcher\dxgi.dll (never - Shagg's rule)" }   # 28 Nov review
 if (-not $Version) {
   $m = Select-String -Path (Join-Path $cogbox 'src\app.h') -Pattern '#define COGBOX_VERSION "([0-9.]+)"' | Select-Object -First 1
   if ($m) { $Version = $m.Matches[0].Groups[1].Value } else { $problems += 'no version (src\app.h COGBOX_VERSION)' }
