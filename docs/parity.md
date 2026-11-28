@@ -21,6 +21,8 @@ exists in that game)? If yes, port it (hook found and checked against that game'
 | `option shadow_cap` | G2 G3 J | G1 | Smart Shadow Cuts (J since 23 Nov: G3's gather function, layer 2 `ue3/shadow_cap.h`). G1 has projected shadow maps too (its Engine script: LightComponent.ShadowProjectionTechnique / ModShadowColor, Engine.Min/MaxShadowResolution) but no shadow counter of the G2 or G3/J shape - its gather function needs its own trace. Side find: the launcher says G1 has no shadow-size setting, but Engine.MinShadowResolution exists in its script (an ini edit may give it Shadow detail) |
 | `hook ShadowCap` | G2 G3 J | G1 | |
 | `hook WatchXGOffsetBaseTextureAddress` | G2 | G1 G3 J | Since 23 Nov it also feeds the texture pre-load (layer 0 `XenosGuestTextureAddressed`, `--gow2_renderer_texture_preload`, off by default): UE3 gives each texture its memory through the XDK's XGOffsetBaseTextureAddress(header r3, base r4, mip r5). Applies to all four (same XDK call in every UE3 360 game). To port: find the function in each game's image the way patch 0066 did (match G2's TU6 829BAD88 / base 829A0DF0 bytes; first instruction `mflr r12`), add a midasm hook at its first instruction with r3 r4 r5 that calls `XenosGuestTextureAddressed`, and check its generated code on the PC. The renderer checks the header layout itself at run time (first 64 headers, logged). Until then G1 / G3 / J keep the texture-load budget only |
+| `option movie_voice_group` | G2 | G1 G3 J | #103 / #375: pre-rendered movies play the Voice language (Bink track groups) instead of the text language. Not checked whether the other three ship movies with extra voice groups - check their Movies folders' Bink headers (track count) before porting |
+| `option movie_voice_order` | G2 | G1 G3 J | (with movie_voice_group) |
 
 ## On hold (Shagg)
 
@@ -122,7 +124,6 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `option log_bot_classes` | G3 | |
 | `option log_file_opens` | G3 | |
 | `option path_choice_mouse` | G3 | G3 path choice |
-| `option split_vertical` | G3 J | G3 and Judgment split screen |
 | `option squad_slot_log` | G3 | |
 | `option ue3_dump_settings` | G3 | |
 | `option ue3_exec_each_level` | G3 | |
@@ -183,6 +184,18 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `option texture_stats_off` | G2 | Canary's G2-only Texture Streaming Fix (RHIGetTextureMemoryStats -> FALSE, "FudgeFactor stays 1.0"). G3 / J's streamers make no such call: searched their code (PC's G3 TU6, J) for G2's caller set-up (two -1 stack slots passed as r3 / r4) and for a three-output form - none (the same search finds exactly G2's three calls). G1's Canary patch is the pool size only. Reopen if G3 / J show over-budget blur |
 | `hook TextureStatsOff` | G2 | (with texture_stats_off) |
 | `hook ShaderCreatedVertex` | - | (all four since 23 Nov: patch 0066) |
+| `option idle_worker_sleep` | G2 G3 J | UE3's queued-work thread calls Sleep(0) in a loop when its queue is empty (G2 sub_823452E0, G3 TU6 sub_824043D0, J TU4 sub_82403470); that one call sleeps 1 ms instead. G1: every Sleep(0) site in its generated code was listed and none has that loop's shape (bcc549bf) |
+| `option pause_fullscreen` | G2 G3 J | Split-screen pause menu over the whole window (#420; G2 / J define it in layer 2 config_install.cpp, which this check does not scan). G1: the launcher sends nothing ("Gears 1 needs nothing", PR #461) - not re-checked with two pads since. The #468 pause gate goes with it, so G1 has no gate either |
+| `option shadow_max_res` | G1 | #446: Shadow detail at true 1080p / 1440p. G2 / G3 / J get it from their [SystemSettings] shadow sizes (launcher Shadow detail); G1's 2006 engine has no such keys |
+| `hook ScopeSplitParams` | G3 | #420: Gears 3's Longshot / OneShot scope post-process values keep the scope's full shape side by side; the other games' zoom overlays are fixed through the shared UCanvas::DrawMaterialTile hooks |
+| `hook QuadClampToView` | J | #420: Judgment's glow seam at the centre in side-by-side split (its post-process quads read the other half); not seen in the other three |
+| `hook CanvasTileClip` | J | #420: Judgment's GIB / EXECUTION bands cut at the view's edge; the other games have no such band |
+| `hook PackageHashOk` | J | #420: the same-length Engine.xxx package patch for side by side must pass Judgment's package integrity check (G3 TU6 has its own Gow3Tu6PackageHashOk in extras.cpp; G2 updates the table-of-contents hash in layer 2; G1 checks only Coalesced.ini, hooked separately) |
+| `hook FileHashOk` | J | (with PackageHashOk) |
+| `hook Tu6BlockHashOk` | G3 | (with Gow3Tu6PackageHashOk: TU6's whole-file block check at 0x822C9E14) |
+| `option launch` | G2 | Only the name: Gears 2's command line is `--gow2_launch`; G1 / G3 / J have the same thing as the shared `--ue3_launch` (layer 2 launch_command_line.cpp) |
+| `option playlist_names` | G3 | Names Gears 3's Forces of Nature Guardian playlist, which no shipped text names (PR #383); no such playlist in the others |
+| `option horde_bots` | G2 G3 | Bots in Horde (#89, #237). G1 has no Horde; Judgment's wave mode is Survival, not looked at for bots |
 
 ## Test checklist
 

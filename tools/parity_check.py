@@ -50,10 +50,16 @@ def collect(root):
     found = {}  # name -> set of games
     macros = shared_macros(root)
     for game, (folder, manifest) in GAMES.items():
-        for f in glob.glob(os.path.join(root, folder, "src", "layer3_*", "**", "*.cpp"), recursive=True):
+        # 28 Nov: the game's own layer 2 too (Gears 2 / Judgment define <game>_pause_fullscreen in config_install.cpp);
+        # there only game-prefixed options count - its ue3_ ones are shared layer-2 options, not one game's.
+        files = [(f, False) for f in glob.glob(os.path.join(root, folder, "src", "layer3_*", "**", "*.cpp"), recursive=True)]
+        files += [(f, True) for f in glob.glob(os.path.join(root, folder, "src", "layer2_*", "**", "*.cpp"), recursive=True)]
+        for f, prefixed_only in files:
             with open(f, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
                 for m in re.finditer(r"REXCVAR_DEFINE_\w+\((\w+)", text):
+                    if prefixed_only and not re.match(r"(gow1|gow2|gow3|gowj)_", m.group(1)):
+                        continue
                     name = "option " + re.sub(r"^(gow1|gow2|gow3|gowj)_(patch_)?", "", m.group(1))
                     found.setdefault(name, set()).add(game)
                 for mac, opts in macros.items():   # 23 Nov: options from shared macros count too
