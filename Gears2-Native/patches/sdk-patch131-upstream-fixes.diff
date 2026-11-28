@@ -1,0 +1,189 @@
+diff --git a/include/rex/system/format.h b/include/rex/system/format.h
+index bb0d9ac..2703393 100644
+--- a/include/rex/system/format.h
++++ b/include/rex/system/format.h
+@@ -119,8 +119,10 @@ inline std::string format_double(double value, int32_t precision, uint16_t c, ui
+ // StackArgList — reads variadic args from PPC registers/stack
+ //=============================================================================
+ // For sprintf, _snprintf, DbgPrint, etc. where varargs follow fixed params.
+-// Xbox 360 PPC has 64-bit GPRs. Variadic args in r3-r10, then stack at
+-// r1+0x54 in 8-byte slots.
++// Xbox 360 PPC has 64-bit GPRs. Variadic args in r3-r10, then one big-endian
++// doubleword each from r1+0x50 (a 32-bit value sits in its low bytes, +0x54).
++// COGBox patch 131 (Xenia Canary 5fce020fa): the 8-byte read started at +0x54,
++// 4 bytes into the slot, so the 9th and later arguments came out wrong.
+ class StackArgList {
+  public:
+   StackArgList(PPCContext& ctx, uint8_t* base, int32_t start_index)
+@@ -161,8 +163,8 @@ class StackArgList {
+           break;
+       }
+     } else {
+-      // Stack arguments: 8-byte big-endian values at r1 + 0x54 + ((index - 8) * 8)
+-      uint32_t stack_addr = ctx_.r1.u32 + 0x54 + ((index_ - 8) * 8);
++      // Stack arguments: 8-byte big-endian values at r1 + 0x50 + ((index - 8) * 8)
++      uint32_t stack_addr = ctx_.r1.u32 + 0x50 + ((index_ - 8) * 8);
+       value = static_cast<u64>(*rex::memory::GuestPtr<rex::be<u64>*>(base_, stack_addr));
+     }
+     ++index_;
+diff --git a/src/codegen/builders/logical.cpp b/src/codegen/builders/logical.cpp
+index a58f51d..d970155 100644
+--- a/src/codegen/builders/logical.cpp
++++ b/src/codegen/builders/logical.cpp
+@@ -347,10 +347,13 @@ bool build_slw(BuilderContext& ctx) {
+ 
+ bool build_srad(BuilderContext& ctx) {
+   ctx.println("\t{}.u64 = {}.u64 & 0x7F;", ctx.temp(), ctx.r(ctx.insn.operands[2]));
++  // COGBox patch 131 (Xenia Canary 1ac5eb8c5): a shift of 64 or more shifts every bit out, so a
++  // negative value always sets CA - the clamped compare missed 0x8000000000000000.
++  ctx.println("\t{}.ca = ({}.s64 < 0) & (({}.u64 > 0x3F) | (((({}.s64 >> ({}.u64 > 0x3F ? 0x3F : {}.u64)) << "
++              "({}.u64 > 0x3F ? 0x3F : {}.u64)) != {}.s64)));",
++              ctx.xer(), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.r(ctx.insn.operands[1]), ctx.temp(),
++              ctx.temp(), ctx.temp(), ctx.temp(), ctx.r(ctx.insn.operands[1]));
+   ctx.println("\tif ({}.u64 > 0x3F) {}.u64 = 0x3F;", ctx.temp(), ctx.temp());
+-  ctx.println("\t{}.ca = ({}.s64 < 0) & ((({}.s64 >> {}.u64) << {}.u64) != {}.s64);", ctx.xer(),
+-              ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
+-              ctx.r(ctx.insn.operands[1]));
+   ctx.println("\t{}.s64 = {}.s64 >> {}.u64;", ctx.r(ctx.insn.operands[0]),
+               ctx.r(ctx.insn.operands[1]), ctx.temp());
+   emitRecordFormCompare(ctx);
+@@ -374,10 +377,13 @@ bool build_sradi(BuilderContext& ctx) {
+ 
+ bool build_sraw(BuilderContext& ctx) {
+   ctx.println("\t{}.u32 = {}.u32 & 0x3F;", ctx.temp(), ctx.r(ctx.insn.operands[2]));
++  // COGBox patch 131 (Xenia Canary 1ac5eb8c5): a shift of 32 or more shifts every bit out, so a
++  // negative value always sets CA - the clamped compare missed 0x80000000.
++  ctx.println("\t{}.ca = ({}.s32 < 0) & (({}.u32 > 0x1F) | (((({}.s32 >> ({}.u32 > 0x1F ? 0x1F : {}.u32)) << "
++              "({}.u32 > 0x1F ? 0x1F : {}.u32)) != {}.s32)));",
++              ctx.xer(), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.r(ctx.insn.operands[1]), ctx.temp(),
++              ctx.temp(), ctx.temp(), ctx.temp(), ctx.r(ctx.insn.operands[1]));
+   ctx.println("\tif ({}.u32 > 0x1F) {}.u32 = 0x1F;", ctx.temp(), ctx.temp());
+-  ctx.println("\t{}.ca = ({}.s32 < 0) & ((({}.s32 >> {}.u32) << {}.u32) != {}.s32);", ctx.xer(),
+-              ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
+-              ctx.r(ctx.insn.operands[1]));
+   ctx.println("\t{}.s64 = {}.s32 >> {}.u32;", ctx.r(ctx.insn.operands[0]),
+               ctx.r(ctx.insn.operands[1]), ctx.temp());
+   emitRecordFormCompare(ctx);
+diff --git a/src/codegen/builders/system.cpp b/src/codegen/builders/system.cpp
+index f560429..a2f1f21 100644
+--- a/src/codegen/builders/system.cpp
++++ b/src/codegen/builders/system.cpp
+@@ -159,14 +159,13 @@ bool build_dcbtst(BuilderContext& ctx) {
+   return true;
+ }
+ 
++bool build_dcbzl(BuilderContext& ctx);
+ bool build_dcbz(BuilderContext& ctx) {
+-  // Compute EA, align to 32-byte cache line, apply physical offset
+-  ctx.print("\t{} = (", ctx.ea());
+-  if (ctx.insn.operands[0] != 0)
+-    ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[0]));
+-  ctx.println("{}.u32) & ~31;", ctx.r(ctx.insn.operands[1]));
+-  ctx.println("\tmemset((void*)REX_RAW_ADDR({}), 0, 32);", ctx.ea());
+-  return true;
++  // COGBox patch 131 (ReXGlue d8dbcd56, #627): the Xenon cache line is 128 bytes and a plain dcbz
++  // clears the whole line, as dcbz128 does. Job 2403: every one of our four games clears buffers with
++  // plain dcbz stepping 0x80 (Gears 2 sub_8296D748, Gears 3 sub_82B2FE18, ...), so clearing 32 bytes
++  // left three quarters of each block as it was.
++  return build_dcbzl(ctx);
+ }
+ 
+ bool build_dcbzl(BuilderContext& ctx) {
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+index 8b862fc..cb5f8e0 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+@@ -331,13 +331,33 @@ u32 RtlImageXexHeaderField_entry(ppc_ptr_t<xex2_header> xex_header, u32 field_dw
+ #pragma pack(push, 1)
+ struct X_RTL_CRITICAL_SECTION {
+   X_DISPATCH_HEADER header;
+-  int32_t lock_count;                // 0x10 -1 -> 0 on first lock
++  rex::be<int32_t> lock_count;       // 0x10 -1 -> 0 on first lock (big-endian: patch 131)
+   rex::be<int32_t> recursion_count;  // 0x14  0 -> 1 on first lock
+   rex::be<uint32_t> owning_thread;   // 0x18 PKTHREAD 0 unless locked
+ };
+ #pragma pack(pop)
+ static_assert_size(X_RTL_CRITICAL_SECTION, 28);
+ 
++// COGBox patch 131 (ReXGlue a04d6fcf / Xenia Edge 27d11a29a): lock_count is a guest word, so it is
++// kept big-endian like the rest of the structure (it was host-endian: -1 and 0 read the same either
++// way, but a count above 0 did not, as the guest saw it). Changed with a compare-exchange on the raw
++// word; the value returned is the NEW count, as rex::thread::atomic_inc / atomic_dec return.
++static int32_t CsLockAdd(X_RTL_CRITICAL_SECTION* cs, int32_t delta) {
++  int32_t* raw = reinterpret_cast<int32_t*>(&cs->lock_count);
++  for (;;) {
++    const int32_t cur = *reinterpret_cast<volatile int32_t*>(raw);
++    const int32_t next = static_cast<int32_t>(__builtin_bswap32(
++        static_cast<uint32_t>(static_cast<int32_t>(__builtin_bswap32(static_cast<uint32_t>(cur))) + delta)));
++    if (rex::thread::atomic_cas(cur, next, raw)) {
++      return static_cast<int32_t>(__builtin_bswap32(static_cast<uint32_t>(next)));
++    }
++  }
++}
++// -1 -> 0 (both read the same in either byte order).
++static bool CsLockTryAcquire(X_RTL_CRITICAL_SECTION* cs) {
++  return rex::thread::atomic_cas(-1, 0, reinterpret_cast<int32_t*>(&cs->lock_count));
++}
++
+ void xeRtlInitializeCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cs_ptr) {
+   cs->header.type = 1;      // EventSynchronizationObject (auto reset)
+   cs->header.absolute = 0;  // spin count div 256
+@@ -382,14 +402,14 @@ void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
+ 
+   if (cs->owning_thread == cur_thread) {
+     // We already own the lock.
+-    rex::thread::atomic_inc(&cs->lock_count);
++    CsLockAdd(cs, 1);
+     cs->recursion_count++;
+     return;
+   }
+ 
+   // Spin loop
+   while (spin_count--) {
+-    if (rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
++    if (CsLockTryAcquire(cs)) {
+       // Acquired.
+       cs->owning_thread = cur_thread;
+       cs->recursion_count = 1;
+@@ -397,7 +417,7 @@ void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
+     }
+   }
+ 
+-  if (rex::thread::atomic_inc(&cs->lock_count) != 0) {
++  if (CsLockAdd(cs, 1) != 0) {
+     // Create a full waiter.
+     xeKeWaitForSingleObject(reinterpret_cast<void*>(cs.host_address()), 8, 0, 0, nullptr);
+   }
+@@ -410,14 +430,14 @@ void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
+ u32 RtlTryEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
+   uint32_t thread = XThread::GetCurrentThread()->guest_object();
+ 
+-  if (rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
++  if (CsLockTryAcquire(cs)) {
+     // Able to steal the lock right away.
+     cs->owning_thread = thread;
+     cs->recursion_count = 1;
+     return 1;
+   } else if (cs->owning_thread == thread) {
+     // Already own the lock.
+-    rex::thread::atomic_inc(&cs->lock_count);
++    CsLockAdd(cs, 1);
+     ++cs->recursion_count;
+     return 1;
+   }
+@@ -434,13 +454,13 @@ void RtlLeaveCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
+   if (--cs->recursion_count != 0) {
+     assert_true(cs->recursion_count >= 0);
+ 
+-    rex::thread::atomic_dec(&cs->lock_count);
++    CsLockAdd(cs, -1);
+     return;
+   }
+ 
+   // Not owned - unlock!
+   cs->owning_thread = 0;
+-  if (rex::thread::atomic_dec(&cs->lock_count) != -1) {
++  if (CsLockAdd(cs, -1) != -1) {
+     // There were waiters - wake one of them.
+     xeKeSetEvent(reinterpret_cast<X_KEVENT*>(cs.host_address()), 1, 0);
+   }
