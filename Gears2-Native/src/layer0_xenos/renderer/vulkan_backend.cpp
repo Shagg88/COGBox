@@ -2136,15 +2136,35 @@ class VulkanBackend final : public Backend {
     const int want = options_.pipeline_threads;
     const uint32_t n = want < 0 ? std::max(1u, hw * 3 / 4) : want == 0 ? std::max(1u, std::min(4u, hw / 4)) : std::clamp(uint32_t(want), 1u, hw);
     worker_count_ = n;  // read by the workers (workers_ grows while they start)
+    recipe_play_limit_ = options_.recipe_play_workers > 0 ? std::min<size_t>(size_t(options_.recipe_play_workers), n) : 0;
+    if (recipe_play_limit_ >= n) recipe_play_limit_ = 0;  // 0.7.1: no limit at all
     workers_.reserve(n);
     for (uint32_t i = 0; i < n; ++i) workers_.emplace_back([this] { Worker(); });
-    REXLOG_INFO("gow2_renderer: Vulkan pipeline workers: {} thread(s)", n);
+    REXLOG_INFO("gow2_renderer: Vulkan pipeline workers: {} thread(s); chapter recipe pack pipelines at most {} at once "
+                "during play (0.7.1; gow2_renderer_recipe_play_workers)",
+                n, recipe_play_limit_ ? std::to_string(recipe_play_limit_) : std::string("on all workers"));
     return true;
+  }
+  // 0.7.1 ("Building shaders" near 64 for ~30 s at about half the frame rate in Gears 3 / Judgment): while the game is
+  // played, chapter recipe pack jobs - queued like a draw's own request - are built on at most recipe_play_limit_ workers
+  // at once, below normal priority; a draw's own job in the same queue is always taken. (Under job_mutex_.)
+  static int64_t SteadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
+  bool RecipeCapped() const {
+    return recipe_play_limit_ && recipe_busy_ >= recipe_play_limit_ &&
+           SteadyNowMs() < play_until_ms_.load(std::memory_order_relaxed);
+  }
+  bool LiveTakeable(bool recipe_capped) const {
+    return !jobs_.empty() && (!recipe_capped || recipe_queued_ < jobs_.size());  // some job in it is not a recipe job
+  }
+  void NotePlayFrame() override {  // 0.7.1 (renderer thread: a frame of play)
+    if (recipe_play_limit_) play_until_ms_.store(SteadyNowMs() + 500, std::memory_order_relaxed);
   }
   void Worker() {
     for (;;) {
       PipelineJob job;
-      bool backlog = false;
+      bool backlog = false, recipe_job = false;
       {
         std::unique_lock<std::mutex> lock(job_mutex_);
         // Patch 0076: live requests first; backlog jobs (start-up set, guessed pipelines) on at most half the workers,
@@ -2156,7 +2176,13 @@ class VulkanBackend final : public Backend {
         };
         // Warm libraries: when no draw waits, on at most warm_workers_ workers, before the backlog.
         const auto warm_ok = [this] { return !warm_jobs_.empty() && jobs_.empty() && warm_busy_ < warm_workers_; };
-        job_cv_.wait(lock, [&] { return stop_workers_ || !jobs_.empty() || warm_ok() || backlog_ok() || fill_ok(); });
+        const auto ready = [&] { return stop_workers_ || LiveTakeable(RecipeCapped()) || warm_ok() || backlog_ok() || fill_ok(); };
+        while (!ready()) {
+          // 0.7.1: recipe jobs held only by the play limit - look again every 100 ms (the limit ends half a second after
+          // the last frame of play, with no notification)
+          if (recipe_play_limit_ && recipe_queued_) job_cv_.wait_for(lock, std::chrono::milliseconds(100));
+          else job_cv_.wait(lock);
+        }
         if (stop_workers_) return;
         if (warm_ok()) {
           std::vector<uint32_t> words = std::move(warm_jobs_.front());
@@ -2169,17 +2195,34 @@ class VulkanBackend final : public Backend {
           job_cv_.notify_one();
           continue;
         }
-        backlog = jobs_.empty();
+        const bool recipe_capped = RecipeCapped();  // 0.7.1
+        backlog = !LiveTakeable(recipe_capped);
         auto& q = !backlog ? jobs_ : !backlog_jobs_.empty() ? backlog_jobs_ : fill_jobs_;
-        job = q.front();
-        q.pop_front();
-        if (&q == &jobs_ && job.recipe && recipe_queued_) --recipe_queued_;   // 0.7.0
+        if (!backlog && recipe_capped && q.front().recipe) {  // 0.7.1: the first job that is not a recipe job
+          auto it = q.begin();
+          while (it->recipe) ++it;
+          job = *it;
+          q.erase(it);
+        } else {
+          job = q.front();
+          q.pop_front();
+          if (&q == &jobs_ && job.recipe && recipe_queued_) --recipe_queued_;   // 0.7.0
+        }
+        recipe_job = !backlog && job.recipe;  // 0.7.1
         ++jobs_busy_;
         if (backlog) ++backlog_busy_;
+        if (recipe_job) ++recipe_busy_;
       }
       const auto t0 = std::chrono::steady_clock::now();
       job.live = !backlog;
+#ifdef _WIN32
+      const bool lowered = recipe_job && recipe_play_limit_;  // 0.7.1: below normal for a recipe pack job
+      if (lowered) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
       Build(job);
+#ifdef _WIN32
+      if (lowered) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+#endif
       const uint64_t us = uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
       if (job.cache_fill) {
         gpl_fill_us_.fetch_add(us);  // 0.6.5: kept out of the game's pipeline counts
@@ -2196,9 +2239,10 @@ class VulkanBackend final : public Backend {
         std::lock_guard<std::mutex> lock(job_mutex_);
         --jobs_busy_;
         if (backlog) --backlog_busy_;
+        if (recipe_job) --recipe_busy_;  // 0.7.1
         if (job.cache_fill && fills_left_) --fills_left_;
       }
-      if (backlog) job_cv_.notify_one();  // a backlog slot is free again
+      if (backlog || (recipe_job && recipe_play_limit_)) job_cv_.notify_one();  // a backlog / recipe slot is free again
     }
   }
   static VkCompareOp Compare(CompareFunc f) { return VkCompareOp(uint32_t(f)); }  // same order as VkCompareOp
@@ -4677,6 +4721,9 @@ class VulkanBackend final : public Backend {
   bool pipeline_backlog_ = false;
   bool pipeline_recipe_ = false;   // 0.7.0: SetPipelineRecipe (recording thread)
   size_t recipe_queued_ = 0;       // 0.7.0 (under job_mutex_): recipe jobs in jobs_
+  size_t recipe_busy_ = 0;         // 0.7.1 (under job_mutex_): recipe jobs being built
+  size_t recipe_play_limit_ = 0;   // 0.7.1: 0 = no limit (set before the workers start)
+  std::atomic<int64_t> play_until_ms_{0};  // 0.7.1: NotePlayFrame
   // 0.6.1: the game's occlusion queries (see BeginOcclusionQuery).
   static constexpr uint32_t kGqBlock = 256, kGqBlocks = 128, kGqMaxParts = 256;
   struct GameQueryPart {

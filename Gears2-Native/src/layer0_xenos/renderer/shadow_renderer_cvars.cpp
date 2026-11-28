@@ -59,6 +59,12 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_wait_urgent, true, "Gears2",
                     "stand-in or memexport draw) goes to the front of the pipeline workers' queue, so the next free worker "
                     "builds it. false = as 0.6.9: it stayed at the back of the queue while the bounded wait ran out. "
                     "D3D12 and Vulkan");
+REXCVAR_DEFINE_INT32(gow2_renderer_recipe_play_workers, 2, "Gears2",
+                     "0.7.1 (Gears 3 / Judgment: 'Building shaders' near 64 for ~30 s at about half the frame rate): at most "
+                     "this many chapter recipe pack pipelines are built at once while the game is being played, at the "
+                     "start-up backlog priority (they were taken like a draw's own request: every worker, normal priority). "
+                     "A pipeline a draw is waiting for is never held back; in menus, loading and pause all workers take "
+                     "them. 0 = no limit (0.7.0)");
 REXCVAR_DEFINE_INT32(gow2_renderer_backlog_play_workers, -1, "Gears2",
                      "0.6.3: the most pipeline workers on start-up backlog pipelines at once while the game is being "
                      "played (frames of 64+ draws); loading screens, menus and videos keep every worker, and pipelines a "
