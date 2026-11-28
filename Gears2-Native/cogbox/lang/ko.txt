@@ -1015,7 +1015,7 @@ Controller layout = 컨트롤러 배치
 Southpaw (sticks swapped) = 사우스포 (스틱 교체)
 A and B swapped = A와 B 교체
 Bumpers and triggers swapped = 범퍼와 트리거 교체
-Moves the controller's buttons and sticks before the game sees them, so the game's own button prompts keep showing the original buttons. Custom: choose the button for each of the game's buttons in the list below (one layout for all four games, kept in CogBox.ini under [Pad] Remap=). = 게임이 받기 전에 컨트롤러의 버튼과 스틱을 바꾸므로, 게임 자체의 버튼 안내는 원래 버튼을 그대로 보여 줘요. 사용자 지정: 아래 목록에서 게임의 각 버튼에 쓸 컨트롤러 버튼을 고르세요 (네 게임 모두 같은 배치이며, CogBox.ini의 [Pad] 아래 Remap=에 저장돼요).
+Moves the controller's buttons and sticks before the game sees them; the button prompts then show the controller button that does each action (with the Original prompt style: the game's own buttons). Custom: choose the button for each of the game's buttons in the list below (one layout for all four games, kept in CogBox.ini under [Pad] Remap=). = 게임이 받기 전에 컨트롤러의 버튼과 스틱을 바꿔요. 버튼 안내는 각 동작을 하는 컨트롤러 버튼을 보여 줘요 (안내 스타일이 원본이면 게임 본래의 버튼). 사용자 지정: 아래 목록에서 게임의 각 버튼에 쓸 컨트롤러 버튼을 고르세요 (네 게임 모두 같은 배치이며, CogBox.ini의 [Pad] 아래 Remap=에 저장돼요).
 Title updates are now required: every game runs with its last patch from Epic (Gears 2 and 3: TU6, Judgment: TU4, Gears 1: TU5). Disc-only versions are no longer supported. = 이제 타이틀 업데이트가 필요해요: 모든 게임은 Epic의 마지막 패치로 실행돼요 (Gears 2와 3: TU6, Judgment: TU4, Gears 1: TU5). 디스크 전용 버전은 더 이상 지원되지 않아요.
 Two-player split = 2인 화면 분할
 Top and bottom (game's) = 위아래 (게임 기준)

@@ -471,6 +471,7 @@ if(GN_BUILD_TESTS)
         src/layer0_xenos/ui/achievements_browser_model.cpp
         tests/layer0_achievements_data_test.cpp
         src/layer0_xenos/ui/achievements_data.cpp
+        tests/layer0_prompt_remap_test.cpp   # GitHub #500 (header only)
         tests/layer2_mouse_carry_test.cpp
         tests/layer3_split_vertical_test.cpp   # GitHub #420 (header only)
         tests/layer2_split_package_patch_test.cpp   # GitHub #420 task 6b

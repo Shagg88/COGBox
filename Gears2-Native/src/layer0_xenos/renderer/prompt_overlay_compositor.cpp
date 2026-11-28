@@ -3,6 +3,7 @@
 // Contributed by Flippage (COGBox PR #117); portions from gow3-recomp: BSD-3-Clause, Copyright (c) Flippage and the
 // gow3-recomp contributors (THIRD_PARTY_NOTICES.md). The rest is our code (MIT).
 #include <xenos/renderer/prompt_overlay_compositor.h>
+#include <xenos/renderer/prompt_remap.h>
 
 #include <xenos/renderer/texture_cache.h>
 
@@ -745,7 +746,10 @@ void PromptOverlayCompositor::ComposeControllerStyleLocked(DeviceStyle style,
     const float kGlyphScale = layout->glyph_scale;
     for (const PromptCell& cell : layout->cells) {
       ClearCellRectOnOverlay(rgba, static_cast<int>(ow), static_cast<int>(oh), *layout, cell);
-      auto it = glyphs.find(cell.button);
+      // GitHub #500: the glyph of the controller button that does this game button under the controller layout
+      const auto& remap = LayoutGlyphRemap();
+      const auto moved = remap.find(cell.button);
+      auto it = glyphs.find(moved != remap.end() ? moved->second : std::string(cell.button));
       if (it == glyphs.end()) continue;
       const Image& content = it->second;
       const int dx0 = cell.draw_rect[0] * kScale;
@@ -931,6 +935,23 @@ void PromptOverlayCompositor::ClearAtlasAliases() {
 PromptOverlayCompositor& GlobalPromptCompositor() {
   static PromptOverlayCompositor instance;
   return instance;
+}
+
+const std::map<std::string, std::string>& LayoutGlyphRemap() {  // GitHub #500
+  static const std::map<std::string, std::string> remap = [] {
+    std::map<std::string, std::string> r;
+    const std::string follow = rex::cvar::GetFlagByName("gow_button_prompts_follow_layout");
+    if (follow == "false" || follow == "0") return r;
+    const std::string spec = rex::cvar::GetFlagByName("pad_remap");
+    r = ::xenos::renderer::PromptGlyphRemap(spec);
+    if (!r.empty()) {
+      std::string list;
+      for (const auto& [game, pad] : r) list += (list.empty() ? "" : ", ") + game + " -> " + pad;
+      REXLOG_INFO("prompt_compositor: button prompts follow the controller layout '{}' (GitHub #500): {}", spec, list);
+    }
+    return r;
+  }();
+  return remap;
 }
 
 bool IsPromptAtlasOrAlias(uint64_t hash) {

@@ -116,6 +116,10 @@ class PromptOverlayCompositor {
 };
 
 PromptOverlayCompositor& GlobalPromptCompositor();
+// GitHub #500: game button glyph -> the controller button that does it under the launcher's controller layout (the
+// runtime's --pad_remap), only for the buttons that moved; empty when there is no layout or
+// --gow_button_prompts_follow_layout is off. Read once (the layout is fixed for the session).
+const std::map<std::string, std::string>& LayoutGlyphRemap();
 
 bool IsPromptAtlasOrAlias(uint64_t hash);
 
@@ -127,5 +131,6 @@ using DeviceStyle = prompt::DeviceStyle;
 using PromptOverlayCompositor = prompt::PromptOverlayCompositor;
 using prompt::DeviceStyleName;
 using prompt::GlobalPromptCompositor;
+using prompt::LayoutGlyphRemap;
 
 }  // namespace xenos::renderer

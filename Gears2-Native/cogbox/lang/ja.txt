@@ -1015,7 +1015,7 @@ Controller layout = コントローラーの配置
 Southpaw (sticks swapped) = サウスポー（スティック入れ替え）
 A and B swapped = A と B を入れ替え
 Bumpers and triggers swapped = バンパーとトリガーを入れ替え
-Moves the controller's buttons and sticks before the game sees them, so the game's own button prompts keep showing the original buttons. Custom: choose the button for each of the game's buttons in the list below (one layout for all four games, kept in CogBox.ini under [Pad] Remap=). = ゲームが受け取る前にコントローラーのボタンとスティックを入れ替えるため、ゲーム内のボタン表示は元のボタンのままです。カスタム: 下の一覧で、ゲームの各ボタンに使うコントローラーのボタンを選びます（4 作品共通の配置で、CogBox.ini の [Pad] Remap= に保存されます）。
+Moves the controller's buttons and sticks before the game sees them; the button prompts then show the controller button that does each action (with the Original prompt style: the game's own buttons). Custom: choose the button for each of the game's buttons in the list below (one layout for all four games, kept in CogBox.ini under [Pad] Remap=). = ゲームが受け取る前にコントローラーのボタンとスティックを入れ替えます。ボタン表示は、各操作を行うコントローラーのボタンになります（表示スタイル「オリジナル」ではゲーム本来のボタン）。カスタム: 下の一覧で、ゲームの各ボタンに使うコントローラーのボタンを選びます（4 作品共通の配置で、CogBox.ini の [Pad] Remap= に保存されます）。
 Title updates are now required: every game runs with its last patch from Epic (Gears 2 and 3: TU6, Judgment: TU4, Gears 1: TU5). Disc-only versions are no longer supported. = タイトルアップデートが必須になりました。すべてのゲームは Epic の最終パッチで動作します（Gears 2 と 3: TU6、Judgment: TU4、Gears 1: TU5）。ディスクのみのバージョンはサポートされなくなりました。
 Two-player split = 2 人プレイの画面分割
 Top and bottom (game's) = 上下（ゲーム本来）

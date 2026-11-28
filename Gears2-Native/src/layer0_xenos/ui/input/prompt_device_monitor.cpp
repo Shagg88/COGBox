@@ -42,6 +42,11 @@ REXCVAR_DEFINE_STRING(gow_button_prompts, "auto", "Input",
                       "original (never change the game's prompts)");
 REXCVAR_DEFINE_STRING(gow2_button_prompts, "auto", "Input", "Alias of --gow_button_prompts (used when that one is auto)");
 // GitHub #104: the launcher's "Controller button prompts" option (keep the pad prompts with Keyboard and mouse on).
+// GitHub #500: with a controller layout (--pad_remap: the launcher's Controller layout / Judgment's Original Gears
+// buttons) the pad prompts show the button on the controller that does each action, not the game's own button.
+REXCVAR_DEFINE_BOOL(gow_button_prompts_follow_layout, true, "Input",
+                    "Pad button prompts follow the controller layout (--pad_remap): each prompt shows the controller "
+                    "button that now does that action. false = the game's own buttons, as before");
 REXCVAR_DEFINE_BOOL(gow_button_prompts_keep_pad, false, "Input",
                     "Auto button prompts never switch to key caps (keyboard / mouse use keeps the pad's prompts)");
 
@@ -687,8 +692,9 @@ DeviceStyle PromptDeviceMonitor::EvaluateActiveStyleLocked(uint64_t now_ms) {
   if (style == DeviceStyle::kKeyboard && !keyboard_allowed_) {
     style = has_detected_pad_ ? last_detected_pad_style_ : DeviceStyle::kXbox;
   }
-  // Auto: an Xbox pad shows the game's own (Xbox 360) prompts - no overlay, no atlas.
-  if (style == DeviceStyle::kXbox) style = DeviceStyle::kOriginal;
+  // Auto: an Xbox pad shows the game's own (Xbox 360) prompts - no overlay, no atlas. GitHub #500: not when a controller
+  // layout moved buttons - the game's own art shows the game's buttons, so the Xbox glyphs drawn as the layout says.
+  if (style == DeviceStyle::kXbox && ::xenos::renderer::LayoutGlyphRemap().empty()) style = DeviceStyle::kOriginal;
   return style;
 }
 

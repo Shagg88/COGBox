@@ -547,8 +547,8 @@ std::vector<Option> make_options(Game g) {
     add(choice("PadLayout", "Controller layout", Tab::Controls, SH,
                { "Game's own", "Southpaw (sticks swapped)", "A and B swapped", "Bumpers and triggers swapped",
                  "Custom (choose below)" }, 0,
-               "Moves the controller's buttons and sticks before the game sees them, so the game's own button prompts "
-               "keep showing the original buttons. Custom: choose the button for each of the game's buttons in the list "
+               "Moves the controller's buttons and sticks before the game sees them; the button prompts then show the "
+               "controller button that does each action (with the Original prompt style: the game's own buttons). Custom: choose the button for each of the game's buttons in the list "
                "below (one layout for all four games, kept in CogBox.ini under [Pad] Remap=).", 0), "padlayout");
     // Shagg 24 Nov: Judgment moved its buttons (Coalesced_INT.bin, job 1921: LB grenades, Y switch weapon, D-pad up point
     // of interest, D-pad down tactical display) and has no option to bring the old ones back (Epic, Engadget 12 Dec 2012).
@@ -558,7 +558,7 @@ std::vector<Option> make_options(Game g) {
     add(make("ClassicButtons", "Original Gears buttons", Tab::Controls, Kind::Bool, PG, 0,
              "Judgment's controller buttons laid out as in Gears of War 1, 2 and 3: D-pad up throws a grenade, LB opens the "
              "tactical display, Y looks at the point of interest and D-pad down switches weapon (Judgment has no pistol "
-             "slot). The game's own button prompts still show Judgment's buttons. Needs Controller layout: Game's own.", 0),
+             "slot). The button prompts show these buttons too. Needs Controller layout: Game's own.", 0),
         "classicbuttons");
     add(make("Vibration", "Controller vibration", Tab::Controls, Kind::Bool, SH, 1, "The controller's rumble.", 383));   // no PS1 tooltip
     // GitHub #245 (SDK patch 98, --pad_adaptive_triggers): the game sets the DualSense's trigger feel per weapon. All

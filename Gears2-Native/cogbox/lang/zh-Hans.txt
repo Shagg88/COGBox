@@ -1015,7 +1015,7 @@ Controller layout = 手柄布局
 Southpaw (sticks swapped) = 左撇子（摇杆互换）
 A and B swapped = A 和 B 互换
 Bumpers and triggers swapped = 肩键和扳机互换
-Moves the controller's buttons and sticks before the game sees them, so the game's own button prompts keep showing the original buttons. Custom: choose the button for each of the game's buttons in the list below (one layout for all four games, kept in CogBox.ini under [Pad] Remap=). = 在游戏读取之前调换手柄的按键和摇杆，因此游戏自带的按键提示仍显示原来的按键。自定义：在下方列表中为游戏的每个按键选择手柄按键（四款游戏共用一个布局，保存在 CogBox.ini 的 [Pad] 下的 Remap= 中）。
+Moves the controller's buttons and sticks before the game sees them; the button prompts then show the controller button that does each action (with the Original prompt style: the game's own buttons). Custom: choose the button for each of the game's buttons in the list below (one layout for all four games, kept in CogBox.ini under [Pad] Remap=). = 在游戏读取之前调换手柄的按键和摇杆；按键提示会显示执行各个操作的手柄按键（提示样式为“原版”时显示游戏自带的按键）。自定义：在下方列表中为游戏的每个按键选择手柄按键（四款游戏共用一个布局，保存在 CogBox.ini 的 [Pad] 下的 Remap= 中）。
 Title updates are now required: every game runs with its last patch from Epic (Gears 2 and 3: TU6, Judgment: TU4, Gears 1: TU5). Disc-only versions are no longer supported. = 现在必须安装标题更新：每款游戏都使用 Epic 的最后一个补丁运行（Gears 2 和 3：TU6，Judgment：TU4，Gears 1：TU5）。不再支持仅光盘版本。
 Two-player split = 双人分屏
 Top and bottom (game's) = 上下（游戏自带）
