@@ -407,6 +407,7 @@ class CpuHeap {
   void Free(int32_t i) {
     if (i >= 0) free_.push_back(i);
   }
+  size_t FreeCount() const { return free_.size(); }  // perf072
   D3D12_CPU_DESCRIPTOR_HANDLE Handle(int32_t i) const { return {start_.ptr + SIZE_T(i) * increment_}; }
 
  private:
@@ -599,6 +600,10 @@ class CommandListProxy {
     FlushBarriers();
     if (threaded_) Flush();
   }
+  // perf072: the number of the block that holds every call encoded so far (0 when not threaded), and how many blocks
+  // the recording thread has replayed; calls up to Mark() are replayed once Replayed() >= Mark().
+  uint64_t Mark() const { return threaded_ ? blocks_flushed_ + (cur_len_ ? 1u : 0u) : 0; }
+  uint64_t Replayed() const { return threaded_ ? replayed_.load(std::memory_order_acquire) : UINT64_MAX; }
   // Waits until every encoded call has been replayed.
   void Drain() {
     FlushBarriers();
@@ -954,6 +959,7 @@ class CommandListProxy {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       ready_.push_back(std::move(cur_));
+      ++blocks_flushed_;  // perf072 (caller's thread only)
       if (!free_.empty()) {
         next = std::move(free_.back());
         free_.pop_back();
@@ -1195,6 +1201,7 @@ class CommandListProxy {
       busy_ = true;
       lock.unlock();
       Replay(block);
+      replayed_.fetch_add(1, std::memory_order_release);  // perf072: blocks are replayed in order
       lock.lock();
       busy_ = false;
       block.clear();
@@ -1214,6 +1221,8 @@ class CommandListProxy {
   std::deque<std::vector<uint8_t>> ready_;
   std::vector<std::vector<uint8_t>> free_;
   bool busy_ = false, stop_ = false;
+  uint64_t blocks_flushed_ = 0;            // perf072: blocks handed over (caller's thread)
+  std::atomic<uint64_t> replayed_{0};      // perf072: blocks replayed (recording thread)
   std::thread worker_;
   std::atomic<HRESULT> error_{S_OK};
   std::atomic<const char*> error_what_{nullptr};
@@ -1716,6 +1725,7 @@ class D3D12Backend final : public Backend {
       MultiByteToWideChar(CP_UTF8, 0, desc.debug_name, -1, w, 127);
       t.resource->SetName(w);
     }
+    if (desc.usage & (kUsageRenderTarget | kUsageDepthStencil)) EnsureCpuDescriptors();  // perf072
     if (desc.usage & kUsageRenderTarget) {
       t.rtv = rtv_heap_.Alloc();
       if (t.bits) {
@@ -1830,13 +1840,29 @@ class D3D12Backend final : public Backend {
     // the recording thread replays OMSetRenderTargets / clears). Freed now, a texture created next would reuse those
     // slots before the replay and the old calls would hit the new texture - the transfer self-test chains read 0 from
     // job 175 on. Let the recording thread catch up first (rare: evictions, size changes, the self-test).
-    list_->Drain();
+    // perf072 (--gow2_renderer_destroy_no_drain, b2398e: ~3% of the renderer thread waiting here): only the RTV / DSV
+    // slots are named by encoded calls (the shader-visible tables are copied on this thread, the resource is released
+    // by fence) - they go back to their heaps once the recording thread has replayed what is encoded now.
+    const bool no_drain = options_.destroy_no_drain;
+    if (no_drain) {
+      ++stats_.destroy_drains_avoided;
+      FreeReplayedCpuDescriptors();
+    } else {
+      ++stats_.destroy_drains;
+      list_->Drain();
+    }
     Texture& t = textures_[h];
     textures_dirty_ = textures_dirty_ || textures_custom_;  // its handle may come back for another texture
     deferred_releases_.push_back({t.resource, next_fence_, t.heap, t.heap_offset, t.heap_size, true});
-    rtv_heap_.Free(t.rtv);
-    rtv_heap_.Free(t.rtv_bits);
-    dsv_heap_.Free(t.dsv);
+    if (no_drain) {
+      const uint64_t mark = list_->Mark();
+      for (int32_t s : {t.rtv, t.rtv_bits}) if (s >= 0) cpu_frees_.push_back({mark, 0, s});
+      if (t.dsv >= 0) cpu_frees_.push_back({mark, 1, t.dsv});
+    } else {
+      rtv_heap_.Free(t.rtv);
+      rtv_heap_.Free(t.rtv_bits);
+      dsv_heap_.Free(t.dsv);
+    }
     view_heap_.Free(t.srv[0]);
     view_heap_.Free(t.srv[1]);
     view_heap_.Free(t.uav);
@@ -1850,6 +1876,29 @@ class D3D12Backend final : public Backend {
         v.texture = 0;
         textures_dirty_ = true;
       }
+  }
+
+  // perf072: RTV / DSV slots of destroyed textures whose encoded calls the recording thread has replayed go back to their
+  // heaps (all of them after a Drain). A heap running low waits for the recording thread once and takes them all back.
+  struct CpuFree { uint64_t mark; uint8_t heap; int32_t slot; };
+  std::vector<CpuFree> cpu_frees_;
+  void FreeReplayedCpuDescriptors(bool all = false) {
+    if (cpu_frees_.empty()) return;
+    const uint64_t done = all ? UINT64_MAX : list_->Replayed();
+    size_t keep = 0;
+    for (const CpuFree& f : cpu_frees_) {
+      if (f.mark <= done) (f.heap ? dsv_heap_ : rtv_heap_).Free(f.slot);
+      else cpu_frees_[keep++] = f;
+    }
+    cpu_frees_.resize(keep);
+  }
+  void EnsureCpuDescriptors() {  // before a texture takes RTV / DSV slots
+    if (cpu_frees_.empty()) return;
+    FreeReplayedCpuDescriptors();
+    if (!cpu_frees_.empty() && (rtv_heap_.FreeCount() < 64 || dsv_heap_.FreeCount() < 64)) {
+      list_->Drain();
+      FreeReplayedCpuDescriptors(true);
+    }
   }
 
   TextureHandle ImportTexture(void* native_resource, Format format, uint32_t state_now) override {
@@ -3330,6 +3379,7 @@ class D3D12Backend final : public Backend {
     // work being in the queue when Submit returns), then pick up any failure it saw. Patch 0138: an early (mid-frame)
     // submit does not wait - the recording thread submits lists in order, and the frame's last Submit drains.
     if (drain) list_->Drain(); else list_->Kick();
+    FreeReplayedCpuDescriptors(drain);  // perf072: after a Drain every queued RTV / DSV free is safe
     stats_.recording_wait_ms = proxy_.recording_wait_ms;
     if (FAILED(list_->Error()) && !lost_) {
       lost_ = true;

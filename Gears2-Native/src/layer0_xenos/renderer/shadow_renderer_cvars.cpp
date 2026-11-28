@@ -426,6 +426,19 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_query_wake_event, true, "Gears2",
                     "Strict queries: the renderer's idle loop sleeps on the GPU's completion event while answers are out "
                     "(woken the moment one lands). false = it polls them every ~1 ms instead (the launcher sets it under "
                     "Wine / Proton, where that event bridge is not tested)");
+REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_yield, true, "Gears2",
+                    "perf072 (b2398e Gears 3 profile: the recipe pack translated shaders on the draw path in clean play, "
+                    "2.7% of the renderer thread, and its idle slices ran while the game waited for occlusion answers): "
+                    "in clean play (no draws skipped this frame, past the first 64 draws) the pack translates only in the "
+                    "renderer's idle time, and an idle slice is not taken while strict-query answers are still out (the "
+                    "renderer waits for the GPU instead and writes them at once). Loading screens, menus and frames that "
+                    "miss draws as before. false = as 0.7.0");
+REXCVAR_DEFINE_BOOL(gow2_renderer_destroy_no_drain, true, "Gears2",
+                    "perf072 (D3D12 with threaded recording; b2398e Gears 3 profile: DestroyTexture 3.3% of the renderer "
+                    "thread, nearly all of it waiting): a destroyed texture's render-target / depth view slots are freed "
+                    "once the recording thread has replayed the calls encoded so far, instead of waiting for it there and "
+                    "then. Its other views and the resource were never read by the replay (fence-deferred as before). "
+                    "false = as 0.7.0 (wait)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_sampler_frame_heaps, true, "Gears2",
                     "perf071 (D3D12; b2397v Judgment wrote ~160-205 sampler tables a frame standing still): a sampler table "
                     "used in this frame is never overwritten for another set in the same frame - a full heap switches to "

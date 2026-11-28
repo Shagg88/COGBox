@@ -373,6 +373,9 @@ struct BackendOptions {
   // used for the same place in the frame before (the sets of a frame repeat while the view does). (The renderer sets it
   // from the cvar, default on; a backend made without the renderer keeps the 0.7.0 behaviour.)
   bool sampler_frame_heaps = false;
+  // perf072 (--gow2_renderer_destroy_no_drain, D3D12 threaded recording): DestroyTexture does not wait for the recording
+  // thread; the RTV / DSV slots the queued calls may still name are freed once those calls are replayed.
+  bool destroy_no_drain = false;
   // Patch 0092 (Vulkan): clears of the current targets inside the open render pass (vkCmdClearAttachments).
   bool vk_clear_in_pass = false;
   // vkpass049 (Vulkan): back-to-back compute dispatches (resolves, texture loads) share barriers - no full barrier
@@ -510,6 +513,7 @@ struct BackendStats {
   uint64_t sampler_table_hits = 0;                         // upl-n109: sampler sets found in the heap's cache
   uint64_t sampler_tables_written_class[4] = {};  // perf071: tables written per size class (4, 8, 16, 32 samplers)
   uint64_t sampler_frame_heaps = 0;               // perf071: sampler heaps used, summed over frames (/ frames = per frame)
+  uint64_t destroy_drains = 0, destroy_drains_avoided = 0;  // perf072: DestroyTexture waits for the recording thread / not
   uint64_t texture_table_hits = 0, texture_table_misses = 0;  // upl-n109: texture descriptor tables reused / written
   uint64_t texture_table_hash_clashes = 0;  // perf 22 Nov (Vulkan): a cached view set with the same hash but another table
   uint64_t sampler_table_hash_clashes = 0;  // perf batch 2 (Vulkan): the same for sampler sets and sampler objects

@@ -432,6 +432,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     options.copy_threads = uint32_t(std::clamp(REXCVAR_GET(gow2_renderer_copy_threads), 0, 16));
     options.const_dirty_span = REXCVAR_GET(gow2_renderer_const_dirty_span);  // upload049
     options.sampler_frame_heaps = REXCVAR_GET(gow2_renderer_sampler_frame_heaps);  // perf071
+    options.destroy_no_drain = REXCVAR_GET(gow2_renderer_destroy_no_drain);  // perf072
     if (REXCVAR_GET(gow2_renderer_pipeline_library)) {  // notes/64: next to our compiled shaders
       std::filesystem::path dir = rex::to_path(REXCVAR_GET(gow2_shader_cache_dir));  // UTF-8 (#177)
       if (dir.empty()) dir = std::filesystem::current_path() / "out" / "shader-cache";
@@ -631,6 +632,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     ps_no_colour_variant_ = REXCVAR_GET(gow2_renderer_ps_no_colour_variant);
     query_chunk_ = uint32_t(std::clamp(REXCVAR_GET(gow2_renderer_query_chunk), 0, 4096));
     box_fast_ = REXCVAR_GET(gow2_renderer_query_box_fast);  // O6
+    recipe_yield_ = REXCVAR_GET(gow2_renderer_recipe_yield);  // perf072
     draw_trims_ = REXCVAR_GET(gow2_renderer_draw_trims);  // O9
     idx_reuse_.SetFlat(draw_trims_);
     front_copy_lean_ = REXCVAR_GET(gow2_renderer_front_copy_lean);
@@ -12923,9 +12925,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // bytecode is kept; Vulkan makes its module here), then the records needing shaders queue more of them.
     const uint32_t adopted_now = rcp_async_ ? cache_->AdoptLater(std::min(translate_budget_ms, 2.0)) : 0;
     rcp_n_.async_adopted += adopted_now;
+    // perf072 (--gow2_renderer_recipe_yield): in clean play the draw path leaves the translation to the idle slices
+    // (the renderer waits for the game a quarter of the time in Gears 3, b2398e) - not on the frame's critical path.
+    const bool clean_play = !idle && recipe_yield_ && pending_this_frame_ == 0 && draw_index_ >= 64 && !prepare_all_;
+    if (clean_play) ++rcp_n_.yielded;
     const auto t0 = std::chrono::steady_clock::now();
     uint32_t made = 0;
-    while (!rcp_need_.empty() && (made < 2 || MsSince(t0) < translate_budget_ms)) {
+    while (!clean_play && !rcp_need_.empty() && (made < 2 || MsSince(t0) < translate_budget_ms)) {
       const uint32_t i = rcp_need_.front();
       if (rcp_want_only_ && !rcp_rec_want_[i]) break;  // 0.6.1 chapter hold: wanted records only (they are in front)
       if (rcp_async_ && cache_->LaterOutstanding() + 2 > 256) break;  // background queue full: the rest next slice
@@ -13091,11 +13097,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       rcp_logged_found_ = rcp_n_.vs_rebuilt + rcp_n_.ps_found;
       REXLOG_INFO("gow2_renderer: chapter recipe pack (frame {}): vertex shaders rebuilt {} of {} ({} offered), pixel "
                   "shaders found {} of {}, pipelines queued {} + already made {} of {} ({} waiting for a shader or a "
-                  "free job, {} failed, {} no GS), {} chapter lists started, {} records still to translate, {} idle slices | "
+                  "free job, {} failed, {} no GS), {} chapter lists started, {} records still to translate, {} idle slices "
+                  "(perf072: {} clean-play drains left to idle time, {} idle slices given to query answers) | "
                   "background translation {} ({} queued, {} taken in, {} outstanding, {:.0f} ms of background time)",
                   frame_, rcp_n_.vs_rebuilt, rcp_.vertex.size(), rcp_vs_offered_.load(std::memory_order_relaxed),
                   rcp_n_.ps_found, rcp_ps_.size(), rcp_n_.queued, rcp_n_.known, rcp_records_.size(),
                   rcp_waiting_.size(), rcp_n_.failed, rcp_n_.no_gs, rcp_n_.chapters_on, rcp_need_.size(), rcp_n_.idle_slices,
+                  rcp_n_.yielded, rcp_n_.idle_yields,
                   rcp_async_ ? "on" : "off", rcp_n_.async_queued, rcp_n_.async_adopted, cache_->LaterOutstanding(), cache_->LaterMs());
     }
     return !rcp_need_.empty() || cap_blocked;
@@ -13106,6 +13114,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // work. True = more can be done right now (the caller waits ~2 ms and comes back); false = wait for the game as usual.
   bool RecipeIdleWork() {
     if (!rcp_on_) return false;
+    // perf072 (--gow2_renderer_recipe_yield): strict-query answers still out = the game may be waiting for them; the
+    // caller then waits on the GPU's completion and writes them as they land, instead of spending ~2 ms on the pack
+    // and polling again ~1 ms later.
+    if (recipe_yield_ && StrictQueries() && !occ_pending_.empty()) {
+      ++rcp_n_.idle_yields;
+      return false;
+    }
     if (xenos::renderer::ShaderCache::SpirvAsync()) {  // 0.6.1: no draws or swaps here - converted shaders are taken in
       cache_->NewPollBudget();
       cache_->Poll();
@@ -13453,7 +13468,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     uint64_t vs_rebuilt = 0, ps_found = 0, queued = 0, known = 0, failed = 0, no_gs = 0, chapters_on = 0;
     uint64_t idle_slices = 0;  // job 617
     uint64_t async_queued = 0, async_adopted = 0;  // r070: --gow2_renderer_recipe_translate_async
+    uint64_t yielded = 0, idle_yields = 0;  // perf072: draw-path drains left to idle time / idle slices given to query answers
   } rcp_n_;
+  bool recipe_yield_ = false;  // perf072: --gow2_renderer_recipe_yield
   uint64_t rcp_logged_frame_ = 0, rcp_logged_done_ = 0, rcp_logged_found_ = 0;
   uint32_t rcp_clean_frames_ = 0;  // job 613: frames in a row with no skipped draw
   uint64_t rcp_list_started_frame_ = 0;  // job 613: frame the last chapter list started
