@@ -288,8 +288,17 @@ void Report(std::vector<Tracked>& threads, double wall_s) {
     std::vector<std::pair<uint64_t, std::string>> tops;
     for (auto& [n, c] : self) tops.push_back({c, n});
     std::sort(tops.begin(), tops.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (int k = 0; k < int(tops.size()) && k < 6; ++k) {
-      const std::string& fn = tops[k].second;
+    // perf072: also who allocates, frees and copies (heap calls are rarely in the top 6, but b2398e showed ~5% of
+    // Judgment's renderer thread in them with no caller listed)
+    std::vector<std::string> want;
+    for (int k = 0; k < int(tops.size()) && k < 6; ++k) want.push_back(tops[k].second);
+    for (const auto& [c, n] : tops)
+      if ((n.find("AllocateHeap") != std::string::npos || n.find("FreeHeap") != std::string::npos ||
+           n.find("SizeHeap") != std::string::npos || n == "memmove" || n == "memcpy" || n == "memset") &&
+          std::find(want.begin(), want.end(), n) == want.end() && c * 200 >= r.t->samples)  // 0.5% or more
+        want.push_back(n);
+    for (int k = 0; k < int(want.size()); ++k) {
+      const std::string& fn = want[k];
       std::unordered_map<std::string, uint64_t> callers;
       for (const auto& [h, s] : r.t->stacks) {
         if (!s.depth || name_of(s.pc[0]) != fn) continue;
