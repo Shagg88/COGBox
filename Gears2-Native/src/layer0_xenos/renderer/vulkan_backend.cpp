@@ -1214,6 +1214,7 @@ class VulkanBackend final : public Backend {
                          uint32_t b_size) override {
     if (!ready_ || lost_ || slot >= kCbCount || (stage != ShaderStage::kVertex && stage != ShaderStage::kPixel)) return;
     const uint32_t b = (stage == ShaderStage::kPixel ? kCbCount : 0) + slot;
+    if (stage == ShaderStage::kPixel) cb_share_[slot] = false;  // perf072 review: its own data from now on
     if (!a) a_size = 0;
     if (!b2) b_size = 0;
     a_size = std::min(a_size, kCbRange);
@@ -1266,6 +1267,7 @@ class VulkanBackend final : public Backend {
     SetConstants(ShaderStage::kVertex, slot, data, size);
     cb_shadow_[kCbCount + slot].valid = false;  // the pixel slot shares the vertex copy; its own data must upload
     SetCbOffset(kCbCount + slot, cb_offset_[slot]);
+    cb_share_[slot] = true;  // perf072 review: follows the vertex slot when it is uploaded again (ReuploadConstants)
   }
   void SetCbOffset(uint32_t b, uint32_t at) {
     if (cb_offset_[b] != at) { cb_offset_[b] = at; dirty_cb_ = true; }
@@ -3254,10 +3256,35 @@ class VulkanBackend final : public Backend {
   }
 
   // Everything a draw needs recorded before vkCmdDraw*: false = skip the draw.
+  // perf072 review (as D3D12's cbv_reupload_): a new command buffer keeps the slots' offsets, which point at ring space of
+  // the submission before - reused once it is done, so the slots would read other data. Skipped uploads (unchanged
+  // constants, the renderer's generation skips) and a submit forced in the middle of a draw's uploads (a full ring)
+  // left draws reading there. Every slot holding data is copied into this buffer's ring space at its first draw, from
+  // the shadow (always the slot's last data); a pixel slot that shares its vertex slot follows it.
+  bool cb_reupload_ = false;
+  bool cb_share_[kCbCount] = {};
+  void ReuploadConstants() {
+    cb_reupload_ = false;
+    for (uint32_t b = 0; b < 2 * kCbCount; ++b) {
+      if (b >= kCbCount && cb_share_[b - kCbCount]) {
+        SetCbOffset(b, cb_offset_[b - kCbCount]);
+        continue;
+      }
+      CbShadow& sh = cb_shadow_[b];
+      if (sh.valid || !sh.size || cb_offset_[b] < kRingReserved) continue;  // in this buffer already / unset (zeros)
+      uint64_t at = 0;
+      if (!RingAllocUniform(sh.size, at)) return;
+      std::memcpy(ring_.mapped + at, sh.data, sh.size);
+      sh.valid = true;
+      SetCbOffset(b, uint32_t(at));
+      stats_.upload_bytes += sh.size;
+    }
+  }
   bool PrepareDraw() {
     if (!ready_ || lost_ || !current_pipeline_ || !Record()) return false;
     Pipeline& p = *pipelines_[current_pipeline_];
     if (!p.ready.load(std::memory_order_acquire) || p.failed.load() || !p.pipeline) return false;
+    if (cb_reupload_) ReuploadConstants();
     // GitHub #202/#213/#131: no early-out for a draw without targets. The memory-export-only draws (the renderer binds
     // no targets for them, as on D3D12) were all skipped here, so their eA/eM writes never reached the guest mirror -
     // yet the end-of-frame export readback still copied the mirror's (stale / zero) bytes over guest memory. Judgment
@@ -4242,6 +4269,7 @@ class VulkanBackend final : public Backend {
     bound_index_ = VK_NULL_HANDLE;
     dirty_sets_ = dirty_cb_ = dirty_viewport_ = dirty_scissor_ = dirty_stencil_ = dirty_blend_ = true;
     for (auto& sh : cb_shadow_) sh.valid = false;  // patch 0080: the ring copies may belong to a finished submission
+    cb_reupload_ = true;  // perf072 review: and the offsets still point there - copied again at the first draw
     dirty_views_ = dirty_samplers_ = true;         // and the sets are looked up again, which marks their pools in use
     TsBegin();
     TsCat();
