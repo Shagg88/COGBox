@@ -1320,3 +1320,26 @@ extern "C" void sub_8263BBA0(PPCContext& __restrict ctx, uint8_t* base) {  // FC
   __imp__sub_8263BBA0(ctx, base);
 }
 #endif  // GOW2_TU6
+
+// perf072 (outside research: santiquiroz/gears-of-war-2-pc-port src/gow2_idle_worker.cpp, BSD-3, disc addresses
+// sub_823348E0 / Sleep sub_82AA85B8 / return 0x82334B14; their measurement: at 30 fps the game's CPU 166% -> 69% of a
+// core, on 4 cores unlocked 150 -> 184 fps): the engine's queued-work thread polls its queue and the clock in a loop and,
+// when the queue is empty, calls Sleep(0) - a yield, so it spins a whole core. In TU6 the loop is sub_823452E0 (same
+// size, 0x2C8, and the call at the same offset as the disc's) calling Sleep = sub_82AC2AE0 (li r4,0; b SleepEx
+// sub_82ACC2C0, the one caller of KeDelayExecutionThread) from 0x82345510. That one call sleeps 1 ms instead (the
+// process timer resolution is already the finest, patch 0087). Every other Sleep caller is untouched.
+REXCVAR_DEFINE_BOOL(gow2_idle_worker_sleep, true, "Gears2",
+                    "The engine's queued-work thread sleeps 1 ms when its queue is empty instead of yielding in a loop "
+                    "(which keeps a whole CPU core busy). false = the game's own Sleep(0)");
+#if defined(GOW2_TU6) && GOW2_TU6
+extern "C" void __imp__sub_82AC2AE0(PPCContext& ctx, uint8_t* base);
+extern "C" void sub_82AC2AE0(PPCContext& ctx, uint8_t* base) {
+  static const bool idle_sleep = REXCVAR_GET(gow2_idle_worker_sleep);
+  if (idle_sleep && ctx.r3.u32 == 0 && static_cast<uint32_t>(ctx.lr) == 0x82345514u) {
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) REXLOG_INFO("gow2_idle_worker_sleep: the queued-work thread sleeps 1 ms when idle");
+    ctx.r3.u64 = 1;  // Sleep(1) through the game's own path (SleepEx -> KeDelayExecutionThread)
+  }
+  __imp__sub_82AC2AE0(ctx, base);
+}
+#endif  // GOW2_TU6
