@@ -145,9 +145,14 @@ if(GN_AS_LOCAL_LINES)
                                 "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/*.cpp")
     message(STATUS "${GN_GAME}: ${GN_MANIFEST} has non_argument_as_local - localize_fix.py runs after codegen")
 endif()
+# b2398n (27 Nov): the headers codegen writes (<game>_pch.h and the rest) are declared too. Undeclared, ninja judged the
+# precompiled header up to date before codegen ran; when codegen then changed <game>_pch.h (the as_local options change
+# it) every recompiled file failed with "has been modified since the precompiled header was built", in all four games.
+file(GLOB GN_GEN_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/*.h")
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/codegen.build.stamp"
            ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES}
+    BYPRODUCTS ${GN_GEN_HEADERS}
     COMMAND $<TARGET_FILE:rex::rexglue> codegen ${CMAKE_CURRENT_SOURCE_DIR}/${GN_MANIFEST}
     ${GN_LOCALIZE_FIX}
     DEPFILE "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/codegen.d"
