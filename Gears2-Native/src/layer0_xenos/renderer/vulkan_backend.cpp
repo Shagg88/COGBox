@@ -254,6 +254,7 @@ struct Pipeline {
   std::atomic<bool> failed{false};
   std::atomic<bool> promoted{false};  // 0.6.5: a queued job moved to the live queue once (as D3D12's backlog_class)
   std::atomic<bool> urged{false};     // 0.7.0: moved to the front once for a recording-thread wait (as D3D12's UrgeJob)
+  std::atomic<bool> drawn_recipe{false};  // 0.7.1: a draw needed it while it was a queued recipe job
 };
 
 struct PipelineJob {
@@ -832,6 +833,28 @@ class VulkanBackend final : public Backend {
             job_cv_.notify_one();
           }
         }
+        // 0.7.1 (as D3D12): a draw needs a pipeline the recipe pack queued - it becomes the draw's own job, so the play
+        // limit on recipe jobs never holds it (once per pipeline)
+        if (async && pending && recipe_play_limit_ && !pipeline_backlog_ && !pipeline_recipe_ &&
+            !p.drawn_recipe.exchange(true)) {
+          bool moved = false;
+          {
+            std::lock_guard<std::mutex> lock(job_mutex_);
+            for (auto q = jobs_.begin(); q != jobs_.end(); ++q) {
+              if (q->handle != handle || q->cache_fill) continue;
+              if (q->recipe) {
+                PipelineJob job = *q;
+                jobs_.erase(q);
+                if (recipe_queued_) --recipe_queued_;
+                job.recipe = false;
+                PushLiveLocked(job);  // behind the draws' earlier requests, ahead of the recipe jobs
+                moved = true;
+              }
+              break;
+            }
+          }
+          if (moved) job_cv_.notify_one();
+        }
         if (async) {
           if (pending) { ++stats_.pipelines_pending_draws; *pending = true; }
           return 0;
@@ -958,7 +981,11 @@ class VulkanBackend final : public Backend {
           std::lock_guard<std::mutex> lock(job_mutex_);
           for (auto q = jobs_.begin(); q != jobs_.end(); ++q) {
             if (q->handle != handle || q->cache_fill) continue;
-            if (q != jobs_.begin()) {
+            if (q == jobs_.begin() && q->recipe) {  // 0.7.1: already first, but no longer a recipe job (the play limit)
+              q->recipe = false;
+              if (recipe_queued_) --recipe_queued_;
+              moved = true;
+            } else if (q != jobs_.begin()) {
               PipelineJob job = *q;
               if (job.recipe && recipe_queued_) --recipe_queued_;
               job.recipe = false;

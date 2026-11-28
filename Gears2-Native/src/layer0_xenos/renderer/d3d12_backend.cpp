@@ -331,6 +331,7 @@ struct Pipeline {
   // that needs it moves the job to the front (PromoteBacklogJob) instead of waiting behind the whole recorded set.
   std::atomic<uint8_t> backlog_class{0xFF};
   std::atomic<bool> urged{false};  // 0.7.0: moved to the front of the queue once for a recording-thread wait (UrgeJob)
+  std::atomic<bool> drawn_recipe{false};  // 0.7.1: a draw needed it while it was a queued recipe job (DrawNeedsRecipeJob)
   // 0.6.3 (review r61 #3): the worker thread building this pipeline as a start-up backlog job at the lower backlog
   // priority (a real thread handle; null otherwise). Set under job_mutex_ when the job is taken; a draw that starts
   // waiting on it raises that thread to the workers' own priority (PromoteBacklogJob).
@@ -2023,6 +2024,11 @@ class D3D12Backend final : public Backend {
           return handle;
         }
         if (!pipeline_backlog_ && (pending || !async)) PromoteBacklogJob(handle, p);  // patch 0062
+        // 0.7.1: a draw needs a pipeline the recipe pack queued - it is the draw's own from now on, so the play limit on
+        // recipe jobs never holds it (once per pipeline)
+        if (async && pending && recipe_play_limit_ && !pipeline_backlog_ && !pipeline_recipe_ &&
+            !p.drawn_recipe.exchange(true))
+          DrawNeedsRecipeJob(handle);
         if (async) {
           if (pending) {
             ++stats_.pipelines_pending_draws;
@@ -5432,6 +5438,31 @@ class D3D12Backend final : public Backend {
   // alone. (Job 2397i, Gears 3 cold: such waits found their job behind a median 0.8 s of queue, so the bounded wait -
   // up to ~60 ms - nearly always ran out with the job not started: 121 waits, 0.9 s of the recording thread, nothing
   // drawn for it.)
+  // 0.7.1: a queued recipe job a draw needs becomes a draw's own job, placed as one (behind the draws' earlier requests,
+  // ahead of the recipe jobs). A job already taken by a worker is left alone.
+  void DrawNeedsRecipeJob(PipelineHandle handle) {
+    bool moved = false;
+    {
+      std::lock_guard<std::mutex> lock(job_mutex_);
+      for (uint32_t c = kPipelineClasses; c < kPipelinePriorities && !moved; ++c) {
+        auto& q = jobs_[c];
+        for (auto it = q.begin(); it != q.end(); ++it) {
+          if ((*it)->handle != handle) continue;
+          if ((*it)->recipe) {
+            std::unique_ptr<PipelineJob> job = std::move(*it);
+            q.erase(it);
+            job->recipe = false;
+            if (recipe_jobs_queued_[c]) --recipe_jobs_queued_[c];
+            PushJobLocked(std::move(job));
+            ++recipe_drawn_;
+          }
+          moved = true;
+          break;
+        }
+      }
+    }
+    if (moved) job_cv_.notify_one();
+  }
   void UrgeJob(PipelineHandle handle) {
     bool moved = false;
     {
@@ -5443,7 +5474,12 @@ class D3D12Backend final : public Backend {
         auto& from = jobs_[c];
         for (auto it = from.begin(); it != from.end(); ++it) {
           if ((*it)->handle != handle) continue;
-          if (c == kPipelinePriorities - 1 && it == from.begin()) { moved = true; break; }  // already first
+          if (c == kPipelinePriorities - 1 && it == from.begin()) {  // already first
+            // 0.7.1: but no longer a recipe job (the play limit must not hold a job the renderer waits for)
+            if ((*it)->recipe) { (*it)->recipe = false; if (recipe_jobs_queued_[c]) --recipe_jobs_queued_[c]; }
+            moved = true;
+            break;
+          }
           std::unique_ptr<PipelineJob> job = std::move(*it);
           from.erase(it);
           // 0.7.0: the renderer waits for it - no longer a recipe job (counted and reported as a draw's own)
@@ -5493,6 +5529,7 @@ class D3D12Backend final : public Backend {
   uint64_t urged_jobs_ = 0, urged_reported_ = 0;  // 0.7.0 (under job_mutex_): UrgeJob moves
   uint32_t recipe_jobs_queued_[kPipelinePriorities] = {};  // 0.7.0 (under job_mutex_): recipe jobs in each queue
   uint64_t recipe_busy_ = 0;        // 0.7.1 (under job_mutex_): recipe jobs being built
+  uint64_t recipe_drawn_ = 0;       // 0.7.1 (under job_mutex_): recipe jobs a draw needed (DrawNeedsRecipeJob)
   uint32_t recipe_play_limit_ = 0;  // 0.7.1: 0 = no limit (fixed before the workers start)
   bool JobsQueued() const {  // under job_mutex_
     const bool recipe_capped = RecipeCapped();  // 0.7.1
