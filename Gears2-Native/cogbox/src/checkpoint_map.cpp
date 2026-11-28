@@ -4,7 +4,9 @@
 
 #include <cctype>
 #include <filesystem>
+#include <algorithm>
 #include <map>
+#include <vector>
 #include <system_error>
 
 std::string checkpoint_map_from_bytes(const std::string &bytes)
@@ -37,8 +39,8 @@ std::string newest_checkpoint_map(const std::string &user_dir, const char *title
     std::error_code ec;
     const fs::path root = fs::u8path(user_dir) / "B13EBABEBABEBABE" / title_id;
     if (!fs::is_directory(root, ec)) return "";
-    fs::path newest;
-    fs::file_time_type newestT{};
+    struct Cand { fs::path p; fs::file_time_type t; uintmax_t size; };
+    std::vector<Cand> cands;
     for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         const std::string rel = it->path().lexically_relative(root).u8string();
@@ -51,18 +53,32 @@ std::string newest_checkpoint_map(const std::string &user_dir, const char *title
         if (ec || size == 0 || size > (8u << 20)) { ec.clear(); continue; }
         const auto t = it->last_write_time(ec);
         if (ec) { ec.clear(); continue; }
-        if (newest.empty() || t > newestT) { newest = it->path(); newestT = t; }
+        cands.push_back({it->path(), t, size});
     }
-    if (newest.empty()) return "";
-    std::string bytes;
-    if (!read_file(newest.u8string(), bytes, 8u << 20)) return "";
-    return checkpoint_map_from_bytes(bytes);
+    std::sort(cands.begin(), cands.end(), [](const Cand &x, const Cand &y) { return x.t > y.t; });
+    // (review) env_refresh runs often (every Play refreshes all four games): a file is read again only when it changed
+    static std::map<std::string, std::string> cache;
+    for (const Cand &c : cands) {   // (review) the newest checkpoint that names a map, not only the newest file
+        const std::string key = c.p.u8string() + "|" + std::to_string(c.size) + "|" +
+                                std::to_string((long long)c.t.time_since_epoch().count());
+        auto hit = cache.find(key);
+        std::string map;
+        if (hit != cache.end()) map = hit->second;
+        else {
+            std::string bytes;
+            if (read_file(c.p.u8string(), bytes, 8u << 20)) map = checkpoint_map_from_bytes(bytes);
+            if (cache.size() > 64) cache.clear();
+            cache[key] = map;
+        }
+        if (!map.empty()) return map;
+    }
+    return "";
 }
 
 const char *first_chapter_map(int g)
 {
     // Shagg 12:00: Gears 1 sp_prison_p, Gears 2 sp_hospital_p, Judgment sp_00_museum_p are chapter 1; Gears 3's is not
-    // sp_ravens_p - its campaign opens with the prologue "Troubled Past", Marcus' dream (cell, battlefield) - sp_nightmare_p [S: gamepressure.com walkthrough; to confirm in a test log]
+    // sp_ravens_p - its campaign opens with the prologue "Troubled Past", Marcus' dream (cell, battlefield) - sp_nightmare_p (the prologue "Troubled Past"; Shagg 12:08: correct)
     static const char *const k[] = { "sp_hospital_p", "sp_nightmare_p", "sp_00_museum_p", "sp_prison_p" };   // G2, G3, J, G1
     return g >= 0 && g < 4 ? k[g] : "";
 }

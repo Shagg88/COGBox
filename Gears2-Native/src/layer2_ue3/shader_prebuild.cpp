@@ -1224,25 +1224,31 @@ void Ue3InstallShaderPrebuildIfRequested() {
           a = b + 1;
           if (m.ends_with(".xxx")) m.resize(m.size() - 4);
           if (m.size() > 2 && m.ends_with("_p")) m.resize(m.size() - 2);   // sp_ravens_p -> sp_ravens
-          if (m.size() < 4) continue;
-          if (std::find(stems.begin(), stems.end(), m) == stems.end()) stems.push_back(m);
+          if (m.size() < 4) m.clear();   // (review) an empty place keeps its rank: ";sp_prison_p" = no save, chapter 1 second
+          if (!m.empty() && std::find(stems.begin(), stems.end(), m) != stems.end()) m.clear();
+          stems.push_back(m);
         }
       }
       auto rank_of = [&stems](const std::string& lname) -> int {   // lname: lower-case file name
         for (size_t r = 0; r < stems.size(); ++r)
-          if (lname == stems[r] + "_p.xxx" || lname.starts_with(stems[r] + "_")) return int(r);
+          if (!stems[r].empty() && lname.starts_with(stems[r] + "_")) return int(r);   // <map>_p.xxx and <map>_*.xxx
         return -1;
       };
-      std::vector<std::pair<std::filesystem::path, uintmax_t>> first_files;
-      std::vector<int> first_ranks;
-      if (!stems.empty()) {
+      std::vector<std::pair<std::filesystem::path, uintmax_t>> first_files, bins;
+      // (review) the shader caches (*shadercache*.bin) stay right after the done-list, before the likely maps' packages
+      caches.erase(std::remove_if(caches.begin(), caches.end(),
+                                  [&](const auto& e) {
+                                    const std::string n = Lower(e.first.filename().string());
+                                    const bool bin = n.ends_with(".bin");
+                                    if (bin) bins.push_back(e);
+                                    return bin;
+                                  }),
+                   caches.end());
+      if (std::any_of(stems.begin(), stems.end(), [](const std::string& m) { return !m.empty(); })) {
         for (size_t r = 0; r < stems.size(); ++r)
           for (auto* list : {&caches, &packages})
             for (const auto& e : *list)
-              if (rank_of(Lower(e.first.filename().string())) == int(r)) {
-                first_files.push_back(e);
-                first_ranks.push_back(int(r));
-              }
+              if (rank_of(Lower(e.first.filename().string())) == int(r)) first_files.push_back(e);
         for (auto* list : {&caches, &packages})
           list->erase(std::remove_if(list->begin(), list->end(),
                                      [&](const auto& e) { return rank_of(Lower(e.first.filename().string())) >= 0; }),
@@ -1261,7 +1267,7 @@ void Ue3InstallShaderPrebuildIfRequested() {
       for (const auto& [path, size] : listed) listed_bytes += size;
       {
         std::lock_guard<std::mutex> lock(g_prebuild->mutex);
-        for (const auto* list : {&listed, &first_files, &caches, &packages})
+        for (const auto* list : {&listed, &bins, &first_files, &caches, &packages})
           for (const auto& [path, size] : *list)
             if (g_prebuild->opened.insert(Lower(path.filename().string())).second) {
               g_prebuild->waiting.insert(Lower(path.filename().string()));   // job 666

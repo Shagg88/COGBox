@@ -248,7 +248,8 @@ void env_refresh(App &a, int g)
         if (!e.recipe_pack.empty()) {
             const std::string saved = newest_checkpoint_map(e.user_data_root, k_tid2[g]);
             const std::string first = first_chapter_map(g);
-            e.likely_maps = saved.empty() || saved == first ? first : saved + ";" + first;
+            // (review) no save: ";<chapter 1>" so chapter 1 stays second (tier 2; layer 2 keeps the empty place)
+            e.likely_maps = saved == first ? first : saved + ";" + first;
         }
     }
     e.prompt_dir = dir_exists(join(exe_dir(), "prompts\\keyboard")) ? join(exe_dir(), "prompts\\keyboard") : "";   // job 629
