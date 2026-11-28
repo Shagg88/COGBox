@@ -137,24 +137,42 @@ endmacro()
 # the manifest, so the step counts as out of date), which rewrote the fixed files, and the game crashed at start
 # (sub_82CEFC78 reading its caller's r12).
 set(GN_LOCALIZE_FIX)
+set(GN_LOCALIZE_FIX_DEPENDS)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${GN_MANIFEST}" GN_AS_LOCAL_LINES REGEX "^[ \t]*non_argument_as_local[ \t]*=[ \t]*true")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${GN_MANIFEST}")
 if(GN_AS_LOCAL_LINES)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(GN_LOCALIZE_FIX COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/../tools/localize_fix.py"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/*.cpp")
+    # review 27 Nov: a change to the script re-runs codegen + the fix (it was not an input: bc44faf3's fix never reached
+    # an already generated tree)
+    set(GN_LOCALIZE_FIX_DEPENDS DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../tools/localize_fix.py")
     message(STATUS "${GN_GAME}: ${GN_MANIFEST} has non_argument_as_local - localize_fix.py runs after codegen")
 endif()
 # b2398n (27 Nov): the headers codegen writes (<game>_pch.h and the rest) are declared too. Undeclared, ninja judged the
 # precompiled header up to date before codegen ran; when codegen then changed <game>_pch.h (the as_local options change
 # it) every recompiled file failed with "has been modified since the precompiled header was built", in all four games.
-file(GLOB GN_GEN_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/*.h")
+# Review 27 Nov: only the headers codegen itself writes (codegen_writer.cpp: <game>_pch.h, _funcs.h, _funcs.<n>.h,
+# _init.h) - the three fixed names always (also on a tree whose headers do not exist yet), the numbered ones found at
+# configure. Any other *.h in the folder would be an output nothing writes (after a clean: codegen at every build).
+set(GN_GEN_HEADERS)
+foreach(h pch funcs init)
+    list(APPEND GN_GEN_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/${GN_GAME}_${h}.h")
+endforeach()
+file(GLOB GN_GEN_FUNCS_PARTS "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/${GN_GAME}_funcs.*.h")
+foreach(h IN LISTS GN_GEN_FUNCS_PARTS)
+    get_filename_component(hn "${h}" NAME)
+    if(hn MATCHES "^${GN_GAME}_funcs\\.[0-9]+\\.h$")
+        list(APPEND GN_GEN_HEADERS "${h}")
+    endif()
+endforeach()
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/codegen.build.stamp"
            ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES}
     BYPRODUCTS ${GN_GEN_HEADERS}
     COMMAND $<TARGET_FILE:rex::rexglue> codegen ${CMAKE_CURRENT_SOURCE_DIR}/${GN_MANIFEST}
     ${GN_LOCALIZE_FIX}
+    ${GN_LOCALIZE_FIX_DEPENDS}
     DEPFILE "${CMAKE_CURRENT_SOURCE_DIR}/${GN_GEN_DIR}/codegen.d"
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     COMMENT "Generating recompiled code for ${GN_GAME}"
