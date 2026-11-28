@@ -12949,7 +12949,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (clean_play && !rcp_need_.empty()) ++rcp_n_.yielded;
     const auto t0 = std::chrono::steady_clock::now();
     uint32_t made = 0, taken = 0;
-    while (!rcp_need_.empty() && (clean_play ? taken < 1 : (made < 2 || MsSince(t0) < translate_budget_ms))) {
+    // (Review r070: with --gow2_renderer_recipe_translate_async taking a record only queues it for the background threads,
+    // so the clean-play one-a-frame cap would only starve them - the normal budget applies then.)
+    while (!rcp_need_.empty() &&
+           (clean_play && !rcp_async_ ? taken < 1 : (made < 2 || MsSince(t0) < translate_budget_ms))) {
       const uint32_t i = rcp_need_.front();
       if (rcp_want_only_ && !rcp_rec_want_[i]) break;  // 0.6.1 chapter hold: wanted records only (they are in front)
       if (rcp_async_ && cache_->LaterOutstanding() + 2 > 256) break;  // background queue full: the rest next slice
@@ -13141,8 +13144,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // be waiting for them; that loop then waits on the GPU's completion and writes them as they land, instead of
     // spending ~2 ms on the pack and polling again ~1 ms later. (Review: not the chapter hold's loop - it polls no
     // answers, so it would never get a slice.)
-    if (from_idle_loop && recipe_yield_ && StrictQueries() && !occ_pending_.empty()) {
+    if (from_idle_loop && recipe_yield_ && !prepare_all_ && StrictQueries() && !occ_pending_.empty()) {
       ++rcp_n_.idle_yields;
+      // (Review r070) finished background translations still go in, cheaply, so they don't wait for the next frame
+      if (rcp_async_) rcp_n_.async_adopted += cache_->AdoptLater(1.0);
       return false;
     }
     const uint64_t t0 = __rdtsc();
@@ -15170,7 +15175,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: query chunk submits (every {} queries) so far: {}", query_chunk_, occ_chunk_submits_total_);
     if (query_lead_ && StrictQueries())
       REXLOG_INFO("gow2_renderer: query section lead submits (perf072) so far: {}", occ_lead_submits_total_);
-    if (backend_) {
+    if (backend_ && REXCVAR_GET(gow2_renderer_destroy_no_drain)) {  // (review r070: only with the switch on)
       const gpu::BackendStats& bst = backend_->Stats();
       REXLOG_INFO("gow2_renderer: texture destroys (perf072) so far: {} waited for the recording thread, {} did not",
                   bst.destroy_drains, bst.destroy_drains_avoided);

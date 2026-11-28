@@ -435,10 +435,11 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_query_lead_submit, false, "Gears2",
 REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_yield, false, "Gears2",
                     "perf072 (b2398e Gears 3 profile: the recipe pack translated shaders on the draw path in clean play, "
                     "2.7% of the renderer thread, and its idle slices ran while the game waited for occlusion answers): "
-                    "in clean play (no draws skipped this frame, past the first 64 draws) the pack translates only in the "
-                    "renderer's idle time, and an idle slice is not taken while strict-query answers are still out (the "
-                    "renderer waits for the GPU instead and writes them at once). Loading screens, menus and frames that "
-                    "miss draws as before. false = as 0.7.0");
+                    "in clean play (no draws skipped this frame, past the first 64 draws, no record the game's packages "
+                    "want waiting) the draw path takes one record a frame and leaves the rest to the renderer's idle time, "
+                    "and an idle slice is not taken while strict-query answers are still out (the renderer waits for the "
+                    "GPU instead and writes them at once). Loading screens, menus and frames that miss draws as before. "
+                    "false = as 0.7.0 (the default until it is measured)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_destroy_no_drain, false, "Gears2",
                     "perf072 (D3D12 with threaded recording; b2398e Gears 3 profile: DestroyTexture 3.3% of the renderer "
                     "thread, nearly all of it waiting): a destroyed texture's render-target / depth view slots are freed "
