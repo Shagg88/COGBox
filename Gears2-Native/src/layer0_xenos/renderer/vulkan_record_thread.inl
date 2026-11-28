@@ -90,14 +90,21 @@ class Recorder {
   }
   bool Direct() const { return direct_; }
   // perf072 (RecordNativeVulkan): `fn` runs on the recording thread, in order with the encoded calls (at once in direct
-  // mode). The function object is freed by the replay (Stop drains first).
+  // mode). The function objects are owned by callbacks_ (in encode order = replay order): the replay frees each one after
+  // calling it; ones a failed replay never reached are freed with the recorder (review of 46ab61b6: they leaked).
   void Callback(VkCommandBuffer cb, std::function<void(VkCommandBuffer)> fn) {
     if (direct_) {
       fn(cb);
       return;
     }
+    auto owned = std::make_unique<std::function<void(VkCommandBuffer)>>(std::move(fn));
+    std::function<void(VkCommandBuffer)>* raw = owned.get();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      callbacks_.push_back(std::move(owned));
+    }
     Enc e(*this, kCallback, cb);
-    Pod(new std::function<void(VkCommandBuffer)>(std::move(fn)));
+    Pod(raw);
   }
   // A call the thunks cannot encode: drain, then the caller's thread makes it (counted as a fallback).
   const Vk& Fallback() {
@@ -275,6 +282,7 @@ class Recorder {
   std::vector<std::vector<uint8_t>> free_;
   bool busy_ = false, stop_ = false;
   uint64_t depth_max_ = 0;
+  std::deque<std::unique_ptr<std::function<void(VkCommandBuffer)>>> callbacks_;  // kCallback payloads not yet replayed
   std::thread worker_;
   // written by the recording thread
   std::atomic<uint64_t> record_ns_{0};
@@ -889,8 +897,15 @@ inline void Recorder::Replay(std::vector<uint8_t>& block) {
       case kCallback: {
         auto* fn = rd.Pod<std::function<void(VkCommandBuffer)>*>();
         (*fn)(cb);
-        delete fn;
-        break;
+        std::unique_ptr<std::function<void(VkCommandBuffer)>> done;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (!callbacks_.empty() && callbacks_.front().get() == fn) {
+            done = std::move(callbacks_.front());
+            callbacks_.pop_front();
+          }
+        }
+        break;  // `done` frees it here, outside the lock
       }
       default:
         Fail(VK_ERROR_UNKNOWN, "Vulkan recording thread: unknown op");
