@@ -426,20 +426,20 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_query_wake_event, true, "Gears2",
                     "Strict queries: the renderer's idle loop sleeps on the GPU's completion event while answers are out "
                     "(woken the moment one lands). false = it polls them every ~1 ms instead (the launcher sets it under "
                     "Wine / Proton, where that event bridge is not tested)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_query_lead_submit, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_query_lead_submit, false, "Gears2",
                     "perf072 (strict queries; b2398f timeline: Gears 3's answers land 1.3 ms after the query batch is "
                     "submitted - the GPU first works through the draws recorded before it): when a section of "
                     "occlusion queries begins with 32 or more draws recorded since the last submit, those go to the GPU "
                     "first, so it runs them while we record the query boxes (at most 4 a frame). Changes no picture. "
                     "false = as 0.7.0");
-REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_yield, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_yield, false, "Gears2",
                     "perf072 (b2398e Gears 3 profile: the recipe pack translated shaders on the draw path in clean play, "
                     "2.7% of the renderer thread, and its idle slices ran while the game waited for occlusion answers): "
                     "in clean play (no draws skipped this frame, past the first 64 draws) the pack translates only in the "
                     "renderer's idle time, and an idle slice is not taken while strict-query answers are still out (the "
                     "renderer waits for the GPU instead and writes them at once). Loading screens, menus and frames that "
                     "miss draws as before. false = as 0.7.0");
-REXCVAR_DEFINE_BOOL(gow2_renderer_destroy_no_drain, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_destroy_no_drain, false, "Gears2",
                     "perf072 (D3D12 with threaded recording; b2398e Gears 3 profile: DestroyTexture 3.3% of the renderer "
                     "thread, nearly all of it waiting): a destroyed texture's render-target / depth view slots are freed "
                     "once the recording thread has replayed the calls encoded so far, instead of waiting for it there and "
