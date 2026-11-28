@@ -34,47 +34,50 @@ namespace ue3::native_viewport {
 
 inline std::atomic<uint32_t> g_viewport{0};  // the game's FViewport (guest address)
 inline std::atomic<uint32_t> g_lines{0};     // the true-1080p screen height (0 = off)
-// b2399d (Gears 1, 800 lines in a 1280x800 window): the viewport may already report a height other than the console's
-// 720 - there 1280x800, so the width alone was scaled by 800 / 720 (1424x800) and the game crashed reading guest 0 a
-// moment later. Larger screens scale by lines / the height the viewport reported at install (720 before = unchanged).
-inline std::atomic<uint32_t> g_h0{720};
 inline std::atomic<bool> g_installed{false};
 inline PPCFunc* g_orig_x = nullptr;
 inline PPCFunc* g_orig_y = nullptr;
 inline uint32_t g_fn_x = 0, g_fn_y = 0, g_slot = 0;
+// the getters' field offsets in the viewport (SizeX at +off_x, SizeY at +off_y = off_x + 4)
+inline std::atomic<uint32_t> g_off_x{0}, g_off_y{0};
 
-// 1280 -> 1920 (a multiple of 8, as the size function's width hooks); a value already larger is left alone.
-inline uint32_t ScaleW(uint32_t w) {
-  const uint32_t l = g_lines.load(std::memory_order_relaxed);
-  if (l && l < 720u)   // to-do list 25 Nov: a smaller screen - only a size still larger than it is scaled (b2397c: 640 -> 320 twice)
-    return (w > 1280u * l / 720u) ? (w * l / 720u + 7u) / 8u * 8u : w;
-  const uint32_t h0 = g_h0.load(std::memory_order_relaxed);
-  if (!h0 || h0 >= l) return w;   // the viewport already reports the screen's height: leave both sizes alone
-  return (l && w && w <= 1280u) ? (w * l / h0 + 7u) / 8u * 8u : w;
+inline uint32_t Load32(const uint8_t* base, uint32_t a) {
+  const uint8_t* p = base + a;
+  return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
 }
-// 720 -> 1080 (even); also a wide picture's smaller height (ultrawide) by the same factor.
-inline uint32_t ScaleH(uint32_t h) {
+
+// The viewport's size (w, h) as the menus should see it. Both sizes are decided TOGETHER from the viewport's live pair
+// (each getter reads the other field itself), so the two can never be scaled by different factors.
+// b2399d (Gears 1, 800 lines in a 1280x800 window): the viewport already reported 1280x800; the old per-size rules left
+// 800 alone but scaled 1280 by 800 / 720 (1424x800), and the game crashed reading guest 0 a moment later. Review of the
+// first fix: a stored install-time height goes stale when the viewport is re-made (NoteViewport) or resized.
+//   lines < 720 (to-do list 25 Nov, b2397c: 640 -> 320 twice): unchanged - each size only if still larger than the screen.
+//   lines >= 720: a viewport as tall as the screen (or taller) is left alone; else both sizes times lines / max(h, 720)
+//   (720 = the console's height: the same numbers as before for every 720-high viewport), and only if the width is not
+//   already wider than 16:9 at that height (then both are left alone, as a too-wide width was before).
+struct Size { uint32_t w, h; };
+inline Size ScalePair(uint32_t w, uint32_t h) {
   const uint32_t l = g_lines.load(std::memory_order_relaxed);
-  if (l && l < 720u) return (h > l) ? (h * l / 720u + 1u) & ~1u : h;   // to-do list 25 Nov (as ScaleW)
-  const uint32_t h0 = g_h0.load(std::memory_order_relaxed);
-  if (!h0 || h0 >= l) return h;
-  return (l && h && h <= h0) ? (h * l / h0 + 1u) & ~1u : h;
+  if (!l || !w || !h) return { w, h };
+  if (l < 720u)
+    return { (w > 1280u * l / 720u) ? (w * l / 720u + 7u) / 8u * 8u : w, (h > l) ? (h * l / 720u + 1u) & ~1u : h };
+  if (h >= l) return { w, h };
+  const uint32_t den = h > 720u ? h : 720u;
+  if (uint64_t(w) * 720u > uint64_t(1280u) * den) return { w, h };
+  return { (w * l / den + 7u) / 8u * 8u, (h * l / den + 1u) & ~1u };
 }
 
 inline void SizeXHook(PPCContext& ctx, uint8_t* base) {
   const uint32_t self = ctx.r3.u32;
   g_orig_x(ctx, base);
-  if (self && self == g_viewport.load(std::memory_order_relaxed)) ctx.r3.u64 = ScaleW(ctx.r3.u32);
+  if (self && self == g_viewport.load(std::memory_order_relaxed))
+    ctx.r3.u64 = ScalePair(ctx.r3.u32, Load32(base, self + g_off_y.load(std::memory_order_relaxed))).w;
 }
 inline void SizeYHook(PPCContext& ctx, uint8_t* base) {
   const uint32_t self = ctx.r3.u32;
   g_orig_y(ctx, base);
-  if (self && self == g_viewport.load(std::memory_order_relaxed)) ctx.r3.u64 = ScaleH(ctx.r3.u32);
-}
-
-inline uint32_t Load32(const uint8_t* base, uint32_t a) {
-  const uint8_t* p = base + a;
-  return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+  if (self && self == g_viewport.load(std::memory_order_relaxed))
+    ctx.r3.u64 = ScalePair(Load32(base, self + g_off_x.load(std::memory_order_relaxed)), ctx.r3.u32).h;
 }
 inline bool InImage(uint32_t a) { return a >= 0x82000000u && a < 0x84000000u && (a & 3u) == 0; }
 inline bool InHeap(uint32_t a) { return a >= 0x00100000u && a < 0xF0000000u && (a & 3u) == 0; }
@@ -90,7 +93,7 @@ inline bool PlainGetter(const uint8_t* base, uint32_t fn, uint32_t* off) {
 struct Result {
   bool ok = false;
   const char* why = "";
-  uint32_t w0 = 0, h0 = 0, w1 = 0, h1 = 0, fn_x = 0, fn_y = 0, slot = 0;
+  uint32_t w0 = 0, h0 = 0, w1 = 0, h1 = 0, fn_x = 0, fn_y = 0, slot = 0, off_x = 0, off_y = 0;
 };
 
 // The viewport may be made again (keeps the hooks; only the object compared changes).
@@ -115,7 +118,7 @@ inline Result Install(uint32_t viewport, uint32_t lines) {
     if (!PlainGetter(base, fx, &ox) || !PlainGetter(base, fy, &oy) || oy != ox + 4) return false;
     const uint32_t w = Load32(base, viewport + ox), h = Load32(base, viewport + oy);
     if (w < 320u || w > 4096u || h < 200u || h > 4096u) return false;
-    r.fn_x = fx, r.fn_y = fy, r.slot = i, r.w0 = w, r.h0 = h;
+    r.fn_x = fx, r.fn_y = fy, r.slot = i, r.w0 = w, r.h0 = h, r.off_x = ox, r.off_y = oy;
     return true;
   };
   bool found = try_slot(2);
@@ -126,7 +129,8 @@ inline Result Install(uint32_t viewport, uint32_t lines) {
   if (!ox || !oy || ox == &SizeXHook || oy == &SizeYHook) { r.why = "the getters are not in the dispatcher"; return r; }
   g_orig_x = ox;
   g_orig_y = oy;
-  g_h0.store(r.h0);
+  g_off_x.store(r.off_x);   // before the hooks go in: they read the other field through these
+  g_off_y.store(r.off_y);
   g_lines.store(lines);
   g_viewport.store(viewport);
   if (!d->SetFunction(r.fn_x, &SizeXHook) || !d->SetFunction(r.fn_y, &SizeYHook)) {
@@ -139,8 +143,9 @@ inline Result Install(uint32_t viewport, uint32_t lines) {
   g_fn_x = r.fn_x, g_fn_y = r.fn_y, g_slot = r.slot;
   g_installed.store(true);
   r.ok = true;
-  r.w1 = ScaleW(r.w0);
-  r.h1 = ScaleH(r.h0);
+  const Size s1 = ScalePair(r.w0, r.h0);
+  r.w1 = s1.w;
+  r.h1 = s1.h;
   return r;
 }
 
