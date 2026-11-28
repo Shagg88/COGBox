@@ -4215,7 +4215,8 @@ class VulkanBackend final : public Backend {
   // its worst case here: older submissions are waited for first (no new buffer), and only if the open buffer itself
   // holds the space it is submitted now, while nothing of this draw is in the ring.
   void ReserveUploadSpace(uint64_t bytes) override {
-    if (!ready_ || lost_ || !cmd_ || bytes > ring_.size / 2) return;
+    if (!ready_ || lost_ || !cmd_) return;
+    bytes = std::min(bytes, ring_.size / 4);  // (review) small rings
     const uint64_t need = bytes + (ring_head_ + bytes > ring_.size ? ring_.size - ring_head_ + kRingReserved : 0);
     while (ring_allocated_ - ring_freed_ + need > ring_.size && !ring_marks_.empty()) {
       WaitForFence(ring_marks_.front().fence);

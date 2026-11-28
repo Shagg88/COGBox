@@ -4410,16 +4410,20 @@ class D3D12Backend final : public Backend {
     return start >= upload_head_ && start + size < upload_tail_;
   }
   void ReserveUploadSpace(uint64_t bytes) override {
-    if (!list_open_ || !upload_ || !fence_ || bytes > upload_size_ / 2) return;
+    // (Review) also with no list open: AllocUpload submits the open list whenever it runs out, even with older lists
+    // holding the ring, so the room is made here either way (older lists first). Scaled to small rings.
+    if (!ready_ || lost_ || !upload_ || !fence_) return;
+    bytes = std::min(bytes, upload_size_ / 4);
     Retire(false);
     if (UploadFits(bytes, 16)) return;
     Retire(true);
     if (UploadFits(bytes, 16)) return;
-    while (!upload_markers_.empty()) {  // older lists: no submit needed
+    for (int n = 0; n < 64 && !upload_markers_.empty() && !lost_; ++n) {  // older lists: no submit needed
       WaitAt(upload_markers_.front().fence, 3);
       Retire(true);
       if (UploadFits(bytes, 16)) return;
     }
+    if (lost_ || !list_open_) return;  // no open list holds any of it: the ring is as free as it gets
     ++stats_.ring_waits;
     Submit();  // the open list alone holds the space
     if (!upload_markers_.empty()) WaitAt(upload_markers_.front().fence, 3);

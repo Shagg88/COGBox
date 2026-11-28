@@ -9667,6 +9667,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     sc.sys1[2] = XenosPcssMode();
     sc.sys1[3] = std::bit_cast<uint32_t>(XenosPcssRadius());
+    backend_->ReserveUploadSpace(8ull << 20);  // (review) as Draw: room before the first upload
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbSystem, &sc, sizeof(sc));
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbBoolLoop, &r[kRegBoolConst], 40 * 4);
     const XenosConstGenerations gens = const_gen_skip_ ? XenosConstGens() : XenosConstGenerations{};
@@ -11975,6 +11976,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (!sc.sys2[1]) sc.sys2[1] = 0xFFFFFFu;  // deviation: a never-written max (0) would clamp every index to 0
     sc.ndc_scale[0] = sc.ndc_scale[1] = sc.ndc_scale[2] = 1.0f;
     sc.ndc_scale[3] = float(res_scale_);
+    backend_->ReserveUploadSpace(8ull << 20);  // (review) as Draw: room before the first upload
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbSystem, &sc, sizeof(sc));
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbBoolLoop, &r[kRegBoolConst], 40 * 4);
     // Float constants: the same layout as the main path (compacted / trimmed), and the main path's generation
