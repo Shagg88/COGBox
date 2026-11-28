@@ -373,6 +373,22 @@ const char* StageProfile(gpu::ShaderStage stage) {
 
 }  // namespace
 
+// r070 (job b2398q, see the header): the chapter recipe pack's shaders translated on background threads.
+struct ShaderCache::LaterJob {
+  uint64_t hash = 0;
+  std::vector<uint32_t> dwords;
+  bool is_vertex = false;
+  uint32_t tess = 0;
+};
+struct ShaderCache::LaterDone {
+  std::unique_ptr<LaterJob> job;
+  std::unique_ptr<GuestShader> s;
+  dxbc_gen::DxbcTranslation dt;
+  bool spv_pending = false;
+  uint32_t spv_flags = 0;
+  double ms = 0.0;
+};
+
 ShaderCache::ShaderCache(gpu::Backend& backend, const ShaderCompilerFactory& factory, std::filesystem::path dir,
                          uint32_t threads)
     : backend_(backend), dir_(std::move(dir)) {
@@ -1698,21 +1714,7 @@ const GuestShader& ShaderCache::AdoptDxbc(uint64_t key, std::unique_ptr<GuestSha
   return ref;
 }
 
-// r070 (job b2398q, see the header): the chapter recipe pack's shaders translated on background threads.
-struct ShaderCache::LaterJob {
-  uint64_t hash = 0;
-  std::vector<uint32_t> dwords;
-  bool is_vertex = false;
-  uint32_t tess = 0;
-};
-struct ShaderCache::LaterDone {
-  std::unique_ptr<LaterJob> job;
-  std::unique_ptr<GuestShader> s;
-  dxbc_gen::DxbcTranslation dt;
-  bool spv_pending = false;
-  uint32_t spv_flags = 0;
-  double ms = 0.0;
-};
+// r070 TranslateLater / LaterWorker / AdoptLater (job b2398q, see the header); LaterJob / LaterDone are above the constructor.
 
 ShaderCache::Later ShaderCache::TranslateLater(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count,
                                                bool is_vertex, uint32_t tess_quad_segments) {
@@ -1811,8 +1813,8 @@ uint32_t ShaderCache::AdoptLater(double budget_ms) {
         if (!j.tess) SaveUcode(j.hash, j.is_vertex, j.dwords.data(), j.dwords.size());
         if (!j.is_vertex && j.tess == 1) NoteNoAlpha(j.hash);
         NoteSlowTranslate(j.hash, j.is_vertex, d->ms, j.dwords.size(), "recipe (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
-        stats_.translate_ms += d->ms;
-        ++stats_.translated;
+        later_ms_ += d->ms;  // (review r070) background time, not added to stats_ (the renderer's own, in HITCH lines)
+        ++later_translated_;
         AdoptDxbc(key, std::move(d->s), d->dt.bytecode, d->dt.meta, d->spv_pending, d->spv_flags);
       }
     }

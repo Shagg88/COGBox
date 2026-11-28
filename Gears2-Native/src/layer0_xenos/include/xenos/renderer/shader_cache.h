@@ -166,6 +166,14 @@ class ShaderCache {
   uint32_t AdoptLater(double budget_ms);
   // Background translations queued or finished but not adopted yet.
   size_t LaterOutstanding() const { return later_outstanding_; }
+  // This shader is queued or translated in the background, not adopted yet (review r070: Find() is null for it, but it
+  // is coming - not "no package has brought it").
+  bool LaterQueued(uint64_t ucode_hash, bool is_vertex, uint32_t tess_quad_segments = 0) const {
+    return later_keys_[is_vertex ? 1 : 0].count(KeyFor(ucode_hash, is_vertex, tess_quad_segments)) != 0;
+  }
+  // The background threads' own work, adopted so far (kept out of stats_: not the caller's thread's time).
+  uint64_t LaterTranslated() const { return later_translated_; }
+  double LaterMs() const { return later_ms_; }
   // Finishes compiles that are done (creates the backend shaders). Call often on the caller's thread.
   void Poll();
   size_t PendingCount() const { return in_flight_; }
@@ -405,6 +413,8 @@ class ShaderCache {
   std::vector<std::thread> later_workers_;
   std::unordered_map<uint64_t, uint8_t> later_keys_[2];  // caller's thread only
   size_t later_outstanding_ = 0;                          // caller's thread only
+  uint64_t later_translated_ = 0;                         // caller's thread only
+  double later_ms_ = 0.0;                                 // caller's thread only
   void LaterWorker();
   static uint64_t KeyFor(uint64_t ucode_hash, bool is_vertex, uint32_t tess_quad_segments) {
     return (is_vertex && tess_quad_segments) ? ucode_hash ^ (0x7E55ull << 48) ^ (uint64_t(tess_quad_segments) << 40)

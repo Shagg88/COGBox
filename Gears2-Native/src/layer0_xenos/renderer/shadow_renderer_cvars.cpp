@@ -63,11 +63,12 @@ REXCVAR_DEFINE_INT32(gow2_renderer_recipe_priority, -3, "Gears2",
                      "0.7.1: Windows priority of the pipeline workers while they build chapter recipe pack pipelines: -3 "
                      "auto (below normal while gow2_renderer_recipe_play_workers limits them, else the workers' own), -2 "
                      "lowest, -1 below normal, 0 normal (0.7.0). A pipeline a draw needs is never a recipe job");
-REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_translate_async, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_translate_async, false, "Gears2",
                     "r070 (job b2398q: from a cold shader cache the chapter recipe pack translated its shaders on the "
                     "renderer thread - ~20% of it, Gears 3 ~10.2 ms frames against ~8.2 for the first ~30 s): those "
                     "shaders are translated on 1-2 background threads and the renderer thread only takes the finished "
-                    "ones. false = as 0.7.0 (translated on the renderer thread, 4 ms a frame at most). D3D12 and Vulkan");
+                    "ones. false = as 0.7.0 (the default until it is measured: translated on the renderer thread, 4 ms a frame at "
+                    "most). D3D12 and Vulkan");
 REXCVAR_DEFINE_INT32(gow2_renderer_recipe_play_workers, 0, "Gears2",
                      "0.7.1 (Gears 3 / Judgment: 'Building shaders' near 64 for ~30 s at about half the frame rate): at most "
                      "this many chapter recipe pack pipelines are built at once while the game is being played, at the "

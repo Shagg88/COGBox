@@ -2177,7 +2177,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         if (ms >= 300.0)  // a short one would only flash the indicator
           XenosSetLoadHold(true, uint32_t(std::min<uint64_t>(total, UINT32_MAX)), uint32_t(std::min<uint64_t>(left, UINT32_MAX)));
       }
-      if (rcp_need_.empty() || !rcp_rec_want_[rcp_need_.front()])  // nothing to translate: the workers have the rest
+      if (rcp_need_.empty() || !rcp_rec_want_[rcp_need_.front()] ||  // nothing to translate: the workers have the rest
+          (rcp_async_ && cache_->LaterOutstanding() + 2 > 256))    // r070 (review): background queue full - no spin
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     rcp_want_only_ = false;
@@ -12851,6 +12852,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const auto& parked = rcp_parked_[vertex ? 1 : 0];
     const auto it = parked.find(hash);
     if (it == parked.end()) return false;  // not found in a package yet
+    if (rcp_async_ && cache_->LaterQueued(hash, vertex, tess)) return false;  // (review) queued already: not counted twice
     if (rcp_async_ &&
         cache_->TranslateLater(hash, it->second.data(), it->second.size(), vertex, tess) ==
             rr::ShaderCache::Later::kQueued) {
@@ -13072,7 +13074,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     if (idle)
       return !rcp_need_.empty() || made || cap_blocked || rcp_n_.queued + rcp_n_.known != done_before ||
-             adopted_now;  // r070: a slice that took finished background translations in (not a busy wait for them)
+             adopted_now || cache_->LaterOutstanding() != 0;  // r070 (review): results still due - poll again (~1 ms,
+                                                              // as cap_blocked), or a pause would leave them waiting
     const uint64_t done = rcp_n_.queued + rcp_n_.known;
     if (frame_ >= rcp_logged_frame_ + 300 && (done != rcp_logged_done_ || rcp_n_.vs_rebuilt + rcp_n_.ps_found != rcp_logged_found_)) {
       rcp_logged_frame_ = frame_;
@@ -13081,11 +13084,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: chapter recipe pack (frame {}): vertex shaders rebuilt {} of {} ({} offered), pixel "
                   "shaders found {} of {}, pipelines queued {} + already made {} of {} ({} waiting for a shader or a "
                   "free job, {} failed, {} no GS), {} chapter lists started, {} records still to translate, {} idle slices | "
-                  "background translation {} ({} queued, {} taken in, {} outstanding)",
+                  "background translation {} ({} queued, {} taken in, {} outstanding, {:.0f} ms of background time)",
                   frame_, rcp_n_.vs_rebuilt, rcp_.vertex.size(), rcp_vs_offered_.load(std::memory_order_relaxed),
                   rcp_n_.ps_found, rcp_ps_.size(), rcp_n_.queued, rcp_n_.known, rcp_records_.size(),
                   rcp_waiting_.size(), rcp_n_.failed, rcp_n_.no_gs, rcp_n_.chapters_on, rcp_need_.size(), rcp_n_.idle_slices,
-                  rcp_async_ ? "on" : "off", rcp_n_.async_queued, rcp_n_.async_adopted, cache_->LaterOutstanding());
+                  rcp_async_ ? "on" : "off", rcp_n_.async_queued, rcp_n_.async_adopted, cache_->LaterOutstanding(), cache_->LaterMs());
     }
     return !rcp_need_.empty() || cap_blocked;
   }
@@ -13208,7 +13211,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (made != prepare_last_made_ || !prepare_progress_at_.time_since_epoch().count()) prepare_progress_at_ = now;
     const bool only_slow_left = left > 0 && left <= 4 && now - prepare_progress_at_ >= std::chrono::seconds(30);
     const bool quiet = !reading && !inbox && rcp_need_.empty() && rcp_ready_left_ == 0 && (left == 0 || only_slow_left) &&
-                       cache_->PendingCount() == 0 && rec_waiting_.empty();  // 0.6.1: no shader still being converted
+                       cache_->PendingCount() == 0 && rec_waiting_.empty() &&  // 0.6.1: no shader still being converted
+                       cache_->LaterOutstanding() == 0;  // r070 (review): nor translated in the background
     if (made != prepare_last_made_ || !quiet) prepare_quiet_since_ = now;
     if (only_slow_left && quiet && now - prepare_quiet_since_ >= std::chrono::seconds(3))
       REXLOG_INFO("gow2_renderer: prepare all: {} pipeline(s) still in the graphics driver after 30 s without progress - "
@@ -13380,7 +13384,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const rr::GuestShader* vsg = cache_->Find(r.vs_hash, true, r.tess_n);
       const rr::GuestShader* psg = (r.flags & 1) ? cache_->Find(r.ps_hash, false, (r.flags >> 2) & 1) : nullptr;
       if (!vsg || ((r.flags & 1) && !psg)) {
-        ++missing;
+        // r070 (review): a shader still being translated in the background is coming, not missing (else a hold ends
+        // early as "all built")
+        const bool vs_coming = vsg || cache_->LaterQueued(r.vs_hash, true, r.tess_n);
+        const bool ps_coming = !(r.flags & 1) || psg || cache_->LaterQueued(r.ps_hash, false, (r.flags >> 2) & 1);
+        if (vs_coming && ps_coming) ++coming;
+        else ++missing;
         continue;
       }
       if (vsg->state == rr::ShaderState::kFailed || (psg && psg->state == rr::ShaderState::kFailed)) continue;
