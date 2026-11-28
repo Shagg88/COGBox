@@ -4839,6 +4839,8 @@ class D3D12Backend final : public Backend {
     if (backlog_play_limit_ >= n) backlog_play_limit_ = 0;  // no limit at all
     recipe_play_limit_ = options_.recipe_play_workers > 0 ? std::min(uint32_t(options_.recipe_play_workers), n) : 0u;  // 0.7.1
     if (recipe_play_limit_ >= n) recipe_play_limit_ = 0;
+    recipe_prio_ = options_.recipe_thread_priority <= -3 ? (recipe_play_limit_ ? backlog_prio_ : prio)
+                                                         : std::min(prio, std::clamp(options_.recipe_thread_priority, -2, 0));
     for (uint32_t i = 0; i < n; ++i)
       workers_.emplace_back([this, prio] {
         if (prio != 0) SetThreadPriority(GetCurrentThread(), prio == -1 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_LOWEST);
@@ -4853,7 +4855,7 @@ class D3D12Backend final : public Backend {
     REXLOG_INFO("gow2_renderer: chapter recipe pack pipelines: at most {} built at once during play, at {} priority (0.7.1; "
                 "gow2_renderer_recipe_play_workers)",
                 recipe_play_limit_ ? std::to_string(recipe_play_limit_) : std::string("all workers"),
-                prio_name(recipe_play_limit_ ? backlog_prio_ : prio));
+                prio_name(recipe_prio_));
     return !workers_.empty();
   }
   // 0.6.3: Windows priority for one job, back to the worker's own afterwards (-2 lowest, -1 below normal, 0 normal).
@@ -4998,7 +5000,7 @@ class D3D12Backend final : public Backend {
       } clear_builder{backlog_job ? job->target : nullptr};
       // 0.7.1: a recipe pack job too, when the play limit is on (nothing draws with it yet; a draw that needs it now has
       // its own request ahead of the recipe jobs)
-      PrioScope backlog_prio{worker_prio_, backlog_job || (recipe_job && recipe_play_limit_) ? backlog_prio_ : worker_prio_};
+      PrioScope backlog_prio{worker_prio_, backlog_job ? backlog_prio_ : recipe_job ? recipe_prio_ : worker_prio_};
       // r63 A / r67 1: lowered after the unlock (a holder of job_mutex_ that lowers itself can be preempted and stall
       // the render thread), so a draw may have promoted this job just before. PromoteBacklogJob sets backlog_class to
       // 0xFF before it raises: seen here, raise again ourselves; else its raise comes after this lowering and sticks.
@@ -5531,6 +5533,7 @@ class D3D12Backend final : public Backend {
   uint64_t recipe_busy_ = 0;        // 0.7.1 (under job_mutex_): recipe jobs being built
   uint64_t recipe_drawn_ = 0;       // 0.7.1 (under job_mutex_): recipe jobs a draw needed (DrawNeedsRecipeJob)
   uint32_t recipe_play_limit_ = 0;  // 0.7.1: 0 = no limit (fixed before the workers start)
+  int recipe_prio_ = 0;             // 0.7.1: a recipe job's priority (-2 lowest, -1 below normal, 0 normal)
   bool JobsQueued() const {  // under job_mutex_
     const bool recipe_capped = RecipeCapped();  // 0.7.1
     for (uint32_t p = kPipelineClasses; p < kPipelinePriorities; ++p)  // the live queues

@@ -330,6 +330,9 @@ struct BackendOptions {
   // 0.7.1 ("Building shaders" sat at ~64 for ~30 s at half the frame rate): chapter recipe pack jobs being built at once
   // while the game is played (0 = no limit, as 0.7.0); they run at the backlog priority. A draw's own job is never held.
   int recipe_play_workers = 2;
+  // 0.7.1: Windows priority of a recipe pack job: -3 auto (the backlog priority while recipe_play_workers limits them, else
+  // the worker's own), -2 lowest, -1 below normal, 0 normal.
+  int recipe_thread_priority = -3;
   // 0.7.0 (TODO: shaders stuck behind others): a pipeline the recording thread is about to wait for (a full-screen
   // pass, a depth-only or stand-in draw, memexport) moves to the very front of the workers' queue, so the next free
   // worker builds it - before, it waited at the back of the live queue and the bounded wait usually ran out with the

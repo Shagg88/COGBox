@@ -2165,6 +2165,9 @@ class VulkanBackend final : public Backend {
     worker_count_ = n;  // read by the workers (workers_ grows while they start)
     recipe_play_limit_ = options_.recipe_play_workers > 0 ? std::min<size_t>(size_t(options_.recipe_play_workers), n) : 0;
     if (recipe_play_limit_ >= n) recipe_play_limit_ = 0;  // 0.7.1: no limit at all
+    // 0.7.1: a recipe job's priority (the workers run at normal): auto = below normal while limited
+    recipe_prio_ = options_.recipe_thread_priority <= -3 ? (recipe_play_limit_ ? -1 : 0)
+                                                         : std::clamp(options_.recipe_thread_priority, -2, 0);
     workers_.reserve(n);
     for (uint32_t i = 0; i < n; ++i) workers_.emplace_back([this] { Worker(); });
     REXLOG_INFO("gow2_renderer: Vulkan pipeline workers: {} thread(s); chapter recipe pack pipelines at most {} at once "
@@ -2243,8 +2246,9 @@ class VulkanBackend final : public Backend {
       const auto t0 = std::chrono::steady_clock::now();
       job.live = !backlog;
 #ifdef _WIN32
-      const bool lowered = recipe_job && recipe_play_limit_;  // 0.7.1: below normal for a recipe pack job
-      if (lowered) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+      const bool lowered = recipe_job && recipe_prio_ < 0;  // 0.7.1: a recipe pack job at its own priority
+      if (lowered)
+        SetThreadPriority(GetCurrentThread(), recipe_prio_ == -1 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_LOWEST);
 #endif
       Build(job);
 #ifdef _WIN32
@@ -4750,6 +4754,7 @@ class VulkanBackend final : public Backend {
   size_t recipe_queued_ = 0;       // 0.7.0 (under job_mutex_): recipe jobs in jobs_
   size_t recipe_busy_ = 0;         // 0.7.1 (under job_mutex_): recipe jobs being built
   size_t recipe_play_limit_ = 0;   // 0.7.1: 0 = no limit (set before the workers start)
+  int recipe_prio_ = 0;            // 0.7.1: -2 lowest, -1 below normal, 0 normal
   std::atomic<int64_t> play_until_ms_{0};  // 0.7.1: NotePlayFrame
   // 0.6.1: the game's occlusion queries (see BeginOcclusionQuery).
   static constexpr uint32_t kGqBlock = 256, kGqBlocks = 128, kGqMaxParts = 256;
