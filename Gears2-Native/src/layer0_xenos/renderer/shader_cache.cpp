@@ -689,6 +689,7 @@ void ShaderCache::NoteLiveWait(const Job& job) {
 }
 
 void ShaderCache::FinishJob(std::unique_ptr<Job> job) {
+  ++finished_jobs_;  // r070 (review): a pending shader became ready / failed (the recipe idle poll looks again)
   --in_flight_;
   NoteLiveWait(*job);
   if(job->overlay_job && job->ok && backend_.GetShaderIL()==gpu::ShaderIL::kSpirv) {

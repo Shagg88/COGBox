@@ -174,6 +174,8 @@ class ShaderCache {
   // The background threads' own work, adopted so far (kept out of stats_: not the caller's thread's time).
   uint64_t LaterTranslated() const { return later_translated_; }
   double LaterMs() const { return later_ms_; }
+  // Pending shaders finished by Poll / WaitReady so far (compiles, SPIR-V conversions): ready or failed now.
+  uint64_t FinishedJobs() const { return finished_jobs_; }
   // Finishes compiles that are done (creates the backend shaders). Call often on the caller's thread.
   void Poll();
   size_t PendingCount() const { return in_flight_; }
@@ -415,6 +417,7 @@ class ShaderCache {
   size_t later_outstanding_ = 0;                          // caller's thread only
   uint64_t later_translated_ = 0;                         // caller's thread only
   double later_ms_ = 0.0;                                 // caller's thread only
+  uint64_t finished_jobs_ = 0;                            // FinishJob's thread (the caller's)
   void LaterWorker();
   static uint64_t KeyFor(uint64_t ucode_hash, bool is_vertex, uint32_t tess_quad_segments) {
     return (is_vertex && tess_quad_segments) ? ucode_hash ^ (0x7E55ull << 48) ^ (uint64_t(tess_quad_segments) << 40)
