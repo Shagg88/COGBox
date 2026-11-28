@@ -21,8 +21,8 @@ ImU32 U(const ImVec4 &c, float alpha = 1.0f);
 
 extern ImFont *F_BODY, *F_BOLD, *F_SMALL, *F_HEAD, *F_TITLE, *F_HUGE;
 extern ImFont *F_ICON;   // 27 Nov: Font Awesome Free brands - the Discord and GitHub icons (ICON_DISCORD / ICON_GITHUB)
-#define ICON_DISCORD "ï"   // U+F392
-#define ICON_GITHUB  "ï"   // U+F09B
+#define ICON_DISCORD "\xEF\x8E\x92"   // U+F392
+#define ICON_GITHUB  "\xEF\x82\x9B"   // U+F09B
 
 void theme_fonts(ImGuiIO &io);   // loads the fonts at g_ui
 void theme_style();              // ImGui colours and shapes
