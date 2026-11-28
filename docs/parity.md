@@ -37,7 +37,6 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `option first_person_offset` | G2 G3 J | G1 | |
 | `option first_person_third_person_moves` | G2 G3 J | G1 | |
 | `option first_person_weapon` | G2 G3 J | G1 | |
-| `option first_person_head_control` | G2 | G1 G3 J | |
 
 ## Only where it applies
 
@@ -195,6 +194,7 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `option launch` | G2 | Only the name: Gears 2's command line is `--gow2_launch`; G1 / G3 / J have the same thing as the shared `--ue3_launch` (layer 2 launch_command_line.cpp) |
 | `option playlist_names` | G3 | Names Gears 3's Forces of Nature Guardian playlist, which no shipped text names (PR #383); no such playlist in the others |
 | `option horde_bots` | G2 G3 | Bots in Horde (#89, #237). G1 has no Horde; Judgment's wave mode is Survival, not looked at for bots |
+| `option first_person_head_control` | G2 | A Gears 2 TEST switch ("for tests", c7eac701): which skeletal control hides the head in first person (empty = the game's NeckScale headshot pop, what players get). Not in the launcher. G3 / J hide the head their own way |
 
 ## Test checklist
 
