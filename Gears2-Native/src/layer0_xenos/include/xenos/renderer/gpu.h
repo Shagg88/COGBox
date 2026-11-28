@@ -762,6 +762,10 @@ class Backend {
   // 0.7.0 (review of 6110f00c): a running count of GPU resources the backend released. The texture cache retries a texture
   // whose creation was refused sooner once it grew (memory may have come back). Default 0: only the time backoff.
   virtual uint64_t ResourcesReleased() const { return 0; }
+  // 0.7.1 (review finding, pre-existing): called before a draw's first upload. A backend whose upload ring would have to
+  // submit the open command list in the middle of the draw's uploads (data uploaded before that submit would then sit in
+  // reused space) makes the room now instead, before anything of the draw is in the ring. Default: nothing.
+  virtual void ReserveUploadSpace(uint64_t bytes) { (void)bytes; }
   // 0.6.2 (#311): gives a texture zero contents when its memory may hold another texture's bytes (D3D12: a placed
   // texture in a recycled, not-zeroed heap range; `force` also for a fresh range). True when a clear was recorded.
   // Default: nothing (Vulkan zeroes block-compressed images itself at creation).

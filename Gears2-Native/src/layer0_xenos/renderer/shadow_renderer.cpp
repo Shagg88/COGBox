@@ -10759,6 +10759,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     sc.sys1[2] = XenosPcssMode();  // notes/80 s.16: read by the PCSS shadow shaders, unused by every other shader
     sc.sys1[3] = std::bit_cast<uint32_t>(XenosPcssRadius());
     XENOS_SITE(1);
+    // 0.7.1 (review finding, pre-existing): room for this draw's uploads (constants, transient vertex data, indices) before
+    // the first of them, so a full ring is not submitted in the middle of them (both backends). 8 MB: well above one
+    // draw's constants and small ranges; big index / vertex buffers are kept on the GPU, not in the ring.
+    backend_->ReserveUploadSpace(8ull << 20);
     // Job 177: system and bool/loop constants are the same for both stages - one compare and upload for both.
     if (d.ps) {
       backend_->SetConstantsBoth(gpu::kCbSystem, &sc, sizeof(sc));

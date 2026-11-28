@@ -1367,8 +1367,8 @@ class VulkanBackend final : public Backend {
   // as the index buffer once per command buffer, each draw choosing its range with firstIndex.
   uint64_t DrawIndexedKeep(const uint32_t* indices, uint32_t index_count) override {
     if (!indices || !index_count || !Record()) return UINT64_MAX;
-    // (Review) a new buffer's constant copies first, so PrepareDraw allocates nothing after the indices; if it still
-    // had to (the index allocation itself began a new buffer), the indices are copied again into the current one.
+    // (Review) a new buffer's constant copies first, so PrepareDraw allocates nothing after the indices; if it still had
+    // to (its constant re-copy forced a submit), the indices are copied again into the current buffer.
     for (int g = 0; g < 4 && cb_reupload_; ++g) ReuploadConstants();
     uint64_t at = 0;
     if (!RingAlloc(uint64_t(index_count) * 4, 4, at)) return UINT64_MAX;
@@ -4209,6 +4209,24 @@ class VulkanBackend final : public Backend {
   // ---- the upload ring: allocations move a head forward and wrap; bytes are counted (padding included) so the ring
   // knows how much is in use: allocated_ - freed_, where a submission's completion frees everything allocated before
   // it was sent (RingMark.allocated). ----
+  // perf072 review (pre-existing since the ring): a full ring held only by the open buffer submits it inside RingAlloc
+  // - in the middle of a draw's uploads, so its transient vertex data, constants or indices already in the ring sit in
+  // the finished submission's space (fetch_ keeps the vertex offset). Before a draw's first upload the renderer asks for
+  // its worst case here: older submissions are waited for first (no new buffer), and only if the open buffer itself
+  // holds the space it is submitted now, while nothing of this draw is in the ring.
+  void ReserveUploadSpace(uint64_t bytes) override {
+    if (!ready_ || lost_ || !cmd_ || bytes > ring_.size / 2) return;
+    const uint64_t need = bytes + (ring_head_ + bytes > ring_.size ? ring_.size - ring_head_ + kRingReserved : 0);
+    while (ring_allocated_ - ring_freed_ + need > ring_.size && !ring_marks_.empty()) {
+      WaitForFence(ring_marks_.front().fence);
+      Retire();
+      if (lost_) return;
+    }
+    if (ring_allocated_ - ring_freed_ + need > ring_.size) {
+      ++stats_.ring_waits;
+      Submit();  // the next upload records into a new buffer (Record) and waits for this one if it must
+    }
+  }
   bool RingAlloc(uint64_t size, uint64_t align, uint64_t& at) {
     if (size > ring_.size / 2) { Fail(std::format("an upload of {} MB does not fit the {} MB ring", size >> 20, ring_.size >> 20)); return false; }
     for (;;) {
