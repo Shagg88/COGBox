@@ -34,6 +34,10 @@ namespace ue3::native_viewport {
 
 inline std::atomic<uint32_t> g_viewport{0};  // the game's FViewport (guest address)
 inline std::atomic<uint32_t> g_lines{0};     // the true-1080p screen height (0 = off)
+// b2399d (Gears 1, 800 lines in a 1280x800 window): the viewport may already report a height other than the console's
+// 720 - there 1280x800, so the width alone was scaled by 800 / 720 (1424x800) and the game crashed reading guest 0 a
+// moment later. Larger screens scale by lines / the height the viewport reported at install (720 before = unchanged).
+inline std::atomic<uint32_t> g_h0{720};
 inline std::atomic<bool> g_installed{false};
 inline PPCFunc* g_orig_x = nullptr;
 inline PPCFunc* g_orig_y = nullptr;
@@ -44,13 +48,17 @@ inline uint32_t ScaleW(uint32_t w) {
   const uint32_t l = g_lines.load(std::memory_order_relaxed);
   if (l && l < 720u)   // to-do list 25 Nov: a smaller screen - only a size still larger than it is scaled (b2397c: 640 -> 320 twice)
     return (w > 1280u * l / 720u) ? (w * l / 720u + 7u) / 8u * 8u : w;
-  return (l && w && w <= 1280u) ? (w * l / 720u + 7u) / 8u * 8u : w;
+  const uint32_t h0 = g_h0.load(std::memory_order_relaxed);
+  if (!h0 || h0 >= l) return w;   // the viewport already reports the screen's height: leave both sizes alone
+  return (l && w && w <= 1280u) ? (w * l / h0 + 7u) / 8u * 8u : w;
 }
 // 720 -> 1080 (even); also a wide picture's smaller height (ultrawide) by the same factor.
 inline uint32_t ScaleH(uint32_t h) {
   const uint32_t l = g_lines.load(std::memory_order_relaxed);
   if (l && l < 720u) return (h > l) ? (h * l / 720u + 1u) & ~1u : h;   // to-do list 25 Nov (as ScaleW)
-  return (l && h && h <= 720u) ? (h * l / 720u + 1u) & ~1u : h;
+  const uint32_t h0 = g_h0.load(std::memory_order_relaxed);
+  if (!h0 || h0 >= l) return h;
+  return (l && h && h <= h0) ? (h * l / h0 + 1u) & ~1u : h;
 }
 
 inline void SizeXHook(PPCContext& ctx, uint8_t* base) {
@@ -118,6 +126,7 @@ inline Result Install(uint32_t viewport, uint32_t lines) {
   if (!ox || !oy || ox == &SizeXHook || oy == &SizeYHook) { r.why = "the getters are not in the dispatcher"; return r; }
   g_orig_x = ox;
   g_orig_y = oy;
+  g_h0.store(r.h0);
   g_lines.store(lines);
   g_viewport.store(viewport);
   if (!d->SetFunction(r.fn_x, &SizeXHook) || !d->SetFunction(r.fn_y, &SizeYHook)) {
