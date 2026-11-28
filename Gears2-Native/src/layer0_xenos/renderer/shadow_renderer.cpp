@@ -1451,6 +1451,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           ++auto_submits_this_frame_;
           CountedSubmitEarly(kSubmitEveryNDraws);
         }
+      } else {
+        ++draws_since_submit_;  // perf072 (review): the query lead submit counts draws in every submit mode
       }
     }
     EndParts();
@@ -1493,9 +1495,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       // depth its boxes test against) goes to the GPU now, so the answers do not wait behind it after the batch submit.
       if (strict && query_lead_ && !occ_open_.open && occ_closed_in_batch_ == 0 && draws_since_submit_ >= 32 &&
           occ_lead_submits_ < 4) {
+        const uint64_t before = backend_->Stats().submits;
         CountedSubmitEarly(kSubmitQueryDraw);
-        ++occ_lead_submits_;
-        ++occ_lead_submits_total_;
+        ++occ_lead_submits_;  // (tried this frame: the limit)
+        if (backend_->Stats().submits != before) ++occ_lead_submits_total_;
       }
       if (occ_open_.open) {  // the previous query never got its end
         ++occ_stats_.unended;
@@ -12939,16 +12942,20 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     rcp_n_.async_adopted += adopted_now;
     // perf072 (--gow2_renderer_recipe_yield): in clean play the draw path leaves the translation to the idle slices
     // (the renderer waits for the game a quarter of the time in Gears 3, b2398e) - not on the frame's critical path.
-    const bool clean_play = !idle && recipe_yield_ && pending_this_frame_ == 0 && draw_index_ >= 64 && !prepare_all_;
-    if (clean_play) ++rcp_n_.yielded;
+    // (Review: one record a frame still goes - the renderer may never be idle outside the answer waits - and records an
+    // area the game streams in wants keep the full budget.)
+    const bool clean_play = !idle && recipe_yield_ && pending_this_frame_ == 0 && draw_index_ >= 64 && !prepare_all_ &&
+                            rcp_want_left_ == 0;
+    if (clean_play && !rcp_need_.empty()) ++rcp_n_.yielded;
     const auto t0 = std::chrono::steady_clock::now();
-    uint32_t made = 0;
-    while (!clean_play && !rcp_need_.empty() && (made < 2 || MsSince(t0) < translate_budget_ms)) {
+    uint32_t made = 0, taken = 0;
+    while (!rcp_need_.empty() && (clean_play ? taken < 1 : (made < 2 || MsSince(t0) < translate_budget_ms))) {
       const uint32_t i = rcp_need_.front();
       if (rcp_want_only_ && !rcp_rec_want_[i]) break;  // 0.6.1 chapter hold: wanted records only (they are in front)
       if (rcp_async_ && cache_->LaterOutstanding() + 2 > 256) break;  // background queue full: the rest next slice
       rcp_need_.pop_front();
       if (rcp_state_[i] != 1) continue;
+      ++taken;  // perf072
       const PipelineRecord& r = rcp_records_[i];
       made += EnsureRecipeShader(r.vs_hash, true, r.tess_n) ? 1 : 0;
       if (r.flags & 1) made += EnsureRecipeShader(r.ps_hash, false, (r.flags >> 2) & 1) ? 1 : 0;  // flag 4: without the alpha test
@@ -13124,18 +13131,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
  public:
   // Job 617: the recording thread, with nothing queued by the game (pm4_shadow's consumer): one short slice of pack
   // work. True = more can be done right now (the caller waits ~2 ms and comes back); false = wait for the game as usual.
-  bool RecipeIdleWork() {
+  bool RecipeIdleWork(bool from_idle_loop = false) {
     if (!rcp_on_) return false;
-    // perf072 (--gow2_renderer_recipe_yield): strict-query answers still out = the game may be waiting for them; the
-    // caller then waits on the GPU's completion and writes them as they land, instead of spending ~2 ms on the pack
-    // and polling again ~1 ms later.
-    if (recipe_yield_ && StrictQueries() && !occ_pending_.empty()) {
-      ++rcp_n_.idle_yields;
-      return false;
-    }
     if (xenos::renderer::ShaderCache::SpirvAsync()) {  // 0.6.1: no draws or swaps here - converted shaders are taken in
       cache_->NewPollBudget();
       cache_->Poll();
+    }
+    // perf072 (--gow2_renderer_recipe_yield): pm4_shadow's idle loop with strict-query answers still out = the game may
+    // be waiting for them; that loop then waits on the GPU's completion and writes them as they land, instead of
+    // spending ~2 ms on the pack and polling again ~1 ms later. (Review: not the chapter hold's loop - it polls no
+    // answers, so it would never get a slice.)
+    if (from_idle_loop && recipe_yield_ && StrictQueries() && !occ_pending_.empty()) {
+      ++rcp_n_.idle_yields;
+      return false;
     }
     const uint64_t t0 = __rdtsc();
     const bool more = DrainRecipePack(true);
@@ -15162,6 +15170,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: query chunk submits (every {} queries) so far: {}", query_chunk_, occ_chunk_submits_total_);
     if (query_lead_ && StrictQueries())
       REXLOG_INFO("gow2_renderer: query section lead submits (perf072) so far: {}", occ_lead_submits_total_);
+    if (backend_) {
+      const gpu::BackendStats& bst = backend_->Stats();
+      REXLOG_INFO("gow2_renderer: texture destroys (perf072) so far: {} waited for the recording thread, {} did not",
+                  bst.destroy_drains, bst.destroy_drains_avoided);
+    }
     if (ps_no_colour_variant_)
       REXLOG_INFO("gow2_renderer: draws with the pixel shader's variant without colour outputs so far: {}", ps_no_colour_draws_);
     if (front_copy_lean_)
@@ -15767,7 +15780,7 @@ bool XenosRendererPresents() { return g_renderer_presents; }
 bool XenosRendererStrictQueries() { return g_release_target && g_release_target->StrictQueries(); }  // PR #43
 bool XenosPollRendererIdle() { return g_release_target && g_release_target->PollGpuIdle(); }          // PR #43
 bool XenosRendererRecipePackOn() { return g_release_target && g_release_target->RecipePackOn(); }    // job 617
-bool XenosRendererRecipeIdle() { return g_release_target && g_release_target->RecipeIdleWork(); }    // job 617
+bool XenosRendererRecipeIdle() { return g_release_target && g_release_target->RecipeIdleWork(true); }    // job 617
 void* XenosRendererIdleEvent() { return g_release_target ? g_release_target->IdleGpuEvent() : nullptr; }
 void XenosRendererRelease() {
   if (g_release_target) g_release_target->ReleaseToGuest();
