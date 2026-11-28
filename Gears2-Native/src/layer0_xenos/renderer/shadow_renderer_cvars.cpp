@@ -973,6 +973,13 @@ REXCVAR_DEFINE_BOOL(gow2_upscale_character_motion, false, "Gears2",
                     "c5-c12); on there by gow2_app.h");
 REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_address_key, false, "Gears2",
                     "Object motion: also key draws by their vertex / index addresses (the first take; Gears 1 characters never matched)");
+REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_carry, true, "Gears2",
+                    "0.7.1 (b2397v: Judgment's still props found moving): last frame's object entries no draw took stay one "
+                    "frame more, so an object that drops out for a frame (occlusion at the edge of view) comes back to its "
+                    "own entry instead of another piece of the same mesh. false = 0.7.0");
+REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_unique, true, "Gears2",
+                    "0.7.1: a pairing whose runner-up was nearly as near (within 2x the winner's distance) never counts "
+                    "as an object moving by itself. false = 0.7.0");
 REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_fast_match, true, "Gears2",
                     "0.7.0 (Gears 3 upscaled cost ~2.4 ms more CPU a frame): object motion first tries the draw at the same "
                     "place in last frame's order and takes it when the full search would (same identity, not moved); the "

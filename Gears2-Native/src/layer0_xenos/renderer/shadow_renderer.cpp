@@ -5524,6 +5524,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
             cache_->GetBuiltin("object_motion_cs", rr::builtin::kObjectMotionCs, gpu::ShaderStage::kCompute);
         om_cs_ = om ? backend_->CreateComputePipeline(om) : 0;
         om_on_ = om_cs_ && (om_ps_hlsl_ || om_ps_dxbc_);
+        om_carried_on_ = REXCVAR_GET(gow2_upscale_object_motion_carry);    // 0.7.1
+        om_ambiguous_on_ = REXCVAR_GET(gow2_upscale_object_motion_unique);
         if (om_on_)
           REXLOG_INFO("gow2_upscaler: object motion on (#147 / #150): ID pixel shader {}{}, {} matrix", om_ps_hlsl_ ? "HLSL" : "",
                       om_ps_dxbc_ ? " + DXBC" : "", up_vp_auto_ || REXCVAR_GET(gow2_upscale_camera_matrix) < 0
@@ -6355,6 +6357,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // translation; inverting L in float turns that into pixels of error).
     rr::upscale::Mat4 cam_now, cam_prev, rows_now, rows_prev;
     bool split_now = false, split = false;
+    // 0.7.1 (b2397v, from the perf072 rebuild): carried = a last-frame entry no draw of this frame took, kept one more
+    // frame so the object finds its own entry when it comes back (a match to it gives no motion and teaches nothing);
+    // ambiguous = matched while another candidate was nearly as near - never taken as "moves by itself".
+    bool carried = false, ambiguous = false;
   };
   static constexpr uint32_t kOmMaxObjects = 4095, kOmMaxEntries = 8192, kOmMovingFrames = 60;
   bool om_on_ = false, om_ids_frame_ = false;
@@ -6371,6 +6377,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint64_t om_fast_ = 0;         // 0.7.0: draws matched in order (log window)
   std::vector<uint8_t> om_prev_used_;
   std::unordered_map<uint64_t, uint64_t> om_moving_;  // identity -> the last frame it was seen moving by itself
+  bool om_carried_on_ = false, om_ambiguous_on_ = false;  // 0.7.1: --gow2_upscale_object_motion_carry / _unique
+  uint64_t om_carried_hits_ = 0, om_ambiguous_ = 0;       // 0.7.1 (log window)
   std::unordered_set<uint64_t> om_drawn_geo_;         // this frame's ID draws (geometry + matrix): drawn once
   std::vector<uint32_t> om_ids_entry_;                // object n (1-based) -> om_cur_[om_ids_entry_[n - 1]]
   // Log window.
@@ -6512,6 +6520,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // A/B switch also changes those rare pairings, towards the right piece.)
     static const bool fast_match = REXCVAR_GET(gow2_upscale_object_motion_fast_match);
     bool matched_fast = false;
+    int64_t taken_slot = -1;  // 0.7.1: last frame's slot the in-order try took
     if (fast_match) {
       const int64_t ci = int64_t(om_cur_.size()) + om_ord_delta_;
       if (ci >= 0 && ci < int64_t(om_prev_.size()) && !om_prev_used_[size_t(ci)]) {
@@ -6540,6 +6549,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           ++om_matched_;
           ++om_fast_;
           matched_fast = true;
+          taken_slot = ci;
         }
       }
     }
@@ -6556,7 +6566,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       static constexpr float kOtherShader = 4.0f;    // world units added for a different pixel shader
       if (const auto it = om_prev_loose_index_.find(e.loose); it != om_prev_loose_index_.end()) {
         int best = -1;
-        float best_d = 1e30f;
+        float best_d = 1e30f, second_d = 1e30f;
         uint32_t candidates = 0;
         for (const uint32_t idx : it->second) {
           if (om_prev_used_[idx] || !om_prev_[idx].has_obj) continue;
@@ -6565,8 +6575,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           OmObjDiff(e.obj, om_prev_[idx].obj, move, turn);
           if (!std::isfinite(move) || !std::isfinite(turn) || move > float(om_match_max) || turn > kTurnMax) continue;
           const float dd = move + turn * kLever + (om_prev_[idx].key == e.key ? 0.0f : kOtherShader);
-          if (dd < best_d) best_d = dd, best = int(idx);
+          if (dd < best_d) second_d = best_d, best_d = dd, best = int(idx);
+          else if (dd < second_d) second_d = dd;
         }
+        // 0.7.1: not unique - the runner-up within twice the winner's distance (an exact 0 is never ambiguous)
+        if (best >= 0 && best_d > 0.0f && second_d <= 2.0f * best_d) e.ambiguous = true;
         if (best >= 0) {
           om_prev_used_[uint32_t(best)] = 1;
           e.prev = om_prev_[uint32_t(best)].now;
@@ -6585,7 +6598,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       float a[4], bp[4];
       const bool here = OmProject(l, kOrigin, a);
       int best = -1;
-      float best_d = 1e30f;
+      float best_d = 1e30f, second_d = 1e30f;
       uint32_t candidates = 0;
       for (const uint32_t idx : it->second) {
         if (om_prev_used_[idx]) continue;
@@ -6595,8 +6608,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           const float dx = bp[0] / bp[3] - a[0] / a[3], dy = bp[1] / bp[3] - a[1] / a[3];
           dd = dx * dx + dy * dy;
         }
-        if (dd < best_d) best_d = dd, best = int(idx);
+        if (dd < best_d) second_d = best_d, best_d = dd, best = int(idx);
+        else if (dd < second_d) second_d = dd;
       }
+      // 0.7.1: squared NDC distances - the runner-up within twice the winner's distance = within 4x here
+      if (best >= 0 && best_d > 0.0f && second_d <= 4.0f * best_d) e.ambiguous = true;
       if (best >= 0 && (candidates == 1 || best_d < 0.25f)) {
         om_prev_used_[uint32_t(best)] = 1;
         e.prev = om_prev_[uint32_t(best)].now;
@@ -6607,7 +6623,20 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         best_any = best;
       }
     }
-    if (best_any >= 0) om_ord_delta_ = int64_t(best_any) - int64_t(om_cur_.size());  // the order shift from here on
+    if (best_any >= 0 && !om_prev_[size_t(best_any)].carried)
+      om_ord_delta_ = int64_t(best_any) - int64_t(om_cur_.size());  // the order shift (carried entries sit at the end)
+    if (!e.has_prev) e.ambiguous = false;
+    // 0.7.1: its own entry from two frames ago - taken (no other piece can be paired with it), but that is not last
+    // frame's place: camera motion only, nothing learnt from it.
+    if (e.has_prev && om_carried_on_) {
+      const int64_t taken = matched_fast ? taken_slot : int64_t(best_any);
+      if (taken >= 0 && size_t(taken) < om_prev_.size() && om_prev_[size_t(taken)].carried) {
+        e.has_prev = false, e.ambiguous = false, e.split = false;
+        --om_matched_;
+        ++om_carried_hits_;
+      }
+    }
+    if (e.has_prev && e.ambiguous) ++om_ambiguous_;
     const uint32_t entry = uint32_t(om_cur_.size());
     om_cur_.push_back(e);
     if (!e.has_prev) return;
@@ -6741,7 +6770,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         const rr::upscale::Mat4 c = rr::upscale::Multiply(prev, rr::upscale::Multiply(t, inv));
         static const bool screen_probes = REXCVAR_GET(gow2_upscale_object_motion_match) >= 0.0;
         for (const OmEntry& e : om_cur_)
-          if (e.has_prev && OmMovesByItself(e, c, rw, rh, screen_probes)) {
+          if (e.has_prev && !(e.ambiguous && om_ambiguous_on_) && OmMovesByItself(e, c, rw, rh, screen_probes)) {
             om_moving_[e.key] = frame_ + 1;
             ++om_moving_found_;
           }
@@ -6802,6 +6831,15 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
   }
   void ObjMotionEndFrame() {
+    // 0.7.1: last frame's entries no draw took this frame stay one frame more, behind this frame's (a carried one is not
+    // carried again)
+    if (om_carried_on_)
+      for (size_t i = 0; i < om_prev_.size() && i < om_prev_used_.size() && om_cur_.size() < kOmMaxEntries; ++i)
+        if (!om_prev_used_[i] && !om_prev_[i].carried) {
+          om_cur_.push_back(om_prev_[i]);
+          OmEntry& c = om_cur_.back();
+          c.carried = true, c.has_prev = false, c.ambiguous = false;
+        }
     om_prev_.swap(om_cur_);
     om_cur_.clear();
     om_index_built_ = false;
@@ -8822,10 +8860,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         REXLOG_INFO("gow2_upscaler: object motion: per frame {:.1f} scene draws tracked, {:.1f} matched to last frame "
                     "({:.1f} in order, 0.7.0); per-object motion {:.1f} draws/frame (on {} frames; {:.1f} repeat passes); camera-only: {:.1f} "
                     "static, {:.1f} not matched, table full {}, pipeline not ready {}, other size {}, depth target changed "
-                    "{}, over {} entries {} (ID table {} objects); {} moving identities (found moving {:.1f}/frame)",
+                    "{}, over {} entries {} (ID table {} objects); {} moving identities (found moving {:.1f}/frame); came "
+                    "back to their own carried entry {:.1f}/frame, ambiguous pairings {:.1f}/frame (0.7.1)",
                     om_tracked_ / f, om_matched_ / f, om_fast_ / f, om_drawn_ / f, om_frames_, om_dedup_ / f, om_static_ / f,
                     (om_tracked_ - om_matched_) / f, om_full_, om_pending_, om_size_miss_, om_key_miss_, kOmMaxEntries,
-                    om_overflow_, kOmMaxObjects, om_moving_.size(), om_moving_found_ / f);
+                    om_overflow_, kOmMaxObjects, om_moving_.size(), om_moving_found_ / f, om_carried_hits_ / f,
+                    om_ambiguous_ / f);
+        om_carried_hits_ = om_ambiguous_ = 0;
         om_tracked_ = om_matched_ = om_drawn_ = om_dedup_ = om_static_ = om_full_ = om_pending_ = om_overflow_ = 0;
         om_key_miss_ = om_frames_ = om_moving_found_ = om_size_miss_ = om_fast_ = 0;
       }
