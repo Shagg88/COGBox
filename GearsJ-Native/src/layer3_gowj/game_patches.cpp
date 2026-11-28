@@ -1391,3 +1391,22 @@ extern "C" void sub_8275B278(PPCContext& __restrict ctx, uint8_t* base) {  // FC
   }
   __imp__sub_8275B278(ctx, base);
 }
+
+// perf072 (Gears 2's --gow2_idle_worker_sleep, from santiquiroz's Gears 2 port): UE3's queued-work thread calls Sleep(0)
+// - a yield - whenever its queue is empty, so it spins a whole core. TU4: the loop is sub_82403470 (the same
+// "lwz r11,16(r31); lwz r10,8(r31); cmplw; bne; li r3,0; bl Sleep" as Gears 2's sub_823452E0), calling Sleep =
+// sub_82DB38F8 (li r4,0; b SleepEx sub_82DB3868, the one caller of KeDelayExecutionThread) from 0x82403614. That one
+// call sleeps 1 ms instead (the process timer is already at its finest resolution); every other Sleep is untouched.
+REXCVAR_DEFINE_BOOL(gowj_idle_worker_sleep, true, "Judgment",
+                    "The engine's queued-work thread sleeps 1 ms when its queue is empty instead of yielding in a loop "
+                    "(which keeps a whole CPU core busy). false = the game's own Sleep(0)");
+extern "C" void __imp__sub_82DB38F8(PPCContext& ctx, uint8_t* base);
+extern "C" void sub_82DB38F8(PPCContext& ctx, uint8_t* base) {
+  static const bool idle_sleep = REXCVAR_GET(gowj_idle_worker_sleep);
+  if (idle_sleep && ctx.r3.u32 == 0 && static_cast<uint32_t>(ctx.lr) == 0x82403618u) {
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) REXLOG_INFO("gowj_idle_worker_sleep: the queued-work thread sleeps 1 ms when idle");
+    ctx.r3.u64 = 1;  // Sleep(1) through the game's own path (SleepEx -> KeDelayExecutionThread)
+  }
+  __imp__sub_82DB38F8(ctx, base);
+}
