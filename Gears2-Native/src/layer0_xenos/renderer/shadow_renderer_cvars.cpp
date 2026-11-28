@@ -439,13 +439,19 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_yield, false, "Gears2",
                     "want waiting) the draw path takes one record a frame and leaves the rest to the renderer's idle time, "
                     "and an idle slice is not taken while strict-query answers are still out (the renderer waits for the "
                     "GPU instead and writes them at once). Loading screens, menus and frames that miss draws as before. "
-                    "false = as 0.7.0 (the default until it is measured)");
+                    "With --gow2_renderer_recipe_translate_async the one-a-frame cap does not apply (the draw path only "
+                    "queues records then). false = as 0.7.0 (the default until it is measured)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_destroy_no_drain, false, "Gears2",
                     "perf072 (D3D12 with threaded recording; b2398e Gears 3 profile: DestroyTexture 3.3% of the renderer "
                     "thread, nearly all of it waiting): a destroyed texture's render-target / depth view slots are freed "
                     "once the recording thread has replayed the calls encoded so far, instead of waiting for it there and "
                     "then. Its other views and the resource were never read by the replay (fence-deferred as before). "
                     "false = as 0.7.0 (wait)");
+REXCVAR_DEFINE_BOOL(gow2_renderer_reserve_upload, true, "Gears2",
+                    "r070 (87e3d8a7 / 1a1d4db2, D3D12 and Vulkan): before a draw's first upload, room for its worst case "
+                    "(8 MB) is made in the upload ring - older lists waited for, the open list sent only when it alone "
+                    "holds the space - so a full ring never forces a submit in the middle of a draw's uploads (its vertex "
+                    "data / kept indices would sit in reused space). A test switch (28 Nov review): false = as 0.7.0");
 REXCVAR_DEFINE_BOOL(gow2_renderer_sampler_frame_heaps, true, "Gears2",
                     "perf071 (D3D12; b2397v Judgment wrote ~160-205 sampler tables a frame standing still): a sampler table "
                     "used in this frame is never overwritten for another set in the same frame - a full heap switches to "

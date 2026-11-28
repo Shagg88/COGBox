@@ -693,6 +693,8 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     StartPrebuild();  // patch 0068
     StartPreTranslate();  // 23 Nov: patch 0066's translation on background threads
     texture_preload_on_ = REXCVAR_GET(gow2_renderer_texture_preload);  // 23 Nov
+    reserve_upload_ = REXCVAR_GET(gow2_renderer_reserve_upload);  // 28 Nov: a test switch for 87e3d8a7 / 1a1d4db2
+    if (!reserve_upload_) REXLOG_INFO("gow2_renderer: upload room before each draw OFF (--gow2_renderer_reserve_upload=false, as 0.7.0)");
     ::xenos::edram::SetExtended(REXCVAR_GET(gow2_renderer_edram_extended));   // before any target or transfer shader
     if (REXCVAR_GET(gow2_renderer_edram_extended))
       REXLOG_INFO("gow2_renderer: extended EDRAM - {} tiles (40 MiB), 13-bit surface bases", ::xenos::edram::Tiles());
@@ -2448,23 +2450,37 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // frames, within --gow2_renderer_texture_preload_ms. Correctness is the page watch's, as for any texture: a texture
   // whose memory is written after the pre-load is re-checked and reloaded at its first bind.
   // The header's fetch constant is found, not assumed: the XDK's D3DBaseTexture keeps it at +0x1C, and the first 64
-  // headers are checked at every offset 0x00 - 0x40 for a texture fetch (type 2) whose base is the hook's address;
+  // headers are checked at every offset 0x00 - 0x40 for a texture fetch (type 2) whose base is what the call made it;
   // the offset most of them agree on is used, or pre-loading turns itself off with a log line.
+  // 28 Nov (review of b2398x: "0 of 64 headers ... pre-load OFF" in every run of all four games - it never worked):
+  // XGOffsetBaseTextureAddress does not SET the base, it ADDS r4 to it - `lwz r10,32(r3); rlwinm r11,r10,0,0,19;
+  // add r11,r11,r4; rlwimi r11,r10,0,20,31; stw r11,32(r3)` (b2398t listings, all four games): new = ((old & ~0xFFF) +
+  // r4) with old's low 12 bits kept. The hook runs at the function's ENTRY, so the old dwords are read here, and a
+  // header matches when its base dword is exactly what the game's own sum makes of them.
  public:
   void OnGuestTextureAddressed(uint32_t header, uint32_t base, uint32_t mip) {  // the game's loading thread
     (void)mip;
     if (!texture_preload_on_ || tp_off_.load(std::memory_order_relaxed) || !header || !base) return;
+    TexturePreloadItem item{header, base, XenosSwapCount(), {}};
+    const uint8_t* p = memory_->TranslateVirtual<const uint8_t*>(header + 4);   // dword 1 of every candidate offset
+    if (!p) return;
+    for (uint32_t k = 0; k < kTpOffsets; ++k) {
+      uint32_t v;
+      std::memcpy(&v, p + 4 * k, 4);
+      item.old1[k] = std::byteswap(v);
+    }
     std::lock_guard<std::mutex> lock(tp_mutex_);
-    if (tp_queue_.size() < 65536) tp_queue_.push_back({header, base, XenosSwapCount()});
+    if (tp_queue_.size() < 65536) tp_queue_.push_back(item);
     ++tp_seen_;
   }
 
  private:
+  static constexpr uint32_t kTpOffsets = 17;  // 0x00 - 0x40, step 4
   struct TexturePreloadItem {
     uint32_t header = 0, base = 0;
     uint64_t swap = 0;
+    std::array<uint32_t, kTpOffsets> old1{};  // at the hook (function entry): dword 1 (the base) of each offset
   };
-  static constexpr uint32_t kTpOffsets = 17;  // 0x00 - 0x40, step 4
   bool TpRead(uint32_t header, uint32_t offset, uint32_t tf[6]) const {
     const uint8_t* p = memory_->TranslateVirtual<const uint8_t*>(header + offset);
     if (!p) return false;
@@ -2475,8 +2491,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     return true;
   }
-  static bool TpMatches(const uint32_t tf[6], uint32_t base) {  // a texture fetch at the hook's address
-    return (tf[0] & 3u) == 2u && (tf[1] >> 12) == ((base & 0x1FFFFFFFu) >> 12);
+  static bool TpMatches(const uint32_t tf[6], uint32_t base, uint32_t old1) {  // a texture fetch the call offset
+    const uint32_t want = (((old1 & ~0xFFFu) + base) & ~0xFFFu) | (old1 & 0xFFFu);   // the game's own sum (see above)
+    return (tf[0] & 3u) == 2u && tf[1] == want;
   }
   void DrainTexturePreload() {  // recording thread, once a frame, before the texture cache's EndFrame
     const bool loading = last_frame_draws_ < 64;
@@ -2501,7 +2518,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       ++used;
       if (tp_offset_ == kTpLearning) {  // the once-only layout check
         for (uint32_t k = 0; k < kTpOffsets; ++k)
-          if (TpRead(it.header, k * 4, tf) && TpMatches(tf, it.base)) ++tp_votes_[k];
+          if (TpRead(it.header, k * 4, tf) && TpMatches(tf, it.base, it.old1[k])) ++tp_votes_[k];
         if (++tp_checked_ >= 64) {
           const uint32_t best = uint32_t(std::max_element(tp_votes_.begin(), tp_votes_.end()) - tp_votes_.begin());
           const bool ok = tp_votes_[best] * 4 >= tp_checked_ * 3;
@@ -2518,7 +2535,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         continue;  // the learning headers are not pre-loaded (their draws load them as before)
       }
       if (!TpRead(it.header, tp_offset_, tf)) continue;
-      if (!TpMatches(tf, it.base)) {  // header reused / freed / moved since the hook
+      if (!TpMatches(tf, it.base, it.old1[tp_offset_ / 4])) {  // header reused / freed / moved since the hook
         ++tp_stale_;
         continue;
       }
@@ -2534,6 +2551,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   }
   static constexpr uint32_t kTpLearning = ~0u, kTpOff = ~0u - 1;
   bool texture_preload_on_ = false;
+  bool reserve_upload_ = true;  // --gow2_renderer_reserve_upload (read once at start)
   std::atomic<bool> tp_off_{false};
   uint32_t last_frame_draws_ = 0;
   std::mutex tp_mutex_;
@@ -9719,7 +9737,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     sc.sys1[2] = XenosPcssMode();
     sc.sys1[3] = std::bit_cast<uint32_t>(XenosPcssRadius());
-    backend_->ReserveUploadSpace(8ull << 20);  // (review) as Draw: room before the first upload
+    if (reserve_upload_) backend_->ReserveUploadSpace(8ull << 20);  // (review) as Draw: room before the first upload
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbSystem, &sc, sizeof(sc));
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbBoolLoop, &r[kRegBoolConst], 40 * 4);
     const XenosConstGenerations gens = const_gen_skip_ ? XenosConstGens() : XenosConstGenerations{};
@@ -10817,7 +10835,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // 0.7.1 (review finding, pre-existing): room for this draw's uploads (constants, transient vertex data, indices) before
     // the first of them, so a full ring is not submitted in the middle of them (both backends). 8 MB: well above one
     // draw's constants and small ranges; big index / vertex buffers are kept on the GPU, not in the ring.
-    backend_->ReserveUploadSpace(8ull << 20);
+    if (reserve_upload_) backend_->ReserveUploadSpace(8ull << 20);
     // Job 177: system and bool/loop constants are the same for both stages - one compare and upload for both.
     if (d.ps) {
       backend_->SetConstantsBoth(gpu::kCbSystem, &sc, sizeof(sc));
@@ -12030,7 +12048,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (!sc.sys2[1]) sc.sys2[1] = 0xFFFFFFu;  // deviation: a never-written max (0) would clamp every index to 0
     sc.ndc_scale[0] = sc.ndc_scale[1] = sc.ndc_scale[2] = 1.0f;
     sc.ndc_scale[3] = float(res_scale_);
-    backend_->ReserveUploadSpace(8ull << 20);  // (review) as Draw: room before the first upload
+    if (reserve_upload_) backend_->ReserveUploadSpace(8ull << 20);  // (review) as Draw: room before the first upload
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbSystem, &sc, sizeof(sc));
     backend_->SetConstants(gpu::ShaderStage::kVertex, gpu::kCbBoolLoop, &r[kRegBoolConst], 40 * 4);
     // Float constants: the same layout as the main path (compacted / trimmed), and the main path's generation
