@@ -109,6 +109,7 @@ REXCVAR_DECLARE(bool, gow2_renderer_query_wake_event);
 REXCVAR_DECLARE(bool, gow2_renderer_sampler_frame_heaps);
 REXCVAR_DECLARE(bool, gow2_renderer_destroy_no_drain);
 REXCVAR_DECLARE(bool, gow2_renderer_recipe_yield);
+REXCVAR_DECLARE(bool, gow2_renderer_query_lead_submit);
 REXCVAR_DECLARE(bool, gow2_renderer_vulkan_clear_in_pass);
 REXCVAR_DECLARE(bool, gow2_renderer_vulkan_suballoc_textures);
 REXCVAR_DECLARE(bool, gow2_renderer_vulkan_dedicated_images);

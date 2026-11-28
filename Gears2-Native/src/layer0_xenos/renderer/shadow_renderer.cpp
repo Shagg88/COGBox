@@ -633,6 +633,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     query_chunk_ = uint32_t(std::clamp(REXCVAR_GET(gow2_renderer_query_chunk), 0, 4096));
     box_fast_ = REXCVAR_GET(gow2_renderer_query_box_fast);  // O6
     recipe_yield_ = REXCVAR_GET(gow2_renderer_recipe_yield);  // perf072
+    query_lead_ = REXCVAR_GET(gow2_renderer_query_lead_submit);  // perf072
     draw_trims_ = REXCVAR_GET(gow2_renderer_draw_trims);  // O9
     idx_reuse_.SetFlat(draw_trims_);
     front_copy_lean_ = REXCVAR_GET(gow2_renderer_front_copy_lean);
@@ -1488,6 +1489,14 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         ++occ_chunk_submits_;
         ++occ_chunk_submits_total_;
       }
+      // perf072 (--gow2_renderer_query_lead_submit): the first query of a section - what was recorded before it (the
+      // depth its boxes test against) goes to the GPU now, so the answers do not wait behind it after the batch submit.
+      if (strict && query_lead_ && !occ_open_.open && occ_closed_in_batch_ == 0 && draws_since_submit_ >= 32 &&
+          occ_lead_submits_ < 4) {
+        CountedSubmitEarly(kSubmitQueryDraw);
+        ++occ_lead_submits_;
+        ++occ_lead_submits_total_;
+      }
       if (occ_open_.open) {  // the previous query never got its end
         ++occ_stats_.unended;
         if (occ_open_.handle) backend_->ReleaseOcclusionQuery(occ_open_.handle);
@@ -1810,6 +1819,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     occ_closed_in_batch_ = 0;
     occ_batches_this_frame_ = 0;
     occ_chunk_submits_ = 0;
+    occ_lead_submits_ = 0;  // perf072
     occ_idle_submits_this_frame_ = 0;
     XenosLatencyFrameSubmitted();  // patch 0135: Reflex RENDERSUBMIT_END
     FrameStep("next frame", [&] { backend_->NextFrame(); });
@@ -10606,15 +10616,17 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       warm_template_set_ = backend_->SetWarmTemplate(d);
     // 0.7.0 (TODO doc: shaders stuck behind a large one): how long this draw kept the render thread waiting for its
     // pipeline, and on which path - "render-thread pipeline waits" in the log.
-    const auto rtw_t0 = std::chrono::steady_clock::now();
+    // perf072: time-stamp counter, not the steady clock - three clock reads on every draw were ~1.5% of the renderer
+    // thread (RtlQueryPerformanceCounter in the b2398e profiles); same milliseconds through MsPerTick.
+    const uint64_t rtw_t0 = __rdtsc();
     // (review) each step's own time; the longest step names the wait, not the last label set
-    auto rtw_step_t0 = rtw_t0;
+    uint64_t rtw_step_t0 = rtw_t0;
     double rtw_step_max = 0.0;
     const char* rtw_path = async_pso ? "async request" : standin_sync ? "stand-in, built now" : "built on the render thread";
     const char* rtw_longest = rtw_path;
     auto rtw_mark = [&](const char* next) {
-      const auto now = std::chrono::steady_clock::now();
-      const double ms = std::chrono::duration<double, std::milli>(now - rtw_step_t0).count();
+      const uint64_t now = __rdtsc();
+      const double ms = double(now - rtw_step_t0) * MsPerTick();
       if (ms > rtw_step_max) rtw_step_max = ms, rtw_longest = rtw_path;
       rtw_path = next;
       rtw_step_t0 = now;
@@ -10689,7 +10701,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     }
     rtw_mark(rtw_path);   // closes the last step
-    if (const double rtw_ms = MsSince(rtw_t0); rtw_ms >= 2.0) {   // 0.7.0
+    if (const double rtw_ms = double(__rdtsc() - rtw_t0) * MsPerTick(); rtw_ms >= 2.0) {   // 0.7.0
       ++rtw_count_;
       rtw_ms_ += rtw_ms;
       if (rtw_ms > 50.0) ++rtw_over50_;
@@ -15148,6 +15160,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     if (query_chunk_)
       REXLOG_INFO("gow2_renderer: query chunk submits (every {} queries) so far: {}", query_chunk_, occ_chunk_submits_total_);
+    if (query_lead_ && StrictQueries())
+      REXLOG_INFO("gow2_renderer: query section lead submits (perf072) so far: {}", occ_lead_submits_total_);
     if (ps_no_colour_variant_)
       REXLOG_INFO("gow2_renderer: draws with the pixel shader's variant without colour outputs so far: {}", ps_no_colour_draws_);
     if (front_copy_lean_)
@@ -15644,6 +15658,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint32_t occ_closed_in_batch_ = 0, occ_batches_this_frame_ = 0;
   uint32_t query_chunk_ = 0, occ_chunk_submits_ = 0;  // --gow2_renderer_query_chunk
   uint64_t occ_chunk_submits_total_ = 0;
+  bool query_lead_ = false;                                     // perf072: --gow2_renderer_query_lead_submit
+  uint32_t occ_lead_submits_ = 0;                               // this frame
+  uint64_t occ_lead_submits_total_ = 0;
   uint32_t occ_idle_submits_this_frame_ = 0;  // 0.6.1 (review P1)
   enum { kSubmitQueryIdle, kSubmitQueryDraw, kSubmitEveryNDraws, kSubmitSiteCount };
   uint64_t submit_sites_[kSubmitSiteCount] = {};  // since the last summary
