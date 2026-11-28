@@ -20,5 +20,14 @@ void DeleteBackend(void* b);
 // A backend texture as an FSR resource: moved to SHADER_READ_ONLY_OPTIMAL (input) or GENERAL (output) and described
 // from how it was made.
 bool Resource(gpu::Backend& backend, gpu::TextureHandle texture, bool output, FfxApiResource* out);
+// perf072 (Backend::RecordNativeVulkan): how a texture was made, read on the caller's thread, and the FSR description of
+// its image built from that - which the recording thread can do without touching the backend.
+struct ImageInfo {
+  uint32_t format = 0, width = 0, height = 0, usage = 0, flags = 0;
+};
+bool Info(gpu::Backend& backend, gpu::TextureHandle texture, ImageInfo* out);
+FfxApiResource Describe(const ImageInfo& info, bool output, void* image);
+// The layout Resource moves a texture to (VkImageLayout as uint32_t).
+uint32_t LayoutFor(bool output);
 
 }  // namespace xenos::renderer::upscale::fsrvk

@@ -825,6 +825,15 @@ class Backend {
   // (both wait for it). false = not available here (nothing done; use BeginNative). At most 8 textures.
   // perf072 review: waits until every RecordNative call queued so far has run (before an SDK object it used is freed).
   virtual void WaitNativeRecorded() {}
+  // perf072: RecordNative for the Vulkan SDK paths (FSR on Vulkan - what Proton / Steam Deck use): textures[i] are moved
+  // to layouts[i] (VkImageLayout), then `fn` runs in order on the Vulkan recording thread (directly when it is off) with
+  // the VkCommandBuffer and the textures' VkImages; afterwards a full memory barrier and our bindings marked dirty, as
+  // EndNativeVulkan. Instead of BeginNativeVulkan's drain and direct recording for the rest of the list. false = not
+  // available (nothing done).
+  virtual bool RecordNativeVulkan(const TextureHandle* textures, const uint32_t* layouts, uint32_t count,
+                                  std::function<void(void* command_buffer, void* const* images)> fn) {
+    (void)textures; (void)layouts; (void)count; (void)fn; return false;
+  }
   virtual bool RecordNative(const TextureHandle* textures, const uint32_t* states, uint32_t count,
                             std::function<void(void* command_list, void* const* resources)> fn) {
     (void)textures; (void)states; (void)count; (void)fn; return false;

@@ -36,7 +36,8 @@ enum Op : uint32_t {
   kDrawIndexed, kSetViewport, kSetScissor, kSetStencilReference, kSetBlendConstants, kDispatch, kResetQueryPool,
   kWriteTimestamp2, kBeginQuery, kEndQuery, kSetCullMode, kSetFrontFace, kSetDepthBiasEnable, kSetDepthBias,
   kSetDepthTestEnable, kSetDepthWriteEnable, kSetDepthCompareOp, kSetStencilTestEnable, kSetStencilOp,
-  kSetStencilCompareMask, kSetStencilWriteMask, kSetDepthBias2, kBeginDebugLabel, kEndDebugLabel
+  kSetStencilCompareMask, kSetStencilWriteMask, kSetDepthBias2, kBeginDebugLabel, kEndDebugLabel,
+  kCallback  // perf072: Backend::RecordNativeVulkan (an SDK's recording, run here in order)
 };
 
 // Why the caller had to wait for the recording thread (the stats line's "forced flushes").
@@ -88,6 +89,16 @@ class Recorder {
     direct_ = on;
   }
   bool Direct() const { return direct_; }
+  // perf072 (RecordNativeVulkan): `fn` runs on the recording thread, in order with the encoded calls (at once in direct
+  // mode). The function object is freed by the replay (Stop drains first).
+  void Callback(VkCommandBuffer cb, std::function<void(VkCommandBuffer)> fn) {
+    if (direct_) {
+      fn(cb);
+      return;
+    }
+    Enc e(*this, kCallback, cb);
+    Pod(new std::function<void(VkCommandBuffer)>(std::move(fn)));
+  }
   // A call the thunks cannot encode: drain, then the caller's thread makes it (counted as a fallback).
   const Vk& Fallback() {
     Drain(kWhyFallback);
@@ -875,6 +886,12 @@ inline void Recorder::Replay(std::vector<uint8_t>& block) {
         break;
       }
       case kEndDebugLabel: v.vkCmdEndDebugUtilsLabelEXT(cb); break;
+      case kCallback: {
+        auto* fn = rd.Pod<std::function<void(VkCommandBuffer)>*>();
+        (*fn)(cb);
+        delete fn;
+        break;
+      }
       default:
         Fail(VK_ERROR_UNKNOWN, "Vulkan recording thread: unknown op");
         return;

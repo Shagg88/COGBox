@@ -59,25 +59,33 @@ ffxApiHeader* BackendHeader(void* b) { return b ? &static_cast<Backend*>(b)->des
 void* DeviceContext(void* b) { return b ? &static_cast<Backend*>(b)->context : nullptr; }
 void DeleteBackend(void* b) { delete static_cast<Backend*>(b); }
 
-bool Resource(gpu::Backend& backend, gpu::TextureHandle texture, bool output, FfxApiResource* out) {
-  uint32_t format = 0, w = 0, h = 0, usage = 0, flags = 0;
-  if (!out || !backend.NativeTextureVulkanInfo(texture, &format, &w, &h, &usage, &flags)) return false;
-  const VkImageLayout layout = output ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  void* image = backend.NativeTextureVulkan(texture, uint32_t(layout));
-  if (!image) return false;
+uint32_t LayoutFor(bool output) {
+  return uint32_t(output ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+bool Info(gpu::Backend& backend, gpu::TextureHandle texture, ImageInfo* out) {
+  return out && backend.NativeTextureVulkanInfo(texture, &out->format, &out->width, &out->height, &out->usage, &out->flags);
+}
+FfxApiResource Describe(const ImageInfo& info, bool output, void* image) {
   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ci.imageType = VK_IMAGE_TYPE_2D;
-  ci.format = VkFormat(format);
-  ci.extent = {w, h, 1};
+  ci.format = VkFormat(info.format);
+  ci.extent = {info.width, info.height, 1};
   ci.mipLevels = 1;
   ci.arrayLayers = 1;
   ci.samples = VK_SAMPLE_COUNT_1_BIT;
-  ci.usage = VkImageUsageFlags(usage);
+  ci.usage = VkImageUsageFlags(info.usage);
   // Without the mutable-format flag: ffxApiGetImageResourceDescriptionVK would then take the colour for sRGB (ours is
   // linear).
-  ci.flags = VkImageCreateFlags(flags) & ~VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT);
-  *out = ffxApiGetResourceVK(image, ffxApiGetImageResourceDescriptionVK(reinterpret_cast<VkImage>(image), ci, 0),
+  ci.flags = VkImageCreateFlags(info.flags) & ~VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT);
+  return ffxApiGetResourceVK(image, ffxApiGetImageResourceDescriptionVK(reinterpret_cast<VkImage>(image), ci, 0),
                              output ? FFX_API_RESOURCE_STATE_UNORDERED_ACCESS : FFX_API_RESOURCE_STATE_COMPUTE_READ);
+}
+bool Resource(gpu::Backend& backend, gpu::TextureHandle texture, bool output, FfxApiResource* out) {
+  ImageInfo info;
+  if (!out || !Info(backend, texture, &info)) return false;
+  void* image = backend.NativeTextureVulkan(texture, LayoutFor(output));
+  if (!image) return false;
+  *out = Describe(info, output, image);
   return true;
 }
 #else
@@ -88,6 +96,9 @@ ffxApiHeader* BackendHeader(void*) { return nullptr; }
 void* DeviceContext(void*) { return nullptr; }
 void DeleteBackend(void*) {}
 bool Resource(gpu::Backend&, gpu::TextureHandle, bool, FfxApiResource*) { return false; }
+bool Info(gpu::Backend&, gpu::TextureHandle, ImageInfo*) { return false; }
+FfxApiResource Describe(const ImageInfo&, bool, void*) { return FfxApiResource{}; }
+uint32_t LayoutFor(bool) { return 0; }
 #endif
 
 }  // namespace xenos::renderer::upscale::fsrvk

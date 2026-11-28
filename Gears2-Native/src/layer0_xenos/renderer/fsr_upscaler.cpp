@@ -317,6 +317,40 @@ class FsrUpscaler final : public Upscaler {
         return true;
       }
     }
+    if (api_ == Api::kVulkan && record_native && !deferred_failed_->load(std::memory_order_relaxed)) {
+      // perf072: the same on Vulkan (Proton / Steam Deck): recorded in order on the Vulkan recording thread instead of
+      // BeginNativeVulkan's drain and direct recording for the rest of the list. The images' descriptions are read here
+      // (how each texture was made); the recording thread only fills in the image handles.
+      const gpu::TextureHandle tex[4] = {in.color, in.depth, in.motion, in.output};
+      fsrvk::ImageInfo info[4];
+      bool have = true;
+      for (int i = 0; i < 4 && have; ++i) have = fsrvk::Info(backend, tex[i], &info[i]);
+      const uint32_t layouts[4] = {fsrvk::LayoutFor(false), fsrvk::LayoutFor(false), fsrvk::LayoutFor(false),
+                                   fsrvk::LayoutFor(true)};
+      if (have && backend.RecordNativeVulkan(tex, layouts, 4,
+                                             [d, dispatch = fn_.Dispatch, context = context_, failed = deferred_failed_,
+                                              i0 = info[0], i1 = info[1], i2 = info[2], i3 = info[3]](
+                                                 void* cb, void* const* img) mutable {
+                                               d.commandList = cb;
+                                               d.color = fsrvk::Describe(i0, false, img[0]);
+                                               d.depth = fsrvk::Describe(i1, false, img[1]);
+                                               d.motionVectors = fsrvk::Describe(i2, false, img[2]);
+                                               d.output = fsrvk::Describe(i3, true, img[3]);
+                                               bool faulted = false;
+                                               const ffxReturnCode_t res =
+                                                   GuardedDispatch(dispatch, &context, &d.header, &faulted);
+                                               if (faulted) FsrFatal();
+                                               if (res != FFX_API_RETURN_OK && !failed->exchange(true))
+                                                 REXLOG_WARN("upscale: FSR dispatch failed ({}); the next frames wait as before",
+                                                             uint32_t(res));
+                                             })) {
+        if (!first_logged_) {
+          first_logged_ = true;
+          REXLOG_INFO("upscale: FSR: first frame recorded ({}; on the Vulkan recording thread)", status_);
+        }
+        return true;
+      }
+    }
     if (api_ == Api::kD3D12) {
       void* dev = nullptr;
       void* list = nullptr;

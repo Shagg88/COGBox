@@ -57,6 +57,8 @@ std::unique_ptr<Backend> CreateVulkanBackend() { return nullptr; }
 #include <rex/filesystem.h>  // path_to_utf8 (F-12)
 #include <rex/logging/macros.h>
 
+#include <array>
+#include <functional>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -554,8 +556,33 @@ class VulkanBackend final : public Backend {
     if (flags) *flags = t.vk_flags;
     return true;
   }
+  bool RecordNativeVulkan(const TextureHandle* textures, const uint32_t* layouts, uint32_t count,
+                          std::function<void(void*, void* const*)> fn) override {
+    if (!ready_ || lost_ || count > 8 || !fn || !Record()) return false;
+    for (uint32_t i = 0; i < count; ++i)
+      if (!Valid(textures[i])) return false;  // (checked before anything is changed)
+    EndPass(7);
+    std::array<void*, 8> images{};
+    for (uint32_t i = 0; i < count; ++i) {
+      Texture& t = textures_[textures[i]];
+      Transition(t, VkImageLayout(layouts[i]));
+      images[i] = reinterpret_cast<void*>(t.image);
+    }
+    const VkCommandBuffer cb = C();  // the barriers above go in first
+    if (rec_) rec_->Callback(cb, [fn = std::move(fn), images](VkCommandBuffer c) { fn(reinterpret_cast<void*>(c), images.data()); });
+    else fn(reinterpret_cast<void*>(cb), images.data());
+    ++native_recorded_;
+    AfterNativeVulkan();
+    return true;
+  }
   void EndNativeVulkan() override {
     if (!cmd_) return;
+    AfterNativeVulkan();
+    if (rec_) rec_->SetDirect(false, vkrec::kWhyNative);  // the barrier went in directly; encode again from here
+  }
+  uint64_t native_recorded_ = 0;  // perf072: RecordNativeVulkan calls
+  // The SDK changed our bound pipeline / sets: a full memory barrier after its work, every binding dirty.
+  void AfterNativeVulkan() {
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -571,7 +598,6 @@ class VulkanBackend final : public Backend {
     bound_index_ = VK_NULL_HANDLE;
     dirty_sets_ = dirty_cb_ = dirty_viewport_ = dirty_scissor_ = dirty_stencil_ = dirty_blend_ = true;
     dirty_views_ = dirty_samplers_ = true;
-    if (rec_) rec_->SetDirect(false, vkrec::kWhyNative);  // the barrier above went in directly; encode again from here
   }
   void ReleaseImport(TextureHandle, uint32_t) override {}
 
