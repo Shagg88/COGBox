@@ -607,18 +607,25 @@ int summary() {
                 int np = 0; for (const std::string& x : a) if (x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0) ++np;
                 if (np > 1) { std::cout << "FAIL two depth-of-field pitch switches: game " << static_cast<int>(g) << " res " << res << " mode " << m << "\n"; ++fails; }
             }
-    // Job b2397e: every planned screen is a clean 16:9 one (a multiple of 72) whose picture is at least the output
+    // Job b2397e: every planned screen is a clean 16:9 one (a multiple of 72) whose picture is at least the output;
+    // 0.7.0 (Steam Deck): with the 16:10 picture (a 1280x800 screen with Aspect Auto, or Aspect 16:10) a multiple of 40
+    for (int pic = 0; pic < 3; ++pic)   // 0 = 16:9, 1 = Auto on a 1280x800 screen, 2 = Aspect 16:10 chosen
     for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
-        for (int res = 0; res <= 7; ++res)
+        for (int res = 0; res <= 8; ++res)
             for (int m = 1; m <= 3; ++m) {
                 Environment e; e.update_ready = true; e.gpus = { "NVIDIA GeForce RTX 4070" };
                 e.cap.exe_has = [](const std::string&) { return true; };
                 e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
+                if (pic == 1) { e.monitor_w = 1280; e.monitor_h = 800; }
                 Store st; Settings s = st.view(g, e);
                 s.set("Resolution", res); s.set("AAMode", 2); s.set("SceneMode", m);
+                if (pic == 2) s.set("AspectRatio", 3);
+                const Option* ar = find_option(g, "AspectRatio");
+                const bool p1610 = pic && !s.b("Ultrawide") && ar && available(*ar, g, effective_version(g, s, e), s, e).ok;
+                const int step = p1610 ? 40 : 72;
                 const TrueUpscale t = true_upscale_plan(g, m, s, e);
-                if (t.ok && (t.lines % 72 || t.lines * t.out < t.output_lines || t.lines < 240 || t.lines >= 720 || (t.lines - 72) * t.out >= t.output_lines)) {
-                    std::cout << "FAIL true upscale screen: game " << static_cast<int>(g) << " res " << res << " mode " << m << " lines " << t.lines << "\n"; ++fails; }
+                if (t.ok && (t.lines % step || t.lines * t.out < t.output_lines || t.lines < 240 || t.lines >= 720 || (t.lines - step) * t.out >= t.output_lines)) {
+                    std::cout << "FAIL true upscale screen: game " << static_cast<int>(g) << " res " << res << " mode " << m << " picture " << pic << " lines " << t.lines << "\n"; ++fails; }
             }
     // GitHub #436: 768p and 900p are the true-lines path at 768 / 900 lines with an exe that has it, and the upscaled
     // 720p (as the old 1080p) without; a 1366 x 768 window sends that size
@@ -1458,13 +1465,14 @@ int summary() {
         const Option* prompts = find_option(Game::Gears2, "PromptStyle");
         if (!res || !win || !prompts) bad("options missing");
         else {
-            if (res->choices.size() != 8 || menu_order_line(*res, res->choices.size()) != "0|6|7|5|1|2|3") bad("Resolution: " + menu_order_line(*res, res->choices.size()));
+            if (res->choices.size() != 9 || menu_order_line(*res, res->choices.size()) != "0|6|8|7|5|1|2|3") bad("Resolution: " + menu_order_line(*res, res->choices.size()));
             if (win->choices.size() != 7 || menu_order_line(*win, win->choices.size()) != "0|1|6|2|3|4|5") bad("WindowSize: " + menu_order_line(*win, win->choices.size()));
             if (!menu_order_line(*prompts, prompts->choices.size()).empty()) bad("PromptStyle has an order line");
-            if (choice_order(*res, res->choices.size()) != std::vector<int>({ 0, 6, 7, 5, 1, 2, 3 })) bad("page order");
-            // the order holds the indexes (the saved values): 720p, 768p, 900p, 1080p, 1440p, 4K, 5K
+            if (choice_order(*res, res->choices.size()) != std::vector<int>({ 0, 6, 8, 7, 5, 1, 2, 3 })) bad("page order");
+            // the order holds the indexes (the saved values): 720p, 768p, 800p, 900p, 1080p, 1440p, 4K, 5K
             const std::vector<int> ord = choice_order(*res, res->choices.size());
-            if (res->choices[size_t(ord[3])].find("1080") == std::string::npos) bad("1080p not fourth: " + res->choices[size_t(ord[3])]);
+            if (res->choices[size_t(ord[4])].find("1080") == std::string::npos) bad("1080p not fifth: " + res->choices[size_t(ord[4])]);
+            if (res->choices[size_t(ord[2])].find("800") == std::string::npos) bad("800p not third: " + res->choices[size_t(ord[2])]);
         }
     }
     // GitHub #464: the launcher's hint pictures follow the Button prompt style; Automatic follows the pad; names by

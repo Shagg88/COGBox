@@ -316,8 +316,9 @@ std::vector<Option> make_options(Game g) {
                // TODO 24 Nov item 3 (Shagg 27 Nov): named by their height, not 1x-4x; the indexes (saved values) are unchanged
                "How much detail the game draws: 720p: 1280x720 as on the console, 1440p: 2560x1440, 4K: 3840x2160, "
                "5K: 5120x2880. Real detail, not an upscale. A resolution above your screen's is shrunk to fit it "
-               "(supersampling): on a 1080p screen 1440p draws four times the pixels of 720p (GitHub #388). 1080p: the game itself draws 1920x1080 - real detail, between 720p and 1440p in cost. 768p / 900p: the same for 1366x768 and 1600x900 screens. 800p: the Steam Deck's own 800 lines (1280x800 with the 16:10 picture) - about a quarter more work than 720p. (In Judgment and Gears of War "
-               "with Ultrawide on, 1080p is still 720p upscaled with sharpening.)", 340), "", "", true);
+               "(supersampling): on a 1080p screen 1440p draws four times the pixels of 720p (GitHub #388). 1080p: the game itself draws 1920x1080 - real detail, between 720p and 1440p in cost. 768p / 900p: the same for 1366x768 and 1600x900 screens. (In Judgment and Gears of War "
+               "with Ultrawide on, 1080p is still 720p upscaled with sharpening.)"
+               " 800p: the Steam Deck's own 800 lines (1280x800, with the 16:10 picture) - about a quarter more work than 720p.", 340), "", "", true);
     // GitHub #59: the 1080p mode's RCAS sharpen made text and some textures look wrong under Wine / Proton (Linux,
     // NVIDIA). Automatic = on in Windows, off under Wine; On / Off override it everywhere.
     add(choice("Sharpen", "Upscale sharpening (1080p)", Tab::Graphics, PG, { "Automatic", "On", "Off" }, 0,
@@ -861,8 +862,11 @@ int output_lines(Game g, const Settings& s, const Environment& e) {
 }
 // 0.7.0 (Steam Deck, Shagg 28 Nov): the picture is 16:10 (1152x720 at 720 lines) - Aspect ratio 16:10, or Auto on a
 // 16:10 screen, without Ultrawide; the same rule as build_args' --video_mode_width=1152.
-static bool picture_16_10(const Settings& s, const Environment& e) {
+static bool picture_16_10(Game g, const Settings& s, const Environment& e) {
     if (s.b("Ultrawide")) return false;
+    // (review) only when the launcher really sends the 16:10 mode: the option must be available (build_args' avail())
+    const Option* o = find_option(g, "AspectRatio");
+    if (!o || !available(*o, g, effective_version(g, s, e), s, e).ok) return false;
     const int ar = s.i("AspectRatio");
     const bool screen1610 = e.monitor_w > 0 && e.monitor_h > 0 && e.monitor_w * 100 >= e.monitor_h * 155 &&
                             e.monitor_w * 100 <= e.monitor_h * 165;
@@ -887,7 +891,7 @@ TrueUpscale true_upscale_plan(Game g, int m, const Settings& s, const Environmen
     // the window (--gow2_present_native_size): 1152 -> 1080.
     // 0.7.0 (Steam Deck): a 16:10 picture's width is 1.6 x the lines, a whole multiple of 8 only when the lines are a
     // multiple of 40 (360 -> 576x360; 288 would give 460.8) - so 16:10 takes multiples of 40 (and 8), 16:9 of 72.
-    const int step = picture_16_10(s, e) ? 40 : 72;
+    const int step = picture_16_10(g, s, e) ? 40 : 72;
     t.lines = ((t.output_lines + t.out - 1) / t.out + step - 1) / step * step;
     if (t.lines < 240 || t.lines >= 720) return t;   // (720: the plain pair; more is no smaller screen)
     t.ok = true;
@@ -1535,7 +1539,7 @@ std::vector<int> choice_order(const Option& o, size_t count) {
     std::vector<int> ord;
     for (int i = 0; i < static_cast<int>(count); i++) ord.push_back(i);
     // 0.2.1: Render resolution lists 1080p in size order; the saved value is still the original index
-    if (o.id == "Resolution" && count == 8) ord = { 0, 6, 7, 5, 1, 2, 3 };   // 0.6.6: Match my monitor (4) no longer offered; #436: 768p / 900p by size
+    if (o.id == "Resolution" && count == 9) ord = { 0, 6, 8, 7, 5, 1, 2, 3 };   // 0.6.6: Match my monitor (4) no longer offered; #436: 768p / 900p by size; 0.7.0: 800p
     if (o.id == "WindowSize" && count == 7) ord = { 0, 1, 6, 2, 3, 4, 5 };   // GitHub #436: 1366 x 768 by size
     if (o.id == "AO" && count == 5) ord = { 0, 1 };   // 0.6.7: Off is back (GitHub #406); 26 Nov: On (XeGTAO) removed
     if (o.id == "AAMode" && count == 6) ord = { 0, 1, 2, 3, 5 };       // 0.6.6: choice 4 dropped
@@ -2181,7 +2185,11 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // log text "_native_lines: UI scene viewport" (Gears 2 since 5010144); the others keep the upscaled 1080p.
     // GitHub #436: 768p (choice 6) and 900p (choice 7) take the same true-lines path at their own height
     const int lines = scale == 6 ? 1080 : scale == 7 ? 768 : scale == 8 ? 900 : scale == 9 ? 800 : 0;   // 0.7.0: 800p (Steam Deck)
-    const bool true1080 = lines > 0 && cap_exe(env, k_nativeLines[gi]) && cap_exe(env, "gow2_renderer_edram_extended") &&
+    // 0.7.0 (review): 800 lines are whole only in the 16:10 picture (1280x800); a 16:9 one would be 1422.2 wide (1424, not
+    // 16:9) - there 800p takes the upscaled 720p path below
+    const bool lines_ok = lines != 800 || picture_16_10(g, s, env);
+    if (lines == 800 && !lines_ok) notes.push_back("launcher: 800p is for 16:10 screens (Steam Deck) - this 16:9 picture gets 720p upscaled");
+    const bool true1080 = lines > 0 && lines_ok && cap_exe(env, k_nativeLines[gi]) && cap_exe(env, "gow2_renderer_edram_extended") &&
                           cap_exe(env, "_native_lines: UI scene viewport") &&
                           (!(avail("Ultrawide") && on("Ultrawide")) || cap_exe(env, "the wide picture is scaled the same way"));
     // GitHub #496: Sharpening (AMD CAS) - RCAS strength (the lobe's share, 1 = RCAS at 0 stops): Low 0.25 (about 2
