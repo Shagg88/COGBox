@@ -220,6 +220,9 @@ void XenosPrebuildAtStartDone(uint64_t files);
 void XenosPrebuildFileShaders(uint64_t file_key, const uint64_t* pixel_keys, size_t count);
 // ... and the GAME has opened a package (the same key: XXH3 of its lower-case file name). level: a map's package.
 void XenosPrebuildGameOpened(uint64_t file_key, bool level, const char* name);
+// r070 cold start (--ue3_shader_prebuild_first): this package (the same key) belongs to the rank-th most likely map
+// (0 = the player's saved map, 1 = chapter 1's ...; `map` = the map name without _p); sent before its shaders are read.
+void XenosPrebuildPredictedMap(uint64_t file_key, uint32_t rank, const char* map);
 // --gow2_frame_times=N: every N swaps log swap interval (mean/p99/max) and the observer callbacks' own time per frame.
 void XenosInstallFrameTimesIfRequested();
 // --gow2_profile=S (--gow2_profile_start, --gow2_profile_top): sampling profiler of every busy thread (notes/52).

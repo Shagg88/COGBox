@@ -3064,6 +3064,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         std::string dirs = env.game_data_root;
         if (!env.update_data_root.empty()) dirs += ";" + env.update_data_root;
         a.push_back("--ue3_shader_prebuild_at_start=" + q(dirs));
+        // r070 cold start (Shagg 11:53): the saved chapter's and chapter 1's packages are read and built first
+        if (!env.likely_maps.empty() && cap_exe(env, "ue3_shader_prebuild_first"))
+            a.push_back("--ue3_shader_prebuild_first=" + q(env.likely_maps));
     }
     // 0.2.0: mods - the enabled ones in load order (layer 2's --ue3_mods folder overlay)
     if (!env.mods.empty()) {

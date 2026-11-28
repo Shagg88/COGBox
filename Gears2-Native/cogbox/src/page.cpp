@@ -13,6 +13,7 @@
 #include "save_import.h"   // 0.6.1: Import saves
 #include "fabricator_state.h"   // the MODS tab's "More in FABRICATOR" (the LIBRARY opens on this game)
 #include "mod_conflicts.h"   // the MODS tab's note under a mod that shares files with another
+#include "checkpoint_map.h"   // r070 cold start: the saved chapter's shaders first
 #include <filesystem>
 #include "imgui_internal.h"
 
@@ -241,6 +242,14 @@ void env_refresh(App &a, int g)
         std::string exe = game_def(g).exeName;
         const std::string rcp = join(exe_dir(), "recipes\\recipes-" + exe.substr(0, exe.size() - 4) + ".rcp");
         e.recipe_pack = file_exists(rcp) ? rcp : "";
+        // r070 cold start (Shagg 11:53): the map of the newest checkpoint, then chapter 1's - their shaders go first
+        static const char *const k_tid2[G_COUNT] = { "4D53082D", "4D5308AB", "4D530A26", "4D5307D5" };   // G2, G3, J, G1
+        e.likely_maps.clear();
+        if (!e.recipe_pack.empty()) {
+            const std::string saved = newest_checkpoint_map(e.user_data_root, k_tid2[g]);
+            const std::string first = first_chapter_map(g);
+            e.likely_maps = saved.empty() || saved == first ? first : saved + ";" + first;
+        }
     }
     e.prompt_dir = dir_exists(join(exe_dir(), "prompts\\keyboard")) ? join(exe_dir(), "prompts\\keyboard") : "";   // job 629
     e.update_ready = !st.updateDir.empty() && (game_def(g).updateNeeded ? !st.portExeTu.empty() : true);

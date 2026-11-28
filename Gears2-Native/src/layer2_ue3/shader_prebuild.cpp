@@ -94,6 +94,11 @@ REXCVAR_DEFINE_STRING(ue3_shader_prebuild_at_start, "", "Gears2",
                       "first, instead of waiting for the game to open each one; with a recipe pack only its shaders are "
                       "built. Same low-priority reader thread. Empty = only the packages the game opens");
 
+REXCVAR_DEFINE_STRING(ue3_shader_prebuild_first, "", "Gears2",
+                      "r070 cold start (Shagg 11:53: anticipate the chapter from the player's save): map names (';' between "
+                      "them, most likely first - the launcher passes the newest checkpoint's map, then chapter 1's), e.g. "
+                      "sp_ravens_p. With --ue3_shader_prebuild_at_start their packages (<map without _p>_*.xxx and the map "
+                      "itself) are read first and the renderer's recipe pack builds their chapters first. Empty = off");
 REXCVAR_DEFINE_INT32(ue3_shader_prebuild_threads, 0, "Gears2",
                      "Job 632: reader threads with --ue3_shader_prebuild_at_start (0 = auto: 1 on 8 logical processors or "
                      "fewer, 2 on up to 12, else a quarter of them, 2 to 4): the videos and menus leave the CPU idle; all "
@@ -1205,12 +1210,58 @@ void Ue3InstallShaderPrebuildIfRequested() {
         }
       }
       std::sort(packages.begin(), packages.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+      // r070 cold start: the maps the player is most likely to play (--ue3_shader_prebuild_first: the save's, then chapter
+      // 1's) - their packages straight after the done-list, in that order, and the renderer told which map each is of
+      // (before any is read, so it can count their shaders for that chapter).
+      std::vector<std::string> stems;
+      const std::string first = REXCVAR_GET(ue3_shader_prebuild_first);
+      {
+        size_t a = 0;
+        while (a <= first.size()) {
+          size_t b = first.find(';', a);
+          if (b == std::string::npos) b = first.size();
+          std::string m = Lower(first.substr(a, b - a));
+          a = b + 1;
+          if (m.ends_with(".xxx")) m.resize(m.size() - 4);
+          if (m.size() > 2 && m.ends_with("_p")) m.resize(m.size() - 2);   // sp_ravens_p -> sp_ravens
+          if (m.size() < 4) continue;
+          if (std::find(stems.begin(), stems.end(), m) == stems.end()) stems.push_back(m);
+        }
+      }
+      auto rank_of = [&stems](const std::string& lname) -> int {   // lname: lower-case file name
+        for (size_t r = 0; r < stems.size(); ++r)
+          if (lname == stems[r] + "_p.xxx" || lname.starts_with(stems[r] + "_")) return int(r);
+        return -1;
+      };
+      std::vector<std::pair<std::filesystem::path, uintmax_t>> first_files;
+      std::vector<int> first_ranks;
+      if (!stems.empty()) {
+        for (size_t r = 0; r < stems.size(); ++r)
+          for (auto* list : {&caches, &packages})
+            for (const auto& e : *list)
+              if (rank_of(Lower(e.first.filename().string())) == int(r)) {
+                first_files.push_back(e);
+                first_ranks.push_back(int(r));
+              }
+        for (auto* list : {&caches, &packages})
+          list->erase(std::remove_if(list->begin(), list->end(),
+                                     [&](const auto& e) { return rank_of(Lower(e.first.filename().string())) >= 0; }),
+                      list->end());
+        // the renderer hears of every file of those maps, the done-list ones too (their lists come at once)
+        for (const auto* list : {&listed, &first_files})
+          for (const auto& e : *list) {
+            const std::string n = Lower(e.first.filename().string());
+            const int r = rank_of(n);
+            if (r >= 0) XenosPrebuildPredictedMap(XXH3_64bits(n.data(), n.size()), uint32_t(r), stems[size_t(r)].c_str());
+          }
+        REXLOG_INFO("ue3_shader_prebuild_at_start: {} package(s) of the likely maps ({}) read first", first_files.size(), first);
+      }
       uintmax_t bytes = 0, listed_bytes = 0;
       size_t queued = 0;
       for (const auto& [path, size] : listed) listed_bytes += size;
       {
         std::lock_guard<std::mutex> lock(g_prebuild->mutex);
-        for (const auto* list : {&listed, &caches, &packages})
+        for (const auto* list : {&listed, &first_files, &caches, &packages})
           for (const auto& [path, size] : *list)
             if (g_prebuild->opened.insert(Lower(path.filename().string())).second) {
               g_prebuild->waiting.insert(Lower(path.filename().string()));   // job 666

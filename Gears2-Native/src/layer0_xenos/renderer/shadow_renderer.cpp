@@ -12845,8 +12845,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     rcp_ch_on_.assign(rcp_.chapters.size(), 0);
     rcp_ch_hot_.assign(rcp_.chapters.size(), 0);  // job 634
     rcp_rec_hot_.assign(rcp_records_.size(), 0);
-    rcp_map_hits_.assign(rcp_.chapters.size(), 0);  // r070 cold start
-    rcp_map_logged_.assign(rcp_.chapters.size(), 0);
+    rcp_game_count_.Reset(rcp_.chapters.size());  // r070 cold start
+    rcp_ch_pred_.assign(rcp_.chapters.size(), 0);
     rcp_rec_want_.assign(rcp_records_.size(), 0);  // 0.6.1
     chapter_hold_on_ = REXCVAR_GET(gow2_renderer_chapter_hold) && !REXCVAR_GET(gow2_renderer_prepare_all);
     // GitHub #437: the chapter the game opens goes first (its map package), not only once it draws a marker shader.
@@ -12914,12 +12914,15 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     std::deque<RcpShader> in;
     std::vector<RcpFile> files_in;      // 0.6.1
     std::vector<RcpOpened> opened_in;
+    std::vector<RcpPredicted> pred_in;
     {
       std::lock_guard<std::mutex> lock(rcp_mutex_);
       in.swap(rcp_in_);
       files_in.swap(rcp_files_in_);
       opened_in.swap(rcp_opened_in_);
+      pred_in.swap(rcp_pred_in_);  // r070 cold start
     }
+    if (!pred_in.empty()) TakePredicted(pred_in);
     // 1. Shaders from the packages: parked (not translated until a started list needs them); pixel shaders count
     // towards the chapters they mark; records already started that were waiting for this shader are looked at again.
     for (RcpShader& s : in) {
@@ -12957,9 +12960,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // translation queue too - only the pipeline queue below was ordered): hot records first, map-hot ones before those.
     if (rcp_need_hot_dirty_) {
       rcp_need_hot_dirty_ = false;
-      const auto mid = std::stable_partition(rcp_need_.begin(), rcp_need_.end(), [&](uint32_t i) { return rcp_rec_hot_[i] != 0; });
-      if (rcp_map_hot_now_)
-        std::stable_partition(rcp_need_.begin(), mid, [&](uint32_t i) { return rcp_rec_hot_[i] >= 2; });
+      OrderHot(rcp_need_);
     }
     if (rcp_want_dirty_) {
       rcp_want_dirty_ = false;
@@ -13037,12 +13038,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       size_t want_pending = rcp_want_jobs_.size();  // (an upper bound until pruned)
       size_t keep = 0;
       if (rcp_hot_chapters_) {  // job 634: the area being played first
-        const auto mid =
-            std::stable_partition(rcp_waiting_.begin(), rcp_waiting_.end(), [&](uint32_t i) { return rcp_rec_hot_[i] != 0; });
-        // r070 cold start: ... and of those, the chapter whose map is being opened (tier 2) before lists made hot only by
-        // a drawn marker shader (tier 1 - menus and shared shaders mark several at once)
-        if (rcp_map_hot_now_)
-          std::stable_partition(rcp_waiting_.begin(), mid, [&](uint32_t i) { return rcp_rec_hot_[i] >= 2; });
+        // r070 cold start: ... and of those the higher tiers first (the map being opened, the saved chapter, chapter 1)
+        OrderHot(rcp_waiting_);
       }
       if (chapter_hold_on_ && rcp_want_n_)  // 0.6.1: ... and before those, what the game's own packages ask for
         std::stable_partition(rcp_waiting_.begin(), rcp_waiting_.end(), [&](uint32_t i) { return rcp_rec_want_[i] != 0; });
@@ -13243,79 +13240,153 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (t == rcp_triggers_.end()) return;
     for (uint32_t c : t->second) SetRecipeChapterHot(c, "is being played");
   }
-  // tier 1: a marker shader of the list was drawn; tier 2 (r070 cold start): the map being opened holds enough of its
-  // markers. A list only ever moves up; a new persistent map moves the earlier map's lists back to tier 1.
-  void SetRecipeChapterHot(uint32_t c, const char* why, uint8_t tier = 1) {
+  // How far ahead a hot list's records go (r070 cold start): 1 = a marker shader of the list was drawn (menus and shared
+  // shaders mark several at once), 2 = chapter 1, 3 = the player's saved chapter (both from --ue3_shader_prebuild_first:
+  // the launcher reads the newest checkpoint - Shagg 11:53), 4 = the map being opened now. A list only moves up, except
+  // that a new map moves the earlier map's lists back to what they were otherwise.
+  static constexpr uint8_t kTierDrawn = 1, kTierChapter1 = 2, kTierSaved = 3, kTierMap = 4;
+  void SetRecipeChapterHot(uint32_t c, const char* why, uint8_t tier = kTierDrawn) {
+    if (tier == kTierSaved || tier == kTierChapter1) rcp_ch_pred_[c] = std::max(rcp_ch_pred_[c], tier);
     if (rcp_ch_hot_[c] >= tier) return;
     if (!rcp_ch_hot_[c]) ++rcp_hot_chapters_;
     rcp_ch_hot_[c] = tier;
-    if (tier >= 2) ++rcp_map_hot_now_;
+    if (tier == kTierMap) ++rcp_map_hot_now_;
+    if (tier >= 2) rcp_tiered_ = true;
     if (!rcp_ch_on_[c]) StartRecipeChapter(c);
     for (uint32_t i : rcp_.chapters[c].records) rcp_rec_hot_[i] = std::max(rcp_rec_hot_[i], tier);
     rcp_need_hot_dirty_ = true;
-    REXLOG_INFO("gow2_renderer: chapter recipe pack: list {} {} (frame {}) - its {} records go first{}",
-                rcp_.chapters[c].name, why, frame_, rcp_.chapters[c].records.size(), tier >= 2 ? " (ahead of lists hot from drawn shaders)" : "");
+    REXLOG_INFO("gow2_renderer: chapter recipe pack: list {} {} (frame {}) - its {} records go first (tier {} of 4)",
+                rcp_.chapters[c].name, why, frame_, rcp_.chapters[c].records.size(), tier);
   }
+  // r070 cold start: hot records first, the higher tiers before the lower (a few linear passes over the hot part).
+  template <typename C>
+  void OrderHot(C& v) {
+    auto mid = std::stable_partition(v.begin(), v.end(), [&](uint32_t i) { return rcp_rec_hot_[i] != 0; });
+    if (!rcp_tiered_) return;
+    auto cur = v.begin();
+    for (uint8_t t = kTierMap; t >= 2; --t)
+      cur = std::stable_partition(cur, mid, [&](uint32_t i) { return rcp_rec_hot_[i] >= t; });
+  }
+  // Markers counted over a set of map packages, each marker once (r070 cold start).
+  struct MapCount {
+    std::unordered_set<uint64_t> seen;
+    std::vector<uint32_t> hits;     // per list
+    std::vector<uint8_t> logged;    // the "part of the way" line written
+    void Reset(size_t lists) {
+      seen.clear();
+      hits.assign(lists, 0);
+      logged.assign(lists, 0);
+    }
+  };
   // GitHub #437 (Gears 3, 0.6.7: all 31 lists started at frame 1 from the start-up reading; the chapter being played
   // became "hot" only ~56 s after its map opened, when it first drew a marker shader): a chapter is hot as soon as the
   // game opens a map package holding at least a quarter of its marker pixel shaders, so its records are built first.
   // r070 cold start (b2398z Gears 3: no "map ... holds" line in any run - a chapter's markers are spread over its
   // persistent map and the streamed sub-levels, none of which holds a quarter alone; the chapter went hot only from
   // drawn shaders after play began, together with 8 others, and the draws' own pipelines then waited ~1 s - Judgment
-  // 1.3 - 4.6 s - in the workers' queue): the markers are counted over every map package opened since the last
-  // persistent map (*_p.xxx), each marker once.
-  void HotRecipeChaptersOfFile(const std::vector<uint64_t>& ps, const std::string& name) {
+  // 1.3 - 4.6 s - in the workers' queue): the markers are counted over a set of map packages - those the game opened since
+  // its last map start (tier 4), or those of a likely map the launcher named (tiers 3 / 2) - each marker once.
+  void CountMapFile(MapCount& mc, const std::vector<uint64_t>& ps, const std::string& file, uint8_t tier, const char* what) {
     std::unordered_map<uint32_t, uint32_t> fresh;
     for (uint64_t h : ps) {
       const auto t = rcp_triggers_.find(h);
       if (t == rcp_triggers_.end()) continue;
-      if (!rcp_map_seen_.insert(h).second) continue;  // counted already (this map or an earlier sub-level)
+      if (!mc.seen.insert(h).second) continue;  // counted already (this map or an earlier sub-level)
       for (uint32_t c : t->second) {
-        ++rcp_map_hits_[c];
+        ++mc.hits[c];
         ++fresh[c];
       }
     }
     for (const auto& [c, n] : fresh) {
-      const size_t markers = rcp_.chapters[c].triggers.size();
-      const uint32_t all = rcp_map_hits_[c];
-      if (rcp_ch_hot_[c] >= 2) continue;
-      if (size_t(all) * 4 < std::max<size_t>(1, markers)) {
-        // (for the test logs: a list part of the way there, once per count - shows how near the played chapter came)
-        if (size_t(all) * 8 >= std::max<size_t>(1, markers) && !rcp_map_logged_[c]) {
-          rcp_map_logged_[c] = 1;
-          REXLOG_INFO("gow2_renderer: chapter recipe pack: maps opened since the last persistent map hold {} of {} marker "
-                      "shaders of list {} (a quarter makes it go first; last file {})", all, markers, rcp_.chapters[c].name, name);
+      const size_t markers = std::max<size_t>(1, rcp_.chapters[c].triggers.size());
+      const uint32_t all = mc.hits[c];
+      if (rcp_ch_hot_[c] >= tier && (tier != kTierSaved && tier != kTierChapter1)) continue;
+      if (size_t(all) * 4 < markers) {
+        // (for the test logs: a list part of the way there, once per count - shows how near the chapter came)
+        if (size_t(all) * 8 >= markers && !mc.logged[c]) {
+          mc.logged[c] = 1;
+          REXLOG_INFO("gow2_renderer: chapter recipe pack: {} hold {} of {} marker shaders of list {} (a quarter makes it go "
+                      "first; last file {})", what, all, markers, rcp_.chapters[c].name, file);
         }
         continue;
       }
-      REXLOG_INFO("gow2_renderer: chapter recipe pack: map {} brings the maps opened since the last persistent map to {} "
-                  "of {} marker shaders of list {} ({} from this file)", name, all, markers, rcp_.chapters[c].name, n);
-      if (rcp_demote_pending_) DemoteMapHot();  // (review) only now: a map read again mid-chapter never demotes the one played
-      SetRecipeChapterHot(c, "is in the map being opened", 2);
+      if (mc.logged[c] == 2) continue;  // reached already in this count
+      mc.logged[c] = 2;
+      REXLOG_INFO("gow2_renderer: chapter recipe pack: {} hold {} of {} marker shaders of list {} (last file {}, {} from it)",
+                  what, all, markers, rcp_.chapters[c].name, file, n);
+      if (tier == kTierMap && rcp_demote_pending_) DemoteMapHot();  // (review) only now: a map read again never demotes
+      SetRecipeChapterHot(c, tier == kTierMap ? "is in the map being opened" : tier == kTierSaved ? "is the saved chapter"
+                                                                                                  : "is chapter 1",
+                          tier);
+    }
+  }
+  void HotRecipeChaptersOfFile(const std::vector<uint64_t>& ps, const std::string& name) {
+    CountMapFile(rcp_game_count_, ps, name, kTierMap, "the maps opened since the last map start");
+  }
+  // A package of a likely map (layer 2, --ue3_shader_prebuild_first) - its shader list counts for that map.
+  void CountPredictedFile(uint64_t key, const std::vector<uint64_t>& ps) {
+    const auto it = rcp_pred_file_.find(key);
+    if (it == rcp_pred_file_.end()) return;
+    const uint32_t rank = it->second;
+    if (rank >= rcp_pred_counts_.size()) return;
+    const uint8_t tier = rank == 0 ? kTierSaved : kTierChapter1;
+    CountMapFile(rcp_pred_counts_[rank], ps, rcp_pred_names_[rank], tier,
+                 rank == 0 ? "the packages of the first likely map" : "the packages of a later likely map");
+  }
+ public:
+  void OnPrebuildPredictedMap(uint64_t key, uint32_t rank, const char* map) {  // any thread (layer 2's start-up list)
+    if (!rcp_on_ || (!chapter_hold_on_ && !rcp_current_first_) || rank > 7) return;
+    std::lock_guard<std::mutex> lock(rcp_mutex_);
+    rcp_pred_in_.push_back(RcpPredicted{key, rank, map ? map : ""});
+  }
+ private:
+  struct RcpPredicted {
+    uint64_t key = 0;
+    uint32_t rank = 0;
+    std::string map;
+  };
+  std::vector<RcpPredicted> rcp_pred_in_;                  // under rcp_mutex_
+  std::unordered_map<uint64_t, uint32_t> rcp_pred_file_;   // package key -> rank (recording thread)
+  std::vector<std::string> rcp_pred_names_;
+  std::vector<MapCount> rcp_pred_counts_;
+  void TakePredicted(std::vector<RcpPredicted>& in) {
+    for (RcpPredicted& p : in) {
+      if (p.rank >= rcp_pred_counts_.size()) {
+        rcp_pred_counts_.resize(p.rank + 1);
+        rcp_pred_names_.resize(p.rank + 1);
+        for (MapCount& mc : rcp_pred_counts_)
+          if (mc.hits.size() != rcp_.chapters.size()) mc.Reset(rcp_.chapters.size());
+      }
+      if (rcp_pred_names_[p.rank].empty()) {
+        rcp_pred_names_[p.rank] = p.map;
+        REXLOG_INFO("gow2_renderer: chapter recipe pack: likely map {} {} - its packages are read first", p.rank + 1, p.map);
+      }
+      rcp_pred_file_[p.key] = p.rank;
     }
   }
   // r070 cold start: a new map (persistent *_p.xxx, or a one-file multiplayer map mp_<name>.xxx - Gears 3 #157) starts a
   // new count. (Review) The same map opened again (Judgment re-reads its *_P after a checkpoint, #77) is no new map, and
-  // the lists the earlier map made tier 2 drop to tier 1 only once a list of the new count reaches tier 2 - so a wrong
-  // map start never demotes the chapter being played. A package list from before the new count no longer counts
+  // the lists the earlier map made tier 4 drop back only once a list of the new count reaches tier 4 - so a wrong map
+  // start never demotes the chapter being played. A package list from before the new count no longer counts
   // (rcp_map_gen_: a waiting sub-level of the old map whose list arrives late).
   void NewRecipeMapCount(const std::string& name) {
     if (name == rcp_map_name_) return;
     rcp_map_name_ = name;
     ++rcp_map_gen_;
-    rcp_map_seen_.clear();
-    std::fill(rcp_map_hits_.begin(), rcp_map_hits_.end(), 0u);
-    std::fill(rcp_map_logged_.begin(), rcp_map_logged_.end(), uint8_t(0));
+    rcp_game_count_.Reset(rcp_.chapters.size());
     rcp_demote_pending_ = rcp_map_hot_now_ != 0;
     REXLOG_INFO("gow2_renderer: chapter recipe pack: map {} opened (frame {}) - the map count starts again", name, frame_);
   }
   void DemoteMapHot() {
     rcp_demote_pending_ = false;
     for (uint32_t c = 0; c < uint32_t(rcp_ch_hot_.size()); ++c) {
-      if (rcp_ch_hot_[c] < 2) continue;
-      rcp_ch_hot_[c] = 1;
-      for (uint32_t i : rcp_.chapters[c].records) rcp_rec_hot_[i] = 1;
-      REXLOG_INFO("gow2_renderer: chapter recipe pack: list {} back behind the new map's (frame {})", rcp_.chapters[c].name, frame_);
+      if (rcp_ch_hot_[c] < kTierMap) continue;
+      const uint8_t back = std::max<uint8_t>(kTierDrawn, rcp_ch_pred_[c]);  // the saved chapter stays ahead of chapter 1
+      rcp_ch_hot_[c] = back;
+      for (uint32_t i : rcp_.chapters[c].records)
+        if (rcp_rec_hot_[i] == kTierMap) rcp_rec_hot_[i] = back;
+      REXLOG_INFO("gow2_renderer: chapter recipe pack: list {} back to tier {} behind the new map's (frame {})",
+                  rcp_.chapters[c].name, back, frame_);
     }
     rcp_map_hot_now_ = 0;
     rcp_need_hot_dirty_ = true;  // (review) the translation queue too
@@ -13327,11 +13398,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   }
   std::string rcp_map_name_;                    // the map the count is for
   uint32_t rcp_map_gen_ = 0;                    // ... its number (RcpWait::gen)
-  bool rcp_demote_pending_ = false;             // the earlier map's tier-2 lists drop once the new count has one
-  std::vector<uint32_t> rcp_map_hits_;          // r070 cold start: markers per list in the maps opened since the last _p
-  std::unordered_set<uint64_t> rcp_map_seen_;   // ... each marker counted once
-  std::vector<uint8_t> rcp_map_logged_;         // ... the "part of the way" line written
-  uint32_t rcp_map_hot_now_ = 0;                // lists at tier 2 now
+  bool rcp_demote_pending_ = false;             // the earlier map's tier-4 lists drop once the new count has one
+  MapCount rcp_game_count_;                     // r070 cold start: the maps the game opened since its last map start
+  std::vector<uint8_t> rcp_ch_pred_;            // per list: tier 3 / 2 when it is a likely map's chapter, else 0
+  uint32_t rcp_map_hot_now_ = 0;                // lists at tier 4 now
+  bool rcp_tiered_ = false;                     // a list above tier 1 was ever set (the hot part is ordered by tier)
   bool rcp_need_hot_dirty_ = false;             // the translation queue needs its hot records moved to the front
   uint64_t rcp_ready_left_ = 0;  // job 633: for the shader note
   // Job 641 (--gow2_renderer_prepare_all): build the whole pack, then save and exit.
@@ -13485,6 +13556,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     for (RcpFile& f : files) {
       std::vector<uint64_t>& list = rcp_file_ps_[f.key];
       list = std::move(f.ps);
+      if (!rcp_pred_file_.empty()) CountPredictedFile(f.key, list);  // r070 cold start: a likely map's package
       const auto w = rcp_file_wait_.find(f.key);
       if (w == rcp_file_wait_.end()) continue;
       if (chapter_hold_on_) WantRecipeFile(f.key, list, w->second.name);
@@ -13525,7 +13597,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   bool RecipeFilesPending() {
     if (!rcp_file_wait_.empty()) return true;
     std::lock_guard<std::mutex> lock(rcp_mutex_);
-    return !rcp_in_.empty() || !rcp_files_in_.empty() || !rcp_opened_in_.empty();
+    return !rcp_in_.empty() || !rcp_files_in_.empty() || !rcp_opened_in_.empty() || !rcp_pred_in_.empty();
   }
   // The wanted records not handed to the pipeline workers yet. `coming`: still to translate, or their shaders are here
   // (or being converted) and they wait for a job; `missing`: a shader no package has brought. `promote`: shaders still
@@ -15874,6 +15946,9 @@ void XenosPrebuildFileShaders(uint64_t file_key, const uint64_t* pixel_keys, siz
 }
 void XenosPrebuildGameOpened(uint64_t file_key, bool level, const char* name) {  // 0.6.1
   if (g_release_target) g_release_target->OnPrebuildGameOpened(file_key, level, name);
+}
+void XenosPrebuildPredictedMap(uint64_t file_key, uint32_t rank, const char* map) {  // r070 cold start
+  if (g_release_target) g_release_target->OnPrebuildPredictedMap(file_key, rank, map);
 }
 uint64_t XenosPrebuildVariantHits(uint32_t variant) {                                           // patch 0068
   return g_release_target ? g_release_target->PrebuildVariantHits(variant) : 0;
