@@ -12807,6 +12807,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     chapter_hold_on_ = REXCVAR_GET(gow2_renderer_chapter_hold) && !REXCVAR_GET(gow2_renderer_prepare_all);
     // GitHub #437: the chapter the game opens goes first (its map package), not only once it draws a marker shader.
     rcp_current_first_ = REXCVAR_GET(gow2_renderer_recipe_pack_current_first) && !REXCVAR_GET(gow2_renderer_prepare_all);
+    rcp_async_ = REXCVAR_GET(gow2_renderer_recipe_translate_async);  // r070 (b2398q)
     rcp_vs_found_ = std::make_unique<std::atomic<uint8_t>[]>(std::max<size_t>(1, rcp_.vertex.size()));
     rcp_on_ = true;
     if (REXCVAR_GET(gow2_renderer_prepare_all)) {  // job 641: every list now, no waiting for its marker shaders
@@ -12843,11 +12844,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                 ch.name, frame_, rcp_ch_found_[c], ch.triggers.size(), ch.records.size(), added);
   }
   // The shader (from the reader) into the shader cache, if it is not there yet. true = translated now.
+  // r070 (b2398q): with rcp_async_ the translation is queued for the shader cache's background threads instead
+  // (true too: queued now); the record then waits in rcp_waiting_ until AdoptLater has taken the shader in.
   bool EnsureRecipeShader(uint64_t hash, bool vertex, uint32_t tess) {
     if (cache_->Find(hash, vertex, tess)) return false;
     const auto& parked = rcp_parked_[vertex ? 1 : 0];
     const auto it = parked.find(hash);
     if (it == parked.end()) return false;  // not found in a package yet
+    if (rcp_async_ &&
+        cache_->TranslateLater(hash, it->second.data(), it->second.size(), vertex, tess) ==
+            rr::ShaderCache::Later::kQueued) {
+      ++rcp_n_.async_queued;
+      return true;
+    }
     cache_->Get(hash, it->second.data(), it->second.size(), vertex, tess);
     return true;
   }
@@ -12908,11 +12917,16 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // a loading screen or menu (under 64 draws), 4 ms otherwise.
     // Job 617: in an idle slice 2 ms at most, so a frame the game sends meanwhile waits that long at most.
     const double translate_budget_ms = idle ? 2.0 : pending_this_frame_ >= 32 ? 1.0 : draw_index_ < 64 ? 8.0 : 4.0;
+    // r070 (b2398q): the background threads' finished translations go into the cache first (cheap on D3D12: the
+    // bytecode is kept; Vulkan makes its module here), then the records needing shaders queue more of them.
+    const uint32_t adopted_now = rcp_async_ ? cache_->AdoptLater(std::min(translate_budget_ms, 2.0)) : 0;
+    rcp_n_.async_adopted += adopted_now;
     const auto t0 = std::chrono::steady_clock::now();
     uint32_t made = 0;
     while (!rcp_need_.empty() && (made < 2 || MsSince(t0) < translate_budget_ms)) {
       const uint32_t i = rcp_need_.front();
       if (rcp_want_only_ && !rcp_rec_want_[i]) break;  // 0.6.1 chapter hold: wanted records only (they are in front)
+      if (rcp_async_ && cache_->LaterOutstanding() + 2 > 256) break;  // background queue full: the rest next slice
       rcp_need_.pop_front();
       if (rcp_state_[i] != 1) continue;
       const PipelineRecord& r = rcp_records_[i];
@@ -13056,7 +13070,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       rcp_waiting_.resize(keep);
       if (backlog) backend_->SetPipelineBacklog(false);
     }
-    if (idle) return !rcp_need_.empty() || made || cap_blocked || rcp_n_.queued + rcp_n_.known != done_before;
+    if (idle)
+      return !rcp_need_.empty() || made || cap_blocked || rcp_n_.queued + rcp_n_.known != done_before ||
+             adopted_now;  // r070: a slice that took finished background translations in (not a busy wait for them)
     const uint64_t done = rcp_n_.queued + rcp_n_.known;
     if (frame_ >= rcp_logged_frame_ + 300 && (done != rcp_logged_done_ || rcp_n_.vs_rebuilt + rcp_n_.ps_found != rcp_logged_found_)) {
       rcp_logged_frame_ = frame_;
@@ -13064,10 +13080,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       rcp_logged_found_ = rcp_n_.vs_rebuilt + rcp_n_.ps_found;
       REXLOG_INFO("gow2_renderer: chapter recipe pack (frame {}): vertex shaders rebuilt {} of {} ({} offered), pixel "
                   "shaders found {} of {}, pipelines queued {} + already made {} of {} ({} waiting for a shader or a "
-                  "free job, {} failed, {} no GS), {} chapter lists started, {} records still to translate, {} idle slices",
+                  "free job, {} failed, {} no GS), {} chapter lists started, {} records still to translate, {} idle slices | "
+                  "background translation {} ({} queued, {} taken in, {} outstanding)",
                   frame_, rcp_n_.vs_rebuilt, rcp_.vertex.size(), rcp_vs_offered_.load(std::memory_order_relaxed),
                   rcp_n_.ps_found, rcp_ps_.size(), rcp_n_.queued, rcp_n_.known, rcp_records_.size(),
-                  rcp_waiting_.size(), rcp_n_.failed, rcp_n_.no_gs, rcp_n_.chapters_on, rcp_need_.size(), rcp_n_.idle_slices);
+                  rcp_waiting_.size(), rcp_n_.failed, rcp_n_.no_gs, rcp_n_.chapters_on, rcp_need_.size(), rcp_n_.idle_slices,
+                  rcp_async_ ? "on" : "off", rcp_n_.async_queued, rcp_n_.async_adopted, cache_->LaterOutstanding());
     }
     return !rcp_need_.empty() || cap_blocked;
   }
@@ -13249,6 +13267,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   };
   std::unordered_map<uint64_t, RcpWait> rcp_file_wait_;              // opened by the game, its list not here yet
   bool rcp_current_first_ = false;                                   // #437: --gow2_renderer_recipe_pack_current_first
+  bool rcp_async_ = false;   // r070: --gow2_renderer_recipe_translate_async (the pack's shaders on background threads)
   std::unordered_set<uint64_t> rcp_file_marked_;                     // its records are wanted already
   std::vector<uint8_t> rcp_rec_want_;
   uint64_t rcp_want_n_ = 0, rcp_want_left_ = 0;  // wanted records; of those, not handed to the pipeline workers yet
@@ -13414,6 +13433,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   struct {
     uint64_t vs_rebuilt = 0, ps_found = 0, queued = 0, known = 0, failed = 0, no_gs = 0, chapters_on = 0;
     uint64_t idle_slices = 0;  // job 617
+    uint64_t async_queued = 0, async_adopted = 0;  // r070: --gow2_renderer_recipe_translate_async
   } rcp_n_;
   uint64_t rcp_logged_frame_ = 0, rcp_logged_done_ = 0, rcp_logged_found_ = 0;
   uint32_t rcp_clean_frames_ = 0;  // job 613: frames in a row with no skipped draw

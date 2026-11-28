@@ -397,6 +397,12 @@ ShaderCache::ShaderCache(gpu::Backend& backend, const ShaderCompilerFactory& fac
 }
 
 ShaderCache::~ShaderCache() {
+  {  // r070 TranslateLater's workers first (a finished result not adopted is simply dropped)
+    std::lock_guard<std::mutex> lock(later_mutex_);
+    later_stop_ = true;
+  }
+  later_wake_.notify_all();
+  for (std::thread& t : later_workers_) t.join();
   {
     std::lock_guard<std::mutex> lock(mutex_);
     stop_ = true;
@@ -1690,6 +1696,129 @@ const GuestShader& ShaderCache::AdoptDxbc(uint64_t key, std::unique_ptr<GuestSha
   }
   shaders_[is_vertex ? 1 : 0].emplace(key, std::move(s));
   return ref;
+}
+
+// r070 (job b2398q, see the header): the chapter recipe pack's shaders translated on background threads.
+struct ShaderCache::LaterJob {
+  uint64_t hash = 0;
+  std::vector<uint32_t> dwords;
+  bool is_vertex = false;
+  uint32_t tess = 0;
+};
+struct ShaderCache::LaterDone {
+  std::unique_ptr<LaterJob> job;
+  std::unique_ptr<GuestShader> s;
+  dxbc_gen::DxbcTranslation dt;
+  bool spv_pending = false;
+  uint32_t spv_flags = 0;
+  double ms = 0.0;
+};
+
+ShaderCache::Later ShaderCache::TranslateLater(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count,
+                                               bool is_vertex, uint32_t tess_quad_segments) {
+  const gpu::ShaderIL il = backend_.GetShaderIL();
+  if (!dxbc_ || (il != gpu::ShaderIL::kDxil && il != gpu::ShaderIL::kSpirv) || !dwords || !dword_count)
+    return Later::kNotTaken;
+  const int v = is_vertex ? 1 : 0;
+  const uint64_t key = KeyFor(ucode_hash, is_vertex, tess_quad_segments);
+  if (shaders_[v].count(key)) return Later::kNotTaken;
+  if (later_keys_[v].count(key)) return Later::kQueued;
+  // As GetImpl: a developer dump, a hand-written replacement or a PCSS shader is made there (with its side effects).
+  static const bool dump = !REXCVAR_GET(gow2_renderer_hlsl_dump_dir).empty();
+  if (dump || !HlslOverride(ucode_hash, is_vertex).empty() || (!is_vertex && PcssOn() && PcssShader(ucode_hash)))
+    return Later::kNotTaken;
+  constexpr size_t kLaterCap = 256;  // queued + finished, not adopted: bounded (the 0.6.5 lesson, job 1975)
+  if (later_outstanding_ >= kLaterCap) return Later::kFull;
+  auto job = std::make_unique<LaterJob>();
+  job->hash = ucode_hash;
+  job->dwords.assign(dwords, dwords + dword_count);
+  job->is_vertex = is_vertex;
+  job->tess = tess_quad_segments;
+  {
+    std::lock_guard<std::mutex> lock(later_mutex_);
+    if (later_workers_.empty()) {  // started on first use: 2 threads (1 on 8 or fewer processors), normal priority
+      const uint32_t hw = std::max(1u, XenosUsableProcessors());
+      const uint32_t n = hw > 8 ? 2u : 1u;
+      for (uint32_t i = 0; i < n; ++i) later_workers_.emplace_back([this] { LaterWorker(); });
+      REXLOG_INFO("gow2_renderer: recipe shaders translated on {} background thread(s) (r070; "
+                  "--gow2_renderer_recipe_translate_async)", n);
+    }
+    later_jobs_.push_back(std::move(job));
+  }
+  later_wake_.notify_one();
+  later_keys_[v].emplace(key, 1);
+  ++later_outstanding_;
+  return Later::kQueued;
+}
+
+void ShaderCache::LaterWorker() {
+  const bool spirv = backend_.GetShaderIL() == gpu::ShaderIL::kSpirv;
+  for (;;) {
+    std::unique_ptr<LaterJob> job;
+    {
+      std::unique_lock<std::mutex> lock(later_mutex_);
+      later_wake_.wait(lock, [&] { return later_stop_ || !later_jobs_.empty(); });
+      if (later_stop_) return;
+      job = std::move(later_jobs_.front());
+      later_jobs_.pop_front();
+    }
+    auto d = std::make_unique<LaterDone>();
+    const auto t0 = std::chrono::steady_clock::now();
+    d->s = std::make_unique<GuestShader>();
+    d->s->ucode_hash = job->hash;
+    d->s->is_vertex = job->is_vertex;
+    d->s->drawn = false;  // as GetImpl for a game shader (warm = false)
+    // The same steps as GetImpl's DXBC path (and the warm-up's workers): decode, analysis, options, DXBC (store).
+    const ucode::DecodeOptions decode_options = DecodeOptions();
+    const ucode::Program program = ucode::Decode(job->dwords.data(), job->dwords.size(), job->is_vertex, decode_options);
+    Analyse(program, *d->s);
+    const hlsl::HlslOptions options = TranslateOptions(job->is_vertex, job->tess, job->dwords.data(), job->dwords.size());
+    d->dt = TranslateDxbcFor(program, options, spirv, &d->spv_pending,
+                             DxbcStoreKey(job->dwords.data(), job->dwords.size(), job->is_vertex, decode_options, options));
+    d->spv_flags = options.spirv_precise ? 1u : 0u;
+    d->ms = MsSince(t0);
+    d->job = std::move(job);
+    std::lock_guard<std::mutex> lock(later_mutex_);
+    later_done_.push_back(std::move(d));
+  }
+}
+
+uint32_t ShaderCache::AdoptLater(double budget_ms) {
+  if (!later_outstanding_) return 0;
+  const bool spirv = backend_.GetShaderIL() == gpu::ShaderIL::kSpirv;
+  const auto t0 = std::chrono::steady_clock::now();
+  uint32_t taken = 0;
+  for (;;) {
+    std::unique_ptr<LaterDone> d;
+    {
+      std::lock_guard<std::mutex> lock(later_mutex_);
+      if (later_done_.empty()) break;
+      d = std::move(later_done_.front());
+      later_done_.pop_front();
+    }
+    const LaterJob& j = *d->job;
+    const int v = j.is_vertex ? 1 : 0;
+    const uint64_t key = KeyFor(j.hash, j.is_vertex, j.tess);
+    later_keys_[v].erase(key);
+    --later_outstanding_;
+    ++taken;
+    if (!shaders_[v].count(key)) {  // (a draw may have made it meanwhile: then this result is dropped)
+      if (!d->dt.ok) {
+        Get(j.hash, j.dwords.data(), j.dwords.size(), j.is_vertex, j.tess);  // GetImpl's HLSL path, with its warning
+      } else {
+        // GetImpl's steps for a game shader, in its order
+        ++stats_.lookups;
+        if (!j.tess) SaveUcode(j.hash, j.is_vertex, j.dwords.data(), j.dwords.size());
+        if (!j.is_vertex && j.tess == 1) NoteNoAlpha(j.hash);
+        NoteSlowTranslate(j.hash, j.is_vertex, d->ms, j.dwords.size(), "recipe (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
+        stats_.translate_ms += d->ms;
+        ++stats_.translated;
+        AdoptDxbc(key, std::move(d->s), d->dt.bytecode, d->dt.meta, d->spv_pending, d->spv_flags);
+      }
+    }
+    if (MsSince(t0) >= budget_ms) break;
+  }
+  return taken;
 }
 
 ShaderCache::WarmResult ShaderCache::WarmFromDisk() {

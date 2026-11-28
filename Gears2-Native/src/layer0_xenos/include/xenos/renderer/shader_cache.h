@@ -153,6 +153,19 @@ class ShaderCache {
     const auto it = map.find(key);
     return it == map.end() ? nullptr : it->second.get();
   }
+  // r070 (job b2398q: the chapter recipe pack's shaders were translated on the renderer thread, ~20% of it during the
+  // cold-start "Building shaders" burst - Gears 3 ~10.2 ms a frame against ~8.2 after it): a shader translated on a
+  // background thread (decode, analysis, DXBC / SPIR-V as the start-up warm-up's workers do) and taken into this cache
+  // later by AdoptLater on the caller's thread. Returns kQueued (also when it is already queued), kFull (try again
+  // later) or kNotTaken (not the DXBC path, an override / PCSS / dump shader, already in the cache: use Get()).
+  enum class Later { kQueued, kFull, kNotTaken };
+  Later TranslateLater(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count, bool is_vertex,
+                       uint32_t tess_quad_segments = 0);
+  // Takes the finished background translations into the cache (the caller's thread - the one that calls Get), for at
+  // most budget_ms (at least one). Returns how many were taken.
+  uint32_t AdoptLater(double budget_ms);
+  // Background translations queued or finished but not adopted yet.
+  size_t LaterOutstanding() const { return later_outstanding_; }
   // Finishes compiles that are done (creates the backend shaders). Call often on the caller's thread.
   void Poll();
   size_t PendingCount() const { return in_flight_; }
@@ -381,6 +394,24 @@ class ShaderCache {
   double spv_jobs_ms_ = 0.0;
   bool stop_ = false;
   std::vector<std::thread> workers_;
+  // r070 TranslateLater: jobs (guarded by later_mutex_), finished results, and the keys outstanding (caller's thread).
+  struct LaterJob;
+  struct LaterDone;
+  std::mutex later_mutex_;
+  std::condition_variable later_wake_;
+  std::deque<std::unique_ptr<LaterJob>> later_jobs_;
+  std::deque<std::unique_ptr<LaterDone>> later_done_;
+  bool later_stop_ = false;
+  std::vector<std::thread> later_workers_;
+  std::unordered_map<uint64_t, uint8_t> later_keys_[2];  // caller's thread only
+  size_t later_outstanding_ = 0;                          // caller's thread only
+  void LaterWorker();
+  static uint64_t KeyFor(uint64_t ucode_hash, bool is_vertex, uint32_t tess_quad_segments) {
+    return (is_vertex && tess_quad_segments) ? ucode_hash ^ (0x7E55ull << 48) ^ (uint64_t(tess_quad_segments) << 40)
+           : (!is_vertex && tess_quad_segments == 1) ? ucode_hash ^ (0xA17Full << 48)
+           : (!is_vertex && tess_quad_segments) ? ucode_hash ^ (0xA17Full << 48) ^ (uint64_t(tess_quad_segments) << 40)
+                                                : ucode_hash;  // GetImpl's key (no HLSL twin)
+  }
   // Patch 0014 (stutter): ucode records are written by one background thread - creating a file on Windows (with the
   // virus scanner looking at it) cost ~10 ms each on the recording thread, a 700-880 ms frame when a new area brought
   // ~60 new shaders (job 292, ch05 first run).
