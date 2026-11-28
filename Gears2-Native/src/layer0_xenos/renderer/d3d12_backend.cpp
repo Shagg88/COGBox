@@ -4396,6 +4396,36 @@ class D3D12Backend final : public Backend {
   }
 
   // Upload ring: [tail, head) is in flight. Markers record the head at each submission.
+  // perf072 review (pre-existing): AllocUpload on a full ring held only by the open list submits it and waits for it, in
+  // the middle of a draw's uploads - the draw's transient vertex data (its offset is in the fetch constants) and kept
+  // indices already in the ring then sit in reused space (the constants are re-uploaded from their shadows). Before a
+  // draw's first upload the renderer asks for its worst case here: older lists are waited for first, and the open list
+  // is sent only when it alone holds the space - while nothing of this draw is in the ring.
+  bool UploadFits(uint64_t size, uint64_t align) const {
+    uint64_t start = (upload_head_ + align - 1) & ~(align - 1);
+    const bool empty = upload_markers_.empty() && upload_tail_ == upload_head_;
+    if (start + size > upload_size_) start = 0;  // wrap
+    if (empty) return true;
+    if (upload_head_ >= upload_tail_) return start >= upload_head_ ? true : start + size < upload_tail_;
+    return start >= upload_head_ && start + size < upload_tail_;
+  }
+  void ReserveUploadSpace(uint64_t bytes) override {
+    if (!list_open_ || !upload_ || !fence_ || bytes > upload_size_ / 2) return;
+    Retire(false);
+    if (UploadFits(bytes, 16)) return;
+    Retire(true);
+    if (UploadFits(bytes, 16)) return;
+    while (!upload_markers_.empty()) {  // older lists: no submit needed
+      WaitAt(upload_markers_.front().fence, 3);
+      Retire(true);
+      if (UploadFits(bytes, 16)) return;
+    }
+    ++stats_.ring_waits;
+    Submit();  // the open list alone holds the space
+    if (!upload_markers_.empty()) WaitAt(upload_markers_.front().fence, 3);
+    Retire(true);
+    Recording();  // opens the next list (as AllocUpload's reopen)
+  }
   uint8_t* AllocUpload(uint64_t size, uint64_t align, uint64_t& offset) {
     if (size > upload_size_ / 2) {
       REXLOG_ERROR("gow2_renderer: upload of {} bytes exceeds half the {} MB ring", size, upload_size_ >> 20);
