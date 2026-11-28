@@ -1711,3 +1711,9 @@ This build has no AMD frame generation files for Vulkan. = このビルドには
 This build has no AMD frame generation files. = このビルドには AMD フレーム生成ファイルがありません。
 Title updates are now required - this game always runs with its Title Update 6. = タイトルアップデートは必須になりました - このゲームは常にタイトルアップデート 6 で動作します。
 Not on your copy of the game - it would show English. Copies from other regions have other languages. = お使いのゲームのコピーにはありません - 英語で表示されます。他の地域のコピーには別の言語があります。
+# TODO 24 Nov items 3-4: resolution names, depth of field choices
+720p (original) = 720p（オリジナル）
+5K (2880p, supersampling - heavy) = 5K（2880p、スーパーサンプリング・高負荷）
+On - sharp (render resolution) = オン - 高精細（レンダリング解像度）
+How much detail the game draws: 720p: 1280x720 as on the console, 1440p: 2560x1440, 4K: 3840x2160, 5K: 5120x2880. Real detail, not an upscale. A resolution above your screen's is shrunk to fit it (supersampling): on a 1080p screen 1440p draws four times the pixels of 720p (GitHub #388). 1080p: the game itself draws 1920x1080 - real detail, between 720p and 1440p in cost. 768p / 900p: the same for 1366x768 and 1600x900 screens. (In Judgment and Gears of War with Ultrawide on, 1080p is still 720p upscaled with sharpening.) = ゲームが描画する精細さです。720p：コンソール版と同じ1280x720、1440p：2560x1440、4K：3840x2160、5K：5120x2880。アップスケールではない本物の精細さです。画面より高い解像度は画面に合わせて縮小されます（スーパーサンプリング）：1080pの画面では、1440pは720pの4倍のピクセルを描画します（GitHub #388）。1080p：ゲーム自体が1920x1080で描画します。本物の精細さで、負荷は720pと1440pの中間です。768p / 900p：1366x768と1600x900の画面向けに同じことを行います。（JudgmentとGears of WarでUltrawideをオンにすると、1080pは引き続き720pをシャープ処理付きでアップスケールしたものです。）
+The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only changes anything above 720p. = 遠くやピントの外れた部分のぼかしです（カットシーン、エイム時）。オン - 高精細（Gears 3とJudgment）：ぼかしを、コンソールの720pの半分または4分の1を拡大したものではなく、レンダリング解像度で描画します。720pより上でのみ違いが出ます。

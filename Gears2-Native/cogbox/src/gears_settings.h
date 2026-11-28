@@ -147,6 +147,7 @@ struct Option {
     std::string feature;               // the PS1's Can feature name ("" = always available)
     std::string depends_on;            // another option whose state enables this one ("" = none)
     bool in_preset = false;            // part of the quality preset: changing it makes the preset Custom (PS1 588-591)
+    bool hidden = false;               // kept for saved settings only: not listed in the launcher or the in-game menu
     int ps1_line = 0;                  // where its control is made in the PS1
 };
 

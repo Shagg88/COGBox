@@ -1711,3 +1711,9 @@ This build has no AMD frame generation files for Vulkan. = 此版本没有适用
 This build has no AMD frame generation files. = 此版本没有 AMD 帧生成文件。
 Title updates are now required - this game always runs with its Title Update 6. = 标题更新现为必需——此游戏始终使用其标题更新 6 运行。
 Not on your copy of the game - it would show English. Copies from other regions have other languages. = 不在你的游戏副本中——会显示为英语。其他地区的副本有其他语言。
+# TODO 24 Nov items 3-4: resolution names, depth of field choices
+720p (original) = 720p（原版）
+5K (2880p, supersampling - heavy) = 5K（2880p，超级采样 - 负载高）
+On - sharp (render resolution) = 开 - 清晰（渲染分辨率）
+How much detail the game draws: 720p: 1280x720 as on the console, 1440p: 2560x1440, 4K: 3840x2160, 5K: 5120x2880. Real detail, not an upscale. A resolution above your screen's is shrunk to fit it (supersampling): on a 1080p screen 1440p draws four times the pixels of 720p (GitHub #388). 1080p: the game itself draws 1920x1080 - real detail, between 720p and 1440p in cost. 768p / 900p: the same for 1366x768 and 1600x900 screens. (In Judgment and Gears of War with Ultrawide on, 1080p is still 720p upscaled with sharpening.) = 游戏绘制的细节程度。720p：与主机一致的 1280x720，1440p：2560x1440，4K：3840x2160，5K：5120x2880。是真实细节，而非放大。高于屏幕的分辨率会缩小以适应屏幕（超级采样）：在 1080p 屏幕上，1440p 绘制的像素是 720p 的四倍（GitHub #388）。1080p：游戏本身以 1920x1080 绘制——真实细节，开销介于 720p 与 1440p 之间。768p / 900p：同样适用于 1366x768 和 1600x900 的屏幕。（在 Judgment 和 Gears of War 中开启超宽屏时，1080p 仍是锐化放大的 720p。）
+The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only changes anything above 720p. = 远处 / 失焦区域的模糊（过场动画、瞄准）。开 - 清晰（Gears 3 和 Judgment）：模糊以渲染分辨率绘制，而不是放大主机的 720p 一半或四分之一分辨率——只有高于 720p 时才有区别。

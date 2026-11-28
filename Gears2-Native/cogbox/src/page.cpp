@@ -1653,7 +1653,7 @@ static AutoPlan auto_plan(App &a, int g)
     if (!a.env[g].wine) p.set.push_back({ "Api", 0 });     // DirectX 12; under Wine / Proton the API is left as it is
     if (const auto *ro = gs::find_option((gs::Game)g, "RealOcclusion")) p.set.push_back({ "RealOcclusion", (int)ro->def });   // job 666: the game's default (on in Gears 3 / Judgment)
     static const char *tierName[] = { "entry level / integrated / Steam Deck", "mid range", "high end" };
-    static const char *resName[] = { "1x - 720p", "2x - 1440p", "3x - 4K", "4x - 5K", "Match my monitor (native)", "1080p (720p upscaled)" };
+    static const char *resName[] = { "720p", "1440p", "4K (2160p)", "5K (2880p)", "Match my monitor (native)", "1080p" };   // TODO 24 Nov item 3
     // the Frame rate limit option's own names (a separate list here had no "40" and was off by one from 45 up)
     std::string fpsText = std::to_string(fps);
     if (const auto *fc = gs::find_option((gs::Game)g, "FrameCap"); fc && fps >= 0 && fps < (int)fc->choices.size()) fpsText = fc->choices[fps];
@@ -2155,7 +2155,7 @@ static const char *const k_dispFrames[] = { "Vsync", "FrameCap", "FpsMode", null
 static const char *const k_dispPicture[] = { "HDR", "PaperWhite", "Peak", nullptr };
 static const char *const k_gfxQuality[] = { "GraphicsCard", "Api", "WineApi", "Preset", "Resolution", "AAMode", "DlssModel", "Sharpening", "Sharpen", "SceneMode", "FrameGen", nullptr };   // GitHub #496: Sharpening
 static const char *const k_gfxDetail[] = { "Aniso", "Trilinear", "MipFade", "Pool", "TexCache", "DrawDist", "ShadowDetail", "DynamicShadows", "AO", nullptr };
-static const char *const k_gfxCamera[] = { "MotionBlur", "DoF", "DofScale", "Bloom", "FilmGrain", "Shake", "ShakeWalk", "Fov", nullptr };
+static const char *const k_gfxCamera[] = { "MotionBlur", "DoF", "Bloom", "FilmGrain", "Shake", "ShakeWalk", "Fov", nullptr };
 static const char *const k_ctlPad[] = { "PadLayout", "ClassicButtons", "Vibration", "AdaptiveTriggers", "TriggerRumble", "PadPrompts", "PromptStyle", "DeadZoneL", "DeadZoneR", "LowLag", nullptr };
 static const char *const k_ctlMouse[] = { "Mnk", "Sens", "AimTurn", "WalkMode", nullptr };
 static const char *const k_playGame[] = { "Lang", "VoiceLang", "SkipLogos", nullptr };
@@ -2311,6 +2311,7 @@ void page_draw(App &a, ImVec2 size)
             if (o.tab != want) continue;
             if (o.id == "WineApi" && !a.env[g].wine) continue;   // Shagg 13:16: Proton / Wine only
             if (o.id == "LogLevel") continue;   // docs/logging.md: in its own BUG REPORTS section (bug_report_section)
+            if (o.hidden) continue;             // TODO 24 Nov item 4: kept for saved settings only (DofScale)
             // SDK patch 117: a "Player N input" list for each player, only with 2 or more players (1 player: the game switches itself)
             if (o.id.compare(0, 12, "PlayerDevice") == 0 &&
                 !gs::available(o, (gs::Game)g, gs::effective_version((gs::Game)g, a.cur[g], a.env[g]), a.cur[g], a.env[g]).ok) continue;

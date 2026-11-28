@@ -523,7 +523,7 @@ int summary() {
             e.cap.exe_has = [](const std::string&) { return true; };
             e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
             Store st; Settings s = st.view(g, e);
-            s.set("Resolution", c[0]); s.set("AAMode", 2); s.set("SceneMode", c[1]); s.set("DofScale", 1);
+            s.set("Resolution", c[0]); s.set("AAMode", 2); s.set("SceneMode", c[1]); s.set("DoF", 2);
             const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
             auto has = [&](const std::string& v) { for (const std::string& x : a) if (x == v) return true; return false; };
             static const char* const pre[4] = { "gow2", "gow3", "gowj", "gow1" };
@@ -579,7 +579,7 @@ int summary() {
                 e.cap.exe_has = [](const std::string&) { return true; };
                 e.cap.runtime_has = [](const std::string&) { return true; }; e.cap.file_next_to_exe = e.cap.runtime_has;
                 Store st; Settings s = st.view(g, e);
-                s.set("Resolution", res); s.set("AAMode", m ? 2 : 1); s.set("SceneMode", m); s.set("DofScale", 1);
+                s.set("Resolution", res); s.set("AAMode", m ? 2 : 1); s.set("SceneMode", m); s.set("DoF", 2);
                 const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
                 int np = 0; for (const std::string& x : a) if (x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0) ++np;
                 if (np > 1) { std::cout << "FAIL two depth-of-field pitch switches: game " << static_cast<int>(g) << " res " << res << " mode " << m << "\n"; ++fails; }

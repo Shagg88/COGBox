@@ -268,6 +268,7 @@ static void write_menu_file(App &a, int g, gs::Version ver, const std::string &l
     for (const gs::Option &o : gs::options(G)) {
         if (o.kind == gs::Kind::Text) continue;   // 0.4.8: typed in the launcher only (the in-game menu has no text field)
         if (o.id == "Version") continue;          // 0.6.6: one version (the title update) - nothing to choose
+        if (o.hidden) continue;                   // TODO 24 Nov item 4: kept for saved settings only (DofScale)
         gs::Availability av = gs::available(o, G, ver, a.cur[g], a.env[g]);
         double v = a.cur[g].has(o.id) ? a.cur[g].f(o.id) : o.def;
         if (o.id == "Players") v = gs::played_players(G, a.cur[g]);   // GitHub #443: the count this play has (a saved 4 in Gears 3: 2)
@@ -287,6 +288,7 @@ static void write_menu_file(App &a, int g, gs::Version ver, const std::string &l
                 if (o.id == "AAMode" || o.id == "Resolution") return i != 4;
                 if (o.id == "FrameGen") return (int)i != gs::k_fgDropped;   // review 20 Nov: the dropped frame generation too
                 if (o.id == "Players") return (int)i == (int)v || gs::choice_available(o, G, (int)i).ok;   // GitHub #443: not 3 / 4 where refused
+                if (o.id == "DoF") return gs::choice_available(o, G, (int)i).ok;   // TODO 24 Nov item 4: On - sharp in Gears 3 / Judgment only
                 return true;
             };
             for (size_t i = 0; i < choices.size(); i++)

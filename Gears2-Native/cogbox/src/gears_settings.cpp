@@ -311,11 +311,12 @@ std::vector<Option> make_options(Game g) {
     // select their own resolution"): choice 4 stays in the list so saved numbers keep their meaning (5 = 1080p), but it
     // is no longer offered (page.cpp) and a saved 4 becomes the scale it used to pick (Store::view).
     add(choice("Resolution", "Render resolution", Tab::Graphics, PG,
-               { "1x - 720p (original)", "2x - 1440p", "3x - 4K", "4x - 5K (supersampling, heavy)", "Match my monitor (native)", "1080p",
+               { "720p (original)", "1440p", "4K (2160p)", "5K (2880p, supersampling - heavy)", "Match my monitor (native)", "1080p",
                  "768p", "900p" }, 0,   /* GitHub #436: 768p / 900p (1366x768, 1600x900 screens) after the old choices */
-               "How much detail the game draws: 1x: 1280x720 as on the console, 2x: 2560x1440, 3x: 3840x2160 (4K), "
-               "4x: 5120x2880. Real detail, not an upscale. A resolution above your screen's is shrunk to fit it "
-               "(supersampling): on a 1080p screen 2x draws four times the pixels of 720p (GitHub #388). 1080p: the game itself draws 1920x1080 - real detail, between 1x and 2x in cost. 768p / 900p: the same for 1366x768 and 1600x900 screens. (In Judgment and Gears of War "
+               // TODO 24 Nov item 3 (Shagg 27 Nov): named by their height, not 1x-4x; the indexes (saved values) are unchanged
+               "How much detail the game draws: 720p: 1280x720 as on the console, 1440p: 2560x1440, 4K: 3840x2160, "
+               "5K: 5120x2880. Real detail, not an upscale. A resolution above your screen's is shrunk to fit it "
+               "(supersampling): on a 1080p screen 1440p draws four times the pixels of 720p (GitHub #388). 1080p: the game itself draws 1920x1080 - real detail, between 720p and 1440p in cost. 768p / 900p: the same for 1366x768 and 1600x900 screens. (In Judgment and Gears of War "
                "with Ultrawide on, 1080p is still 720p upscaled with sharpening.)", 340), "", "", true);
     // GitHub #59: the 1080p mode's RCAS sharpen made text and some textures look wrong under Wine / Proton (Linux,
     // NVIDIA). Automatic = on in Windows, off under Wine; On / Off override it everywhere.
@@ -389,10 +390,14 @@ std::vector<Option> make_options(Game g) {
              "A newly loaded sharper texture shows at once instead of fading in over 0.3-2 seconds.", 359), "mipfade", "", true);
     // GitHub #105: Gears 3's depth of field (its half-size 640-pitch targets) at the render scale, not the console's 720p;
     // 0.4.8: Judgment too (the same 640 targets plus a quarter-size 320 chain, 185-rdc.log)
-    add(make("DofScale", "Depth of field at the render resolution", Tab::Graphics, Kind::Bool, PG, 0,
-             "Gears 3 and Judgment: their depth of field (the blur in front of and behind what you look at, used all "
-             "the time in Judgment, its title screen too) is drawn at the render resolution instead of the console's "
-             "half or quarter of 720p enlarged. Only when the render resolution is above 720p.", 0), "dofscale");
+    // TODO 24 Nov item 4 (Shagg 27 Nov): merged into Depth of field's third choice ("On - sharp"). Kept, hidden, so its
+    // feature check stays and a saved 1 can be read once (Store::view turns it into DoF 2 and clears it).
+    {
+        Option o = make("DofScale", "Depth of field at the render resolution", Tab::Graphics, Kind::Bool, PG, 0,
+                        "Replaced by Depth of field: On - sharp (render resolution).", 0);
+        o.hidden = true;
+        add(std::move(o), "dofscale");
+    }
     add(choice("Pool", "Texture memory", Tab::Graphics, PG,
                { "Game's own (smallest)", "Standard (196 MB / Gears 3 200 MB)", "Large (256 MB)" }, 1,
                "The texture streaming pool. Bigger = fewer blurry textures waiting to sharpen. The larger sizes leave less memory "
@@ -432,8 +437,12 @@ std::vector<Option> make_options(Game g) {
     // GitHub #179: Gears 1 through Canary's TU5 patches (illusion, boma) - gow1_no_motion_blur / gow1_no_gaussian_blur
     add(make("MotionBlur", "Motion blur", Tab::Graphics, Kind::Bool, PG, 1, "The blur of fast movement (the game's own setting).", 370),
         "blurfx", "", true);
-    add(make("DoF", "Depth of field", Tab::Graphics, Kind::Bool, PG, 1,
-             "The blur of distant / out-of-focus areas (cutscenes, aiming).", 371), "doffx", "", true);
+    // TODO 24 Nov item 4: Off / On as before (0 / 1, so saved values keep their meaning), plus GitHub #105's sharp depth
+    // of field (was its own box, DofScale) as 2
+    add(choice("DoF", "Depth of field", Tab::Graphics, PG, { "Off", "On", "On - sharp (render resolution)" }, 1,
+               "The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is "
+               "drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only "
+               "changes anything above 720p.", 371), "doffx", "", true);
     // Canary game-patches (boma): Bloom off is the same GSystemSettings field the patch zeroes (G2 TU6 +56, G3 TU6 /
     // Judgment TU4 +72 - next to MotionBlur / DepthOfField, which the [SystemSettings] edits already set), so it goes
     // through the game's own [SystemSettings] Bloom. Film grain: Judgment's post-process amount (gowj_no_film_grain).
@@ -1493,6 +1502,7 @@ Availability choice_available(const Option& o, Game g, int index) {
     if (o.id == "Lang" && g == Game::Gears1 && !gears1_lang(index)) { a.ok = false; a.why = "Not in Gears 1 - it would show English."; }
     if (o.id == "AAMode" && index == 5 && g != Game::Gears2 && g != Game::Gears3) { a.ok = false; a.why = "Gears 2 and Gears 3 for now."; }   // notes/80 s.7
     if (o.id == "Players" && index + 1 > max_local_players(g)) { a.ok = false; a.why = "The game allows two local players only."; }   // GitHub #443
+    if (o.id == "DoF" && index == 2 && g != Game::Gears3 && g != Game::Judgment) { a.ok = false; a.why = "Gears 3 and Judgment only."; }   // TODO 24 Nov item 4
     return a;
 }
 
@@ -1654,7 +1664,8 @@ void apply_preset(Settings& s, int p) {
     // 0.4.6 (Shagg 4 Nov): the frame-rate limit is its own setting - the presets leave it alone
     s.set("Resolution", x.res); s.set("AAMode", x.aa); s.set("Aniso", x.aniso);
     s.set("Trilinear", x.tri); s.set("MipFade", x.mip); s.set("Pool", x.pool); s.set("DrawDist", x.draw);
-    s.set("MotionBlur", x.blur); s.set("DoF", x.dof); s.set("Shake", x.shake); s.set("Fov", x.fov);
+    s.set("MotionBlur", x.blur); s.set("Shake", x.shake); s.set("Fov", x.fov);
+    s.set("DoF", x.dof ? (s.i("DoF") == 2 ? 2 : 1) : 0);   // TODO 24 Nov item 4: a preset keeps the sharp depth of field
 }
 
 void set_value(Game g, Settings& s, const std::string& id, double value) {
@@ -1663,7 +1674,8 @@ void set_value(Game g, Settings& s, const std::string& id, double value) {
     if (id == "Preset") { s.set("Preset", value); apply_preset(s, static_cast<int>(value)); return; }   // PS1 592
     double old = s.f(id);
     s.set(id, value);
-    if (o && o->in_preset && old != value && s.i("Preset") != PresetCustom) s.set("Preset", PresetCustom);   // PS1 588
+    const bool dofSharpOnly = id == "DoF" && old != 0 && value != 0;   // TODO 24 Nov item 4: On <-> On - sharp is no preset change
+    if (o && o->in_preset && old != value && !dofSharpOnly && s.i("Preset") != PresetCustom) s.set("Preset", PresetCustom);   // PS1 588
 }
 
 // ---- Kind::Text (0.4.8, GitHub #229) -----------------------------------------------------------------------------------
@@ -1820,6 +1832,13 @@ Settings Store::view(Game g, const Environment& env) const {
     // 0.6.6: Ambient occlusion was Default / On. 0.6.7 (GitHub #406, Shagg 21 Nov): Off (0) is offered again, so a
     // saved Off stays Off. 26 Nov (Shagg): XeGTAO removed - a saved On / Ultra / CACAO becomes Default (the game's own)
     if (s.i("AO") >= 2) s.set("AO", 1);
+    // TODO 24 Nov item 4 (Shagg 27 Nov): the old "Depth of field at the render resolution" box is Depth of field's
+    // third choice now - a saved box that was on becomes On - sharp (if depth of field was on), and the box is cleared
+    if (s.i("DofScale") == 1) {
+        if (s.i("DoF") == 1 && choice_available(*find_option(g, "DoF"), g, 2).ok) s.set("DoF", 2);
+        s.set("DofScale", 0);
+    }
+    if (s.i("DoF") == 2 && !choice_available(*find_option(g, "DoF"), g, 2).ok) s.set("DoF", 1);
     if ((g == Game::Gears1 || g == Game::Judgment) && !own_show_fps(env) && s.i("FpsMode") == 3) s.set("FpsMode", 0); // PS1 475
     if (g == Game::Gears1 && !gears1_lang(s.i("Lang"))) s.set("Lang", 0);   // a language Gears 1 has no text for
     return s;
@@ -2084,6 +2103,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     auto logf = [&](const char* name) { return env.log_dir + env.path_sep + name; };
     auto avail = [&](const char* id) { const Option* o = find_option(g, id); return o && available(*o, g, ver, s, env).ok; };
     auto on = [&](const char* id) { return avail(id) && s.b(id); };   // PS1 796: a greyed box is never sent
+    // TODO 24 Nov item 4: GitHub #105's sharp depth of field is Depth of field's choice 2 (DofScale's feature check stays)
+    auto sharpDof = [&]() { return avail("DofScale") && avail("DoF") && s.i("DoF") == 2; };
     const bool useUpdate = exe_for_update(g, ver, env);
     // 0.2.0 mouse look (below): needs SDK patch 38 in the exe and the config edits' text replace ("~=")
     // 0.2.1: native mouse look (the engine's own PC mouse axes, ue3_mouse_look in the exe) replaces 0.2.0's boosted
@@ -2203,7 +2224,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             if (cap_exe(env, "gow3_horde_bot_characters")) a.push_back("--gow3_horde_bot_characters=true");
         }
         // GitHub #105: the depth-of-field chain's half-size targets (pitch 640) follow the scale despite the threshold
-        if (scale > 1 && avail("DofScale") && on("DofScale")) a.push_back("--gow2_renderer_resolution_scale_pitches=640");
+        if (scale > 1 && sharpDof()) a.push_back("--gow2_renderer_resolution_scale_pitches=640");
         a.push_back("--gow2_renderer_memexport=true");
         if (s.i("Resolution") >= 4 && !s.b("Ultrawide") && !true1080) {   // PR #440 review: 768p / 900p upscaled too, as 1080p   // (not with true 1080p: --gow3_native_lines excludes it)
             if (cap_exe(env, "gow3_aspect")) a.push_back("--gow3_aspect=auto");
@@ -2313,7 +2334,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                 // 0.7.0 (review): the #105 depth-of-field pitches were sent from the render resolution's scale, which is 1
                 // at 720p - 1080p, so a true upscale (the game drawing at 2x-3x) left that chain at 1x. The renderer maps
                 // the 1280-screen pitches to the narrower screen itself; they only have to be sent.
-                if ((isG3 || isGJ) && avail("DofScale") && on("DofScale") &&
+                if ((isG3 || isGJ) && sharpDof() &&
                     std::none_of(a.begin(), a.end(), [](const std::string& x) { return x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0; }))
                     a.push_back(isGJ ? "--gow2_renderer_resolution_scale_pitches=640,320" : "--gow2_renderer_resolution_scale_pitches=640");
             }
@@ -2449,7 +2470,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     if (isGJ) a.push_back("--gowj_loading_fps=30");
     // GitHub #105 (0.4.8): Judgment's post chain has Gears 3's half-size 640-pitch targets and a quarter-size 320-pitch
     // set (colour, 16-bit and its depth); both stay 1x under the renderer's default 1120 threshold otherwise
-    if (isGJ && scale > 1 && avail("DofScale") && on("DofScale") &&   // (0.7.0 review: not twice with a true upscale)
+    if (isGJ && scale > 1 && sharpDof() &&   // (0.7.0 review: not twice with a true upscale)
         std::none_of(a.begin(), a.end(), [](const std::string& x) { return x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0; }))
         a.push_back("--gow2_renderer_resolution_scale_pitches=640,320");
     if (isGJ) { a.push_back("--gowj_trilinear=" + fmt_bool(s.b("Trilinear"))); a.push_back("--gowj_fast_mip_fade=" + fmt_bool(s.b("MipFade"))); }
