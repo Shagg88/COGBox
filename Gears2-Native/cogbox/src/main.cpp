@@ -41,6 +41,19 @@ void set_message(App &a, const std::string &m, bool bad)
     a.messageAt = ImGui::GetTime();
 }
 
+// Shagg 28 Nov: 0.7.0 is the LAST build for CPUs without AVX2 (it ships twice: COGBox-0.7.0.7z for AVX2, and
+// COGBox-0.7.0-noavx2.7z built for plain x86-64). Every later release needs AVX2, so on a CPU without it the updater
+// never runs (it would install games this PC can't start); the player is told once per version why.
+static void start_updates(App &a)
+{
+    if (a.hasAvx2) { update_check_start(COGBOX_VERSION); return; }
+    if (a.ini.get("Notices", "NoAvx2Told") == COGBOX_VERSION) return;
+    set_message(a, "This PC's CPU has no AVX2. COGBox " COGBOX_VERSION " is the last version for it, so updates are off here. "
+                   "Newer COGBox versions need an AVX2 CPU (Intel Haswell / AMD Ryzen, about 2013 and newer).");
+    a.ini.set("Notices", "NoAvx2Told", COGBOX_VERSION);
+    a.ini.save();
+}
+
 void ask(App &a, const std::string &tag, int game, const std::string &title, const std::string &text, std::vector<std::string> buttons,
          const std::string &data)
 {
@@ -229,7 +242,7 @@ static void answered(App &a)
             a.ini.set("Notices", "LegalSeen", COGBOX_VERSION);
             if (m.checked) a.ini.set("Notices", "LegalNever", kLegalNoticeVersion); else a.ini.set("Notices", "LegalNever", "");
             a.ini.save();
-            if (g_updateAfterLegal) { g_updateAfterLegal = false; update_check_start(COGBOX_VERSION); }
+            if (g_updateAfterLegal) { g_updateAfterLegal = false; start_updates(a); }
         } else if (m.answer == 1) {
             const std::string local = join(exe_dir(), "LEGAL.md");
             shell_open(file_exists(local) ? local : std::string("https://github.com/Shagg88/COGBox"));
@@ -1014,7 +1027,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                        "from its page and unpack it over the COGBox folder.", true);
     if (a.ini.geti("Updates", "Check", 1) && !getenv("COGBOX_SHOT")) {
         if (a.modal.open && a.modal.tag == "legal") g_updateAfterLegal = true;   // legal050: nothing goes out before Accept
-        else update_check_start(COGBOX_VERSION);
+        else start_updates(a);
     }
 
     while (!a.quit) {
