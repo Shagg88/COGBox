@@ -1367,11 +1367,21 @@ class VulkanBackend final : public Backend {
   // as the index buffer once per command buffer, each draw choosing its range with firstIndex.
   uint64_t DrawIndexedKeep(const uint32_t* indices, uint32_t index_count) override {
     if (!indices || !index_count || !Record()) return UINT64_MAX;
+    // (Review) a new buffer's constant copies first, so PrepareDraw allocates nothing after the indices; if it still
+    // had to (the index allocation itself began a new buffer), the indices are copied again into the current one.
+    for (int g = 0; g < 4 && cb_reupload_; ++g) ReuploadConstants();
     uint64_t at = 0;
     if (!RingAlloc(uint64_t(index_count) * 4, 4, at)) return UINT64_MAX;
     std::memcpy(ring_.mapped + at, indices, size_t(index_count) * 4);
     stats_.upload_bytes += uint64_t(index_count) * 4;
+    const uint64_t list = stats_.submits;
     if (!PrepareDraw()) return UINT64_MAX;
+    if (stats_.submits != list) {
+      const uint64_t list2 = stats_.submits;
+      if (!RingAlloc(uint64_t(index_count) * 4, 4, at) || stats_.submits != list2) return UINT64_MAX;
+      std::memcpy(ring_.mapped + at, indices, size_t(index_count) * 4);
+      stats_.upload_bytes += uint64_t(index_count) * 4;
+    }
     DrawRingIndices(at, index_count);
     return at;
   }
@@ -3263,9 +3273,14 @@ class VulkanBackend final : public Backend {
   // the shadow (always the slot's last data); a pixel slot that shares its vertex slot follows it.
   bool cb_reupload_ = false;
   bool cb_share_[kCbCount] = {};
+  // (Review: an allocation here can itself force a submit on a full ring - Record() then sets cb_reupload_ again and
+  // drops the shadows' validity; the slots done so far point at the finished submission, so the pass stops and the
+  // caller runs it again, at most a few times, as D3D12's UploadConstants retries.)
   void ReuploadConstants() {
     cb_reupload_ = false;
+    const uint64_t list = stats_.submits;
     for (uint32_t b = 0; b < 2 * kCbCount; ++b) {
+      if (stats_.submits != list) return;  // a new command buffer began: cb_reupload_ is set again
       if (b >= kCbCount && cb_share_[b - kCbCount]) {
         SetCbOffset(b, cb_offset_[b - kCbCount]);
         continue;
@@ -3274,6 +3289,7 @@ class VulkanBackend final : public Backend {
       if (sh.valid || !sh.size || cb_offset_[b] < kRingReserved) continue;  // in this buffer already / unset (zeros)
       uint64_t at = 0;
       if (!RingAllocUniform(sh.size, at)) return;
+      if (stats_.submits != list) return;  // allocated in the new buffer, but the slots before it are not
       std::memcpy(ring_.mapped + at, sh.data, sh.size);
       sh.valid = true;
       SetCbOffset(b, uint32_t(at));
@@ -3284,7 +3300,8 @@ class VulkanBackend final : public Backend {
     if (!ready_ || lost_ || !current_pipeline_ || !Record()) return false;
     Pipeline& p = *pipelines_[current_pipeline_];
     if (!p.ready.load(std::memory_order_acquire) || p.failed.load() || !p.pipeline) return false;
-    if (cb_reupload_) ReuploadConstants();
+    for (int g = 0; g < 4 && cb_reupload_; ++g) ReuploadConstants();
+    if (cb_reupload_) return false;  // (review) the ring keeps forcing submits: the draw is dropped, not drawn stale
     // GitHub #202/#213/#131: no early-out for a draw without targets. The memory-export-only draws (the renderer binds
     // no targets for them, as on D3D12) were all skipped here, so their eA/eM writes never reached the guest mirror -
     // yet the end-of-frame export readback still copied the mirror's (stale / zero) bytes over guest memory. Judgment
