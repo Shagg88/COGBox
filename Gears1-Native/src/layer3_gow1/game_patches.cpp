@@ -705,6 +705,13 @@ void Gow1SkipLogoStep2(PPCRegister& r11) { Gow1SkipLogoStep(r11); }
 //  - pixel shader 825BA8C8: at 825BAA4C `stw r29,8(r31)`, r11 = the microcode just stored at header +24, r27 = its size.
 void Gow1ShaderCreatedVertex(PPCRegister& r4, PPCRegister& r28) { XenosGuestShaderCreated(true, r4.u32, r28.u32); }
 void Gow1ShaderCreatedPixel(PPCRegister& r11, PPCRegister& r27) { XenosGuestShaderCreated(false, r11.u32, r27.u32); }
+// Parity (Gears 2's WatchXGOffsetBaseTextureAddress, 28 Nov, job b2398u): the XDK's XGOffsetBaseTextureAddress(header r3,
+// base r4, mip r5) - sub_829F1298, the only match of the loose search (all 26 instructions as Gears 2's sub_829BAD88,
+// r10 / r11 swapped) - hands each texture's memory to the renderer's texture pre-load. A no-op unless
+// --gow2_renderer_texture_preload is on (off by default); the renderer checks the header layout.
+void Gow1WatchXGOffsetBaseTextureAddress(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
+  XenosGuestTextureAddressed(r3.u32, r4.u32, r5.u32);
+}
 
 void Gow1SkipLogoTick(PPCRegister& r28, PPCRegister& r31) {
   if (!REXCVAR_GET(gow1_skip_logos)) return;

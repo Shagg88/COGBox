@@ -18,7 +18,6 @@ exists in that game)? If yes, port it (hook found and checked against that game'
 
 | Name | Has it | Missing | Note |
 |---|---|---|---|
-| `hook WatchXGOffsetBaseTextureAddress` | G2 G3 J | G1 | The XDK's XGOffsetBaseTextureAddress(header r3, base r4, mip r5) feeds the texture pre-load (layer 0 `XenosGuestTextureAddressed`, `--gow2_renderer_texture_preload`, off by default). 28 Nov (job b2398t, generated code matched by instruction sequence, G2 self-test exact): G3 TU6 sub_82B1CCA0 and Judgment sub_82BF72E0, each the only match (24 of 26 instructions, two loads in another order) - hooked. G1: no function with the core sequence (its older XDK builds it differently) - needs a looser search; until then G1 keeps the texture-load budget only |
 | `option movie_voice_group` | G2 | G1 G3 J | #103 / #375: Gears 2's movies (Bink 1, 21 tracks = 5.1 + 3 per language x 5) play the Voice language. 28 Nov (job b2398t, every .bik header read): G1's story movies are Bink 1 with 11 tracks (5.1 + 5 single tracks - another layout); G3 / Judgment use Bink 2 (KB2a, *_LOC.bik), which this code does not read. Porting needs each game's track-to-language map, checked BY EAR (G2's own order was never confirmed - #375); not guessed |
 | `option movie_voice_order` | G2 | G1 G3 J | (with movie_voice_group) |
 
