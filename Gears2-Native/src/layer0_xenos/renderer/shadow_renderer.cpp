@@ -6640,6 +6640,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (taken >= 0 && size_t(taken) < om_prev_.size() && om_prev_[size_t(taken)].carried) {
         e.has_prev = false, e.ambiguous = false, e.split = false;
         --om_matched_;
+        if (matched_fast) --om_fast_;  // (review: the log's "in order" count stays within "matched")
         ++om_carried_hits_;
       }
     }

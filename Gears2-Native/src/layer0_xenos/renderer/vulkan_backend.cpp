@@ -255,6 +255,8 @@ struct Pipeline {
   std::atomic<bool> promoted{false};  // 0.6.5: a queued job moved to the live queue once (as D3D12's backlog_class)
   std::atomic<bool> urged{false};     // 0.7.0: moved to the front once for a recording-thread wait (as D3D12's UrgeJob)
   std::atomic<bool> drawn_recipe{false};  // 0.7.1: a draw needed it while it was a queued recipe job
+  std::atomic<bool> queued_recipe{false};  // 0.7.1 (review): its job was queued as a recipe job
+  std::atomic<void*> recipe_builder{nullptr};  // 0.7.1 (review): the worker's thread handle while it builds it as one
 };
 
 struct PipelineJob {
@@ -827,6 +829,7 @@ class VulkanBackend final : public Backend {
             {
               std::lock_guard<std::mutex> lock(job_mutex_);
               queued.recipe = pipeline_recipe_;   // (review) a recipe record's own promotion stays a recipe job
+              if (queued.recipe) p.queued_recipe.store(true);   // 0.7.1 (review)
               PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs unless it is one
             }
             ++stats_.pipelines_promoted;
@@ -835,9 +838,9 @@ class VulkanBackend final : public Backend {
         }
         // 0.7.1 (as D3D12): a draw needs a pipeline the recipe pack queued - it becomes the draw's own job, so the play
         // limit on recipe jobs never holds it (once per pipeline)
-        if (async && pending && recipe_play_limit_ && !pipeline_backlog_ && !pipeline_recipe_ &&
-            !p.drawn_recipe.exchange(true)) {
-          bool moved = false;
+        if (async && pending && (recipe_play_limit_ || recipe_prio_ < 0) && !pipeline_backlog_ && !pipeline_recipe_ &&
+            p.queued_recipe.load() && !p.drawn_recipe.exchange(true)) {
+          bool moved = false, found = false;
           {
             std::lock_guard<std::mutex> lock(job_mutex_);
             for (auto q = jobs_.begin(); q != jobs_.end(); ++q) {
@@ -850,8 +853,14 @@ class VulkanBackend final : public Backend {
                 PushLiveLocked(job);  // behind the draws' earlier requests, ahead of the recipe jobs
                 moved = true;
               }
+              found = true;
               break;
             }
+#ifdef _WIN32
+            // (review) being built at the lowered recipe priority: raised to normal for the rest of that build
+            if (!found)
+              if (void* h = p.recipe_builder.load()) SetThreadPriority(static_cast<HANDLE>(h), THREAD_PRIORITY_NORMAL);
+#endif
           }
           if (moved) job_cv_.notify_one();
         }
@@ -890,6 +899,7 @@ class VulkanBackend final : public Backend {
           // 0.7.0 (review, as D3D12): a draw's own request goes ahead of the recipe pack's hot records (behind the
           // draws' earlier ones); recipe jobs go to the back
           job.recipe = pipeline_recipe_;
+          if (job.recipe) pipelines_[handle]->queued_recipe.store(true);   // 0.7.1 (review)
           PushLiveLocked(job);
         }
       }
@@ -2192,6 +2202,11 @@ class VulkanBackend final : public Backend {
     if (recipe_play_limit_) play_until_ms_.store(SteadyNowMs() + 500, std::memory_order_relaxed);
   }
   void Worker() {
+#ifdef _WIN32
+    // 0.7.1 (review): a real handle to this thread, so a draw that needs a recipe job it builds can raise it
+    HANDLE self_handle = recipe_prio_ < 0 ? OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE, GetCurrentThreadId()) : nullptr;
+    struct CloseSelf { HANDLE h; ~CloseSelf() { if (h) CloseHandle(h); } } close_self{self_handle};
+#endif
     for (;;) {
       PipelineJob job;
       bool backlog = false, recipe_job = false;
@@ -2206,7 +2221,10 @@ class VulkanBackend final : public Backend {
         };
         // Warm libraries: when no draw waits, on at most warm_workers_ workers, before the backlog.
         const auto warm_ok = [this] { return !warm_jobs_.empty() && jobs_.empty() && warm_busy_ < warm_workers_; };
-        const auto ready = [&] { return stop_workers_ || LiveTakeable(RecipeCapped()) || warm_ok() || backlog_ok() || fill_ok(); };
+        // 0.7.1 (review): the cap is read ONCE per look, and the take below uses that same value (play_until_ms_ is not
+        // under the lock - a fresh read there could pick an empty queue)
+        bool cap_seen = false;
+        const auto ready = [&] { cap_seen = RecipeCapped(); return stop_workers_ || LiveTakeable(cap_seen) || warm_ok() || backlog_ok() || fill_ok(); };
         while (!ready()) {
           // 0.7.1: recipe jobs held only by the play limit - look again every 100 ms (the limit ends half a second after
           // the last frame of play, with no notification)
@@ -2225,7 +2243,7 @@ class VulkanBackend final : public Backend {
           job_cv_.notify_one();
           continue;
         }
-        const bool recipe_capped = RecipeCapped();  // 0.7.1
+        const bool recipe_capped = cap_seen;  // 0.7.1 (review): what ready() decided on
         backlog = !LiveTakeable(recipe_capped);
         auto& q = !backlog ? jobs_ : !backlog_jobs_.empty() ? backlog_jobs_ : fill_jobs_;
         if (!backlog && recipe_capped && q.front().recipe) {  // 0.7.1: the first job that is not a recipe job
@@ -2247,11 +2265,16 @@ class VulkanBackend final : public Backend {
       job.live = !backlog;
 #ifdef _WIN32
       const bool lowered = recipe_job && recipe_prio_ < 0;  // 0.7.1: a recipe pack job at its own priority
-      if (lowered)
+      Pipeline* rp = lowered && !job.cache_fill ? pipelines_[job.handle].get() : nullptr;   // (as Build reaches it)
+      if (lowered) {
+        if (rp && self_handle) rp->recipe_builder.store(self_handle);   // (review) a draw that needs it can raise it
         SetThreadPriority(GetCurrentThread(), recipe_prio_ == -1 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_LOWEST);
+        if (rp && rp->drawn_recipe.load()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);   // needed already
+      }
 #endif
       Build(job);
 #ifdef _WIN32
+      if (rp) rp->recipe_builder.store(nullptr);
       if (lowered) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
 #endif
       const uint64_t us = uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
