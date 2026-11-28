@@ -221,3 +221,43 @@ Options added or changed by the 23 Nov parity pass. One line each: game, what to
 | J | `--gowj_ultrawide=true` (`--gowj_ultrawide_fov_exact` default true) | a level, aim | `gowj_ultrawide: field-of-view factor {} -> {}` with a value that differs from 0.010975 x scale; aiming keeps its vertical framing |
 | G2 / J | `--gow2_aspect=auto` / `--gowj_aspect=auto` with ultrawide | start-up | `<tag>: monitor is {}x{}` (the shared ue3/aspect.h now measures the monitor) |
 
+
+## Per-game renderer defaults (`game_default()` in each `gowN_app.h`)
+
+Review 28 Nov: parity_check did not look at these. Each game's app.h turns shared renderer switches on for that game only,
+because the switch serves that game's own shaders, render targets or resolve paths (the reason is in the comment next to
+each call). A blank cell = the shared default. These are per-game tuning, not parity gaps; `tools/parity_check.py` now
+fails when a `game_default()` switch is not listed here, so a new one gets reviewed.
+
+| Switch | G1 | G2 | G3 | J |
+|---|---|---|---|---|
+| `gow2_renderer_shader_backend` | dxbc |  |  | dxbc |
+| `gow2_present_aa` | smaa |  |  |  |
+| `gow2_renderer_decal_min_bias` | 0.01 |  |  | 0.01 |
+| `gow2_upscale_camera_matrix` | -1 |  |  |  |
+| `gow2_upscale_object_constants` | 0 |  | 7 | 7 |
+| `gow2_upscale_dejitter_depth` | true |  |  |  |
+| `gow2_upscale_jitter_scope` | 2 |  |  |  |
+| `gow2_upscale_scene_last_copy` | true |  |  | true |
+| `gow2_ao_add_at_scene_copy` | true |  |  |  |
+| `gow2_renderer_resolve_through` | true |  |  |  |
+| `gow2_renderer_fused_scaled_resolve` | true |  |  |  |
+| `gow2_renderer_fused_scaled_kinds` | 1 |  |  |  |
+| `gow2_upscale_depth_at_resolve` |  | true | true | true |
+| `gow2_upscale_character_motion` |  | true |  |  |
+| `gow2_upscale_camera_constant` |  |  | 5 | 5 |
+| `gow2_renderer_memexport` |  |  | true | true |
+| `gow2_renderer_resolution_scale_threshold` |  |  | 1120 | 1120 |
+| `gow2_upscale_object_motion` |  |  | true | true |
+| `gow2_renderer_resolution_unscaled_pitches` |  |  | 1360 |  |
+| `gow2_upscale_scene_formats` |  |  | 2 | 3 |
+| `gow2_upscale_jitter_late` |  |  | true |  |
+| `gow2_upscale_scene_guest_formats` |  |  | 2 |  |
+| `gow2_upscale_depth_last_copy` |  |  | true | true |
+| `gow2_upscale_camera_handedness` |  |  | 1 |  |
+| `gow2_upscale_object_motion_match` |  |  | 256 |  |
+| `gow2_ao_fog_ps` |  |  | 724AB5F143DBBFD4 | 724AB5F143DBBFD4 |
+| `gow2_ao_add_radius` |  |  | 35 |  |
+| `gow2_ao_add_power` |  |  | 1.6 |  |
+| `gow2_upscale_scene_after_fog` |  |  |  | true |
+| `gow2_renderer_overlay_depth_nudge` |  |  |  | 2 |
