@@ -354,7 +354,7 @@ struct FrameStats {
            lookaheads = 0, lookahead_draws = 0, lookahead_queued = 0,  // patch 0051
            pipelines_recorded = 0,  // patch 0058
            load_holds = 0,  // patch 0063: frames held back until their pipelines were built
-           created_seen = 0, created_known = 0, created_translated = 0, created_guessed = 0,  // patch 0066
+           created_seen = 0, created_known = 0, created_translated = 0, created_no_alpha = 0, created_guessed = 0,  // patch 0066
            new_draw_pipelines = 0, new_vs_from_load = 0, new_ps_from_load = 0,                // patch 0066
            prebuild_offered = 0, prebuild_known = 0, prebuild_queued = 0,                     // patch 0068
            new_ps_pipelines = 0, new_ps_prebuilt = 0,                                         // patch 0068
@@ -640,6 +640,8 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     vertex_watch_min_ = uint64_t(std::clamp(REXCVAR_GET(gow2_renderer_vertex_watch_min_bytes), 64, int32_t(kWatchMinBytes)));
     ps_noat_from_swap_ = uint64_t(std::max(REXCVAR_GET(gow2_renderer_ps_no_alpha_from_swap), 0));
     if (ps_noat_from_swap_) ps_no_alpha_variant_ = false;  // on from that swap (the warm-up still makes the variants)
+    // b2399o (review): both variants made ahead whether or not the pre-translation threads run (DrainCreatedShaders)
+    pre_both_variants_ = ps_no_alpha_variant_ || ps_noat_from_swap_ != 0;
     cache_->SetMulMinAbs(REXCVAR_GET(gow2_renderer_dxbc_mul_min_abs));  // job 634
     {
       rr::ShaderCache::Lean lean;  // job 636
@@ -2416,16 +2418,33 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       ++stats_.created_seen;
       const uint64_t h = XXH3_64bits(c.bytes.data(), c.bytes.size());  // the same key as the draws' shaders
       created_hashes_.insert(h);
-      if (cache_->Find(h, c.is_vertex)) {
-        ++stats_.created_known;
-      } else {
+      bool have_dwords = false;
+      const auto host_dwords = [&] {
+        if (have_dwords) return;
+        have_dwords = true;
         dwords.resize(c.bytes.size() / 4);
         for (size_t i = 0; i < dwords.size(); ++i) {
           uint32_t v;
           std::memcpy(&v, c.bytes.data() + i * 4, 4);
           dwords[i] = std::byteswap(v);
         }
+      };
+      // b2399o (28 Nov): the no-alpha-test variant too, while the game is still loading (see ShaderCache::
+      // PrecreateNoAlpha); its DXBC is usually in the store already (pre-translation threads, b2399j)
+      const auto precreate_no_alpha = [&] {
+        if (c.is_vertex || !pre_both_variants_ || cache_->Find(h, false, 1)) return;
+        host_dwords();
+        cache_->PrecreateNoAlpha(h, dwords.data(), dwords.size());
+        ++stats_.created_no_alpha;
+      };
+      if (const rr::GuestShader* known = cache_->Find(h, c.is_vertex)) {
+        ++stats_.created_known;
+        (void)known;
+        precreate_no_alpha();
+      } else {
+        host_dwords();
         const rr::GuestShader& g = cache_->Get(h, dwords.data(), dwords.size(), c.is_vertex);
+        precreate_no_alpha();
         if (g.ready() && g.handle) {
           ++stats_.created_translated;
           // b2399j (28 Nov): Gears 3's cold menu froze 330 - 365 ms at frame 648 making an export-only draw's pipeline
@@ -12930,6 +12949,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // The shader (from the reader) into the shader cache, if it is not there yet. true = translated now.
   // r070 (b2398q): with rcp_async_ the translation is queued for the shader cache's background threads instead
   // (true too: queued now); the record then waits in rcp_waiting_ until AdoptLater has taken the shader in.
+  // b2399o: the export-only draw's vertex shader from the pack, on this thread at once (never the async path: the
+  // pipeline needs its handle now), then its export pipeline queued.
+  void EnsureExportShader(uint64_t hash) {
+    if (const rr::GuestShader* known = cache_->Find(hash, true, 0)) {
+      if (known->ready()) QueueExportPipeline(*known);
+      return;
+    }
+    const auto& parked = rcp_parked_[1];
+    const auto it = parked.find(hash);
+    if (it == parked.end()) return;
+    const rr::GuestShader& g = cache_->Get(hash, it->second.data(), it->second.size(), true, 0);
+    if (g.ready()) QueueExportPipeline(g);
+  }
   bool EnsureRecipeShader(uint64_t hash, bool vertex, uint32_t tess) {
     if (cache_->Find(hash, vertex, tess)) return false;
     const auto& parked = rcp_parked_[vertex ? 1 : 0];
@@ -12942,7 +12974,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       ++rcp_n_.async_queued;
       return true;
     }
-    cache_->Get(hash, it->second.data(), it->second.size(), vertex, tess);
+    const rr::GuestShader& g = cache_->Get(hash, it->second.data(), it->second.size(), vertex, tess);
+    if (vertex && !tess && g.ready()) QueueExportPipeline(g);  // b2399o: an exporting VS the pack rebuilds
     return true;
   }
   // Recording thread: once per frame, and (job 617, idle = true) in short slices while the thread waits for the game -
@@ -12965,12 +12998,30 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (!pred_in.empty()) TakePredicted(pred_in);
     // 1. Shaders from the packages: parked (not translated until a started list needs them); pixel shaders count
     // towards the chapters they mark; records already started that were waiting for this shader are looked at again.
+    int export_early_left = 8;  // b2399o (review): bounded per call
     for (RcpShader& s : in) {
       const uint64_t h = s.hash;
       const bool vertex = s.vertex;
       if (vertex) ++rcp_n_.vs_rebuilt;
       else ++rcp_n_.ps_found;
       rcp_parked_[vertex ? 1 : 0].emplace(h, std::move(s.dwords));
+      // b2399o (28 Nov): a vertex shader the pack records in an EXPORT-ONLY pipeline (patch 0151's record: no pixel
+      // shader, points, no clip, no colour target - ExportOnlyPipelineDesc; review: not every record without a pixel
+      // shader, depth-only / shadow ones are far more) is made now, as its package is read, and its export pipeline
+      // queued (QueueExportPipeline) - not when its chapter list starts. Gears 3's menu list started at frame 645 and
+      // the draw came at 648: the pipeline was made synchronously there (b2399o: 296 - 404 ms). At most 8 a call.
+      if (vertex && export_early_left > 0 && memexport_ && REXCVAR_GET(gow2_renderer_export_pipeline_early)) {
+        const auto vi = rcp_by_vs_.find(h);
+        if (vi != rcp_by_vs_.end() &&
+            std::any_of(vi->second.begin(), vi->second.end(), [this](uint32_t i) {
+              const PipelineRecord& rec = rcp_records_[i];
+              return !(rec.flags & 1u) && rec.tess_n == 0 && rec.desc.topology == gpu::Topology::kPointList &&
+                     !rec.desc.depth_clip && rec.desc.color_count == 0;
+            })) {
+          --export_early_left;
+          EnsureExportShader(h);
+        }
+      }
       if (!vertex) {
         const auto t = rcp_triggers_.find(h);
         if (t != rcp_triggers_.end()) {
@@ -15357,10 +15408,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (stats_.created_seen != created_logged_.created_seen ||
           stats_.new_draw_pipelines != created_logged_.new_draw_pipelines) {
         REXLOG_INFO("gow2_renderer: frames {}-{}: shaders the game created (patch 0066): {} seen, {} already known, {} "
-                    "translated, {} guessed pipelines queued, {} export-only pipelines queued early, {} waiting | new draw pipelines {}: VS made at load {}, "
+                    "translated, {} no-alpha-test variants made ahead, {} guessed pipelines queued, {} export-only pipelines queued early, {} waiting | new draw pipelines {}: VS made at load {}, "
                     "PS made at load {} (totals so far)",
                     frame_ - uint64_t(log_every_) + 1, frame_, stats_.created_seen, stats_.created_known,
-                    stats_.created_translated, stats_.created_guessed, stats_.export_pipelines_early, CreatedQueued(), stats_.new_draw_pipelines,
+                    stats_.created_translated, stats_.created_no_alpha, stats_.created_guessed, stats_.export_pipelines_early, CreatedQueued(), stats_.new_draw_pipelines,
                     stats_.new_vs_from_load, stats_.new_ps_from_load);
         created_logged_ = stats_;
       }

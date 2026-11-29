@@ -104,6 +104,8 @@ struct GuestShader {
   // Patch 0045 (Edge): a vertex shader some draw has used (or that the start-up warm-up brought from an earlier
   // session). A new one drawing to a render target not drawn recently makes the draw wait for its shaders.
   mutable bool drawn = false;
+  // b2399o: made ahead by PrecreateNoAlpha (no draw asked for it yet) - its noat.list record waits for the first draw
+  mutable bool noat_note = false;
   // Overhaul option B: the bytecode is DXBC from xenos::dxbc_gen (made on the calling thread, no DXC), not DXIL. A
   // pipeline takes one bytecode kind, so the renderer pairs it with the DXBC rectangle-list geometry shader.
   bool dxbc = false;
@@ -135,6 +137,16 @@ class ShaderCache {
   const GuestShader& Get(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count, bool is_vertex,
                          uint32_t tess_quad_segments = 0) {
     return GetImpl(ucode_hash, dwords, dword_count, is_vertex, tess_quad_segments, false);
+  }
+  // b2399o (28 Nov): the no-alpha-test variant (Get with tess_quad_segments = 1) of a pixel shader the game created,
+  // made ahead on the render thread's loading frames (DrainCreatedShaders) - as the variant-0 one always was (patch
+  // 0066) - so the first gameplay frame finds both in the cache (b2399o Gears 3: 415 made there, 280 ms). Not noted in
+  // noat.list until a draw really asks for it (the first draw does that, through noat_note).
+  const GuestShader& PrecreateNoAlpha(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count) {
+    precreating_ = true;
+    const GuestShader& g = GetImpl(ucode_hash, dwords, dword_count, false, 1, false);
+    precreating_ = false;
+    return g;
   }
   // A vertex shader translated through the HLSL compiler (DXIL) whatever the back end: a pipeline takes one bytecode
   // kind, so a DXBC vertex shader drawn with an HLSL-path pixel shader (an --gow2_renderer_hlsl_override_dir
@@ -369,6 +381,7 @@ class ShaderCache {
   std::unordered_map<uint64_t,gpu::ShaderHandle> judgment_fxaa_pairs_;
   ShaderCacheStats stats_;
   bool compact_float_constants_ = false;
+  bool precreating_ = false;  // b2399o: inside PrecreateNoAlpha (caller's thread only)
   bool tex_sign_by_swizzle_ = false;  // patch 0024
   bool canary_r21_ = false;  // patch 0041
   bool ps_r21_ = true;       // speed study

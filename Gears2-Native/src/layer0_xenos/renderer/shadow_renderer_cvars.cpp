@@ -297,7 +297,7 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_shader_precreate_guess_play, true, "Gears2",
 REXCVAR_DEFINE_BOOL(gow2_renderer_texture_preload, false, "Gears2",
                     "23 Nov (first-play stutter: hundreds of new textures at the first frame of play): textures the "
                     "game sets up while loading (the XDK's XGOffsetBaseTextureAddress, a hook in the game's code - "
-                    "Gears 2 only so far) are created and uploaded on loading-screen frames, so their first draw finds "
+                    "all four games) are created and uploaded on loading-screen frames, so their first draw finds "
                     "them ready. A texture written again later still reloads (page watch, as for any texture). Off by "
                     "default until tested");
 REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_preload_ms, 12.0, "Gears2",

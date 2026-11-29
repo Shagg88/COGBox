@@ -2449,10 +2449,18 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
                                                     : ucode_hash;
   if (hlsl_path) key ^= 0xD1D1ull << 32;  // GetDxilTwin: the HLSL-path twin under its own key
   auto it = map.find(key);
-  if (it != map.end()) return *it->second;
+  if (it != map.end()) {
+    // b2399o: made ahead by PrecreateNoAlpha - the first draw that asks for it writes its noat.list record
+    if (it->second->noat_note && !warm && !precreating_) {
+      it->second->noat_note = false;
+      NoteNoAlpha(ucode_hash);
+    }
+    return *it->second;
+  }
   if (!warm && !hlsl_path && !tess_quad_segments) SaveUcode(ucode_hash, is_vertex, dwords, dword_count);
-  if (!warm && !is_vertex && tess_quad_segments == 1) NoteNoAlpha(ucode_hash);
+  if (!warm && !is_vertex && tess_quad_segments == 1 && !precreating_) NoteNoAlpha(ucode_hash);
   auto s = std::make_unique<GuestShader>();
+  s->noat_note = precreating_;
   s->ucode_hash = ucode_hash;
   s->is_vertex = is_vertex;
   s->drawn = warm;  // patch 0045: recorded in an earlier session = drawn before
