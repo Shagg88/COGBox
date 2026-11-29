@@ -897,15 +897,20 @@ inline void Recorder::Replay(std::vector<uint8_t>& block) {
       case kCallback: {
         auto* fn = rd.Pod<std::function<void(VkCommandBuffer)>*>();
         (*fn)(cb);
-        std::unique_ptr<std::function<void(VkCommandBuffer)>> done;
+        std::vector<std::unique_ptr<std::function<void(VkCommandBuffer)>>> done;
         {
+          // In order, so `fn` is the front; anything ahead of it (none on a healthy stream) was never reached: freed too.
+          // (Only when `fn` is in the list: never free entries that may still be ahead in the stream.)
           std::lock_guard<std::mutex> lock(mutex_);
-          if (!callbacks_.empty() && callbacks_.front().get() == fn) {
-            done = std::move(callbacks_.front());
-            callbacks_.pop_front();
-          }
+          size_t at = 0;
+          while (at < callbacks_.size() && callbacks_[at].get() != fn) ++at;
+          if (at < callbacks_.size())
+            for (size_t k = 0; k <= at; ++k) {
+              done.push_back(std::move(callbacks_.front()));
+              callbacks_.pop_front();
+            }
         }
-        break;  // `done` frees it here, outside the lock
+        break;  // `done` frees them here, outside the lock
       }
       default:
         Fail(VK_ERROR_UNKNOWN, "Vulkan recording thread: unknown op");
