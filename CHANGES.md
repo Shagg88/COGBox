@@ -40,7 +40,11 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   - **Textures**: the per-frame texture-load budget is now 0 (none; `--gow2_renderer_texture_load_budget_ms` sets one).
   - **Vulkan presenter (SDK patch 133)**: the present pipeline is kept, one present semaphore per swap-chain image.
   - **Kernel, XAM, file and memory fixes (SDK patches 132, 134, 135, 137; runtime 080)** and the code generator's
-    `vmaxfp` / `vminfp` NaN results as on the console (patch 136, all four games rebuilt).
+    `vmaxfp` / `vminfp` NaN results as on the console (patch 136, all four games rebuilt), and their signed zeros too
+    (patch 140: max(+0, -0) is +0 and min(-0, +0) is -0, as on the console and in Xenia Edge).
+  - **Runtime 082** (SDK patches 29 and 141): a saved-content name with broken UTF-8 no longer stops the game, and the
+    delay before the console's deferred system calls finish is a switch (`--cogbox_xam_deferred_ms`, default 25;
+    100 = as 0.6.9).
   - **Off by default after the cold A/B (b2400j)**: vertex-shader round-toward-zero
     (`--gow2_renderer_vs_round_toward_zero`; the first version doubled shader size; the Edge-style
     version rounds only what reaches the screen position, and still costs the GPU 5-7% in the warm A/B, b2400q) and the vertex-shader interpreter (`--gow2_renderer_vs_interpreter`).
