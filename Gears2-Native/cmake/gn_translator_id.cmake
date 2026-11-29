@@ -25,11 +25,14 @@ function(gn_translator_id target layer0_dir)
     set(_gn_tid_dir ${CMAKE_CURRENT_BINARY_DIR}/gn_generated)
     set(_gn_tid_out ${_gn_tid_dir}/xenos/translator_id.h)
     set(_gn_tid_list ${_gn_tid_dir}/translator_id_files.txt)
+    # Review: the compiler / SDK tag is in the list file too, and the list is written only when it changed - a CMake
+    # re-run then leaves it alone, so the header is not remade and shader_cache.cpp not recompiled for nothing.
+    set(_gn_tid_tag "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-sdk${rexglue_VERSION}")
     string(REPLACE ";" "\n" _gn_tid_text "${_gn_tid_files}")
-    file(WRITE ${_gn_tid_list} "${_gn_tid_text}\n")
+    file(CONFIGURE OUTPUT ${_gn_tid_list} CONTENT "# ${_gn_tid_tag}\n${_gn_tid_text}\n" @ONLY)
     add_custom_command(OUTPUT ${_gn_tid_out}
         COMMAND ${CMAKE_COMMAND} -DLIST=${_gn_tid_list} -DOUT=${_gn_tid_out}
-                -DEXTRA=${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-sdk${rexglue_VERSION}
+                -DEXTRA=${_gn_tid_tag}
                 -P ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/gn_translator_id_script.cmake
         DEPENDS ${_gn_tid_files} ${_gn_tid_list} ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/gn_translator_id_script.cmake
         COMMENT "Translator identity for the DXBC store"

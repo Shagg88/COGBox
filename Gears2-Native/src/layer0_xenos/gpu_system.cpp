@@ -550,7 +550,8 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
     };
     static constexpr Seed kSeeds[] = {
         {0x200F, 0x20002000u},  // PA_SC_SCREEN_SCISSOR_BR: 8192 x 8192
-        {0x2100, 0x0000FFFFu},  // VGT_MAX_VTX_INDX
+        // VGT_MAX_VTX_INDX (0x2100) is NOT seeded (review S8): our renderer reads 0 as "no limit"; 0xFFFF would clamp
+        // index values above 65535 in a title that never writes the register.
         {0x2103, 0x0000FFFFu},  // VGT_MULTI_PRIM_IB_RESET_INDX
         {0x210C, 0x00FFFF00u},  // RB_STENCILREFMASK_BF: both masks all ones, reference 0
         {0x2280, 0x00080008u},  // PA_SU_POINT_SIZE

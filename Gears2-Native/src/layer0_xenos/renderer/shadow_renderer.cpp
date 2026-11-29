@@ -363,7 +363,7 @@ struct FrameStats {
            dxbc_mixed = 0,  // DXBC back end: draws pairing a DXBC shader with a DXIL one
            dxil_twins = 0,  // ... drawn with the vertex shader's DXIL twin instead (GetDxilTwin)
            vertex_other_type = 0,  // patch 0049
-           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0, ps_placeholder_draws = 0, vs_interp_draws = 0,
+           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0, ps_placeholder_draws = 0, vs_interp_draws = 0, vs_interp_budget_skips = 0,
            shader_errors = 0, pipeline_failures = 0, other_failures = 0, copies = 0, depth_resolves = 0, colour_resolves = 0,
            vertex_small_skipped_bytes = 0, vertex_small_volatile = 0,  // 19 Nov: --gow2_renderer_vertex_watch_min_bytes
            vertex_bytes = 0, index_bytes = 0, empty = 0, vertex_skipped_bytes = 0, texture_bytes = 0,
@@ -1403,7 +1403,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       stats_.prefetched += XenosTakeNewUcode(
           [](void* ctx, const XenosUcode& v, const XenosUcode& p) {
             auto* self = static_cast<ShadowRenderer*>(ctx);
-            if (v.dwords && v.count) self->cache_->Get(v.hash, v.dwords, v.count, true, 0);
+            if (v.dwords && v.count) self->cache_->GetDraw(v.hash, v.dwords, v.count, true, 0);  // review S5: as the draw asks
             if (p.dwords && p.count) {
               self->cache_->Get(p.hash, p.dwords, p.count, false);
               // review 19 Nov #11: most draws use the variant without the alpha test when the switch is on
@@ -1914,6 +1914,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     depth_wait_left_ms_ = std::max(0.0, REXCVAR_GET(gow2_renderer_depth_pipeline_wait_ms));  // patch 0132
     shader_wait_left_ms_ = shader_wait_budget_ms_;
     standin_wait_left_ms_ = standin_wait_budget_ms_;  // patch 0045
+    query_vs_wait_left_ms_ = kQueryVsWaitPerFrameMs;  // 0.7.0 review S6
+    interp_new_left_ = kInterpNewPipelinesPerFrame;    // 0.7.0 review S4
     fullscreen_wait_left_ms_ = std::max(0.0, REXCVAR_GET(gow2_renderer_fullscreen_wait_ms));  // job 621
     fullscreen_long_wait_ms_ = std::max(0.0, REXCVAR_GET(gow2_renderer_fullscreen_pipeline_wait_ms));  // GitHub #287
     fullscreen_long_wait_this_frame_ = false;
@@ -10446,7 +10448,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     WaitForShader(vsg);
     // 0.7.0 (Xenia Edge eec245698): a draw inside an open occlusion query is never left out for a translating vertex
     // shader - a skipped query draw counts nothing and would hide what it tests. Its translation is done here.
-    if (vsg.state == rr::ShaderState::kPending && occ_open_.open && occ_open_.handle != 0) cache_->WaitReady(vsg, 50.0);
+    // Review S6: at most 50 ms for one such draw and 100 ms for all of them in a frame (a cold start can meet many new
+    // query shaders in one frame); past that the query draw is left out as other draws are.
+    if (vsg.state == rr::ShaderState::kPending && occ_open_.open && occ_open_.handle != 0 && query_vs_wait_left_ms_ > 0.0) {
+      const auto tq = std::chrono::steady_clock::now();
+      cache_->WaitReady(vsg, std::min(50.0, query_vs_wait_left_ms_));
+      query_vs_wait_left_ms_ -= MsSince(tq);
+    }
     // 0.7.0 step 6 (the idea of Xenia Edge's ucode interpreter, our own form): a still-pending vertex shader that the
     // interpreter can run (VsInterpFor) is drawn now with the interpreter in its place - the same results as its
     // translation - and its real pixel shader, or under the placeholder rules below. Others are left out as before.
@@ -10467,6 +10475,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // output, no export, no alpha test or alpha-to-coverage - is drawn now WITHOUT a pixel shader and without colour.
     // Its depth, stencil and occlusion-query samples are then exactly the real draw's; only its colour is missing for
     // the frame or two the shader takes, instead of the whole draw. Counted as pending (the chapter hold still waits).
+    bool ps_placeholder_used = false;  // review S10: such draws' pipelines are not recorded or held for
     if (ps_placeholder_ && psg && edram_mode == 4 && psg->state == rr::ShaderState::kPending && !psg->kills &&
         !psg->writes_depth && !psg->memexport && ps.alpha_test.func == rr::CompareFunc::Always &&
         !ps.alpha_test.alpha_to_mask_enable && (depth_writes || (occ_open_.open && occ_open_.handle != 0))) {
@@ -10474,6 +10483,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (psg->state == rr::ShaderState::kPending) {
         psg = nullptr;
         draw_colour = false;
+        ps_placeholder_used = true;
         for (uint32_t i = 0; i < 4; ++i) colour_rt[i] = nullptr;
         ++stats_.ps_placeholder_draws;
         ++pending_this_frame_;
@@ -10708,26 +10718,42 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     d.samples = 1u << (target ? key.msaa : colour_msaa);
     textures_part.Switch(kPartRecord);
-    bool async_pso = REXCVAR_GET(gow2_renderer_async_pipelines);
+    // 0.7.0 review S4: an interpreter pipeline (a 50-66 KB vertex shader) can take longer to build than the real shader
+    // takes to translate, so it is never built or waited for on this thread: it is requested on the workers, at most
+    // kInterpNewPipelinesPerFrame new ones a frame, and the draw is left out until it is ready (or its real shader is).
+    const bool stand_in_pipeline = vs_interp || ps_placeholder_used;  // review S10
+    if (vs_interp) {
+      const uint64_t interp_key = gpu::HashPipelineDesc(d);
+      if (!interp_pipelines_.count(interp_key)) {
+        if (interp_new_left_ == 0 || interp_pipelines_.size() >= 4096) {
+          ++stats_.vs_interp_budget_skips;
+          SkipForShaders(true);
+          return;
+        }
+        --interp_new_left_;
+        interp_pipelines_.insert(interp_key);
+      }
+    }
+    bool async_pso = REXCVAR_GET(gow2_renderer_async_pipelines) || vs_interp;
     XENOS_SITE(1);
     // Job 037: a per-frame budget for waiting on new pipelines (--gow2_renderer_pipeline_wait_ms). While this frame has
     // waited less than the budget, pipelines are created (or waited for) synchronously; past it, as before.
     const double pw = REXCVAR_GET(gow2_renderer_pipeline_wait_ms);  // patch 0047: negative = no cap
     const double wait_budget = async_pso ? (pw < 0.0 ? 1e9 : pw) : 0.0;
-    const bool budget_sync = wait_budget > 0.0 && pipeline_wait_ms_frame_ < wait_budget;
+    const bool budget_sync = !vs_interp && wait_budget > 0.0 && pipeline_wait_ms_frame_ < wait_budget;
     if (budget_sync) async_pso = false;
     if (export_wait) async_pso = false;  // patch 0024: exporting draws create their pipeline synchronously
     XENOS_SITE(1);
     // 0.5.1: on a backend that can wait on its workers, a stand-in draw keeps async_pso and waits (bounded) below
     // (review: decided independently of the budget left - the shader waits above can spend it, and the old synchronous
     // build would then come back unbounded)
-    const bool standin_bounded = standin_wait && async_pso && REXCVAR_GET(gow2_renderer_standin_bounded_wait) &&
+    const bool standin_bounded = standin_wait && !vs_interp && async_pso && REXCVAR_GET(gow2_renderer_standin_bounded_wait) &&
                                  backend_->PipelineWaitSupported();
     // memexport draws write data that may be read later and never drawn again: those still build synchronously when the
     // bounded wait runs out (rare); full-screen passes, small targets and new VS repeat, so they are drawn a frame later.
     const bool standin_once = standin_wait && (std::strcmp(standin_wait, "pixel memexport") == 0 ||
                                                std::strcmp(standin_wait, "new memexport VS") == 0);
-    const bool standin_sync = standin_wait && async_pso && !standin_bounded;  // patch 0045
+    const bool standin_sync = standin_wait && !vs_interp && async_pso && !standin_bounded;  // patch 0045
     if (standin_sync) async_pso = false;
     const auto pso_t0 = budget_sync || standin_sync || standin_bounded ? std::chrono::steady_clock::now()
                                                      : std::chrono::steady_clock::time_point{};
@@ -10799,7 +10825,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     XENOS_SITE(1);
     // Patch 0132: a depth-only / shadow draw may wait briefly for its pipeline to come off a worker.
-    if (pipeline_pending && colour_count == 0 && depth_bound && depth_wait_left_ms_ > 0.0) {
+    if (pipeline_pending && !vs_interp && colour_count == 0 && depth_bound && depth_wait_left_ms_ > 0.0) {
       rtw_mark("depth / shadow wait");
       const auto t0 = std::chrono::steady_clock::now();
       const bool got = backend_->WaitGraphicsPipeline(d, depth_wait_left_ms_);
@@ -10813,7 +10839,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     }
     if (backend_->PipelineMisses() != misses_before) {
-      if (pipeline_list_ && !ps_colourless) RecordPipeline(d, vs_hash, d.ps ? ps_hash : 0, tess_n, ps_variant);  // (not recorded yet)
+      if (pipeline_list_ && !ps_colourless && !stand_in_pipeline)  // review S10: stand-ins are not recorded
+        RecordPipeline(d, vs_hash, d.ps ? ps_hash : 0, tess_n, ps_variant);  // (not recorded yet)
       if (prebuild_on_ && d.ps) {  // patch 0068: was this new pipeline's pixel shader built ahead from the package?
         ++pb_.new_ps_pipelines;
         if (const auto q = prebuild_queued_hashes_.find(ps_hash); q != prebuild_queued_hashes_.end()) {
@@ -10845,7 +10872,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       stats_.standin_wait_ms += ms;
     }
     if (pipeline_pending) {
-      if (hold_descs_.size() < 4096 && hold_keys_.insert(gpu::HashPipelineDesc(d)).second)  // patch 0063
+      if (!stand_in_pipeline && hold_descs_.size() < 4096 &&  // review S10: the hold waits for real pipelines only
+          hold_keys_.insert(gpu::HashPipelineDesc(d)).second)  // patch 0063
         hold_descs_.push_back(d);
       SkipForShaders(true);
       return;
@@ -13931,7 +13959,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const uint32_t draws = XenosLookaheadUcode(
         [](void* ctx, const XenosUcode& v, const XenosUcode& p) {
           auto* self = static_cast<ShadowRenderer*>(ctx);
-          if (v.dwords && v.count) self->cache_->Get(v.hash, v.dwords, v.count, true, 0);
+          if (v.dwords && v.count) self->cache_->GetDraw(v.hash, v.dwords, v.count, true, 0);  // review S5: as the draw asks
           if (p.dwords && p.count) {
             self->cache_->Get(p.hash, p.dwords, p.count, false);
             if (self->ps_no_alpha_variant_) self->cache_->Get(p.hash, p.dwords, p.count, false, 1);
@@ -14018,8 +14046,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const float e = *ext[i];
       if (!(e > 0.0f)) continue;
       const float c = *pos[i] + e * 0.5f;
-      const float room = std::min(c + 32768.0f, 32767.0f - c);  // D3D12 / Vulkan viewport bounds
-      const float gmax = room > 0.0f ? 2.0f * room / e : 1.0f;
+      // Review S3: 8192 px of the API's position bounds (-32768 .. 32767) stay free for the alias draws' vertical
+      // offset (issue: dy), and the widened size stays within 16384, the smallest maxViewportDimensions of the
+      // Vulkan devices we run on (D3D12's is larger).
+      constexpr float kAliasMargin = 8192.0f, kMaxExtent = 16384.0f;
+      const float room = std::min(c + 32768.0f - kAliasMargin, 32767.0f - kAliasMargin - c);
+      const float gmax = room > 0.0f ? std::min(2.0f * room, kMaxExtent) / e : 1.0f;
       const float g = std::min(rect_list ? gmax : adj[i], gmax);
       if (!(g > 1.0f)) continue;  // (NaN / unset registers: as before)
       *ext[i] = e * g;
@@ -15702,6 +15734,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // per render target the frame it was last drawn in and the one before (Edge draw_target_last_frames_).
   double standin_wait_budget_ms_ = 0.0, standin_wait_left_ms_ = 0.0;
   double fullscreen_wait_left_ms_ = 0.0;  // job 621
+  static constexpr double kQueryVsWaitPerFrameMs = 100.0;  // 0.7.0 review S6
+  double query_vs_wait_left_ms_ = kQueryVsWaitPerFrameMs;
+  static constexpr uint32_t kInterpNewPipelinesPerFrame = 2;  // 0.7.0 review S4
+  uint32_t interp_new_left_ = kInterpNewPipelinesPerFrame;
+  std::unordered_set<uint64_t> interp_pipelines_;  // interpreter pipelines requested so far (descs hashed)
   double fullscreen_long_wait_ms_ = 0.0;   // GitHub #287
   bool fullscreen_long_wait_this_frame_ = false;
   uint64_t rtw_count_ = 0, rtw_over50_ = 0;   // 0.7.0: render-thread pipeline waits of 2 ms or more, this log window
