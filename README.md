@@ -145,22 +145,24 @@ settings are kept.
 
 ### Recommended settings for Steam Deck
 
-COGBox no longer changes settings by itself on a Steam Deck (0.7.0). These are the settings we recommend; set them once
-on the Graphics and Display tabs (they are kept for every game):
+COGBox no longer changes settings by itself on a Steam Deck (0.7.0). These are the settings we recommend. Set them on
+each game's Graphics, Display and Controls tabs: Button prompt style, Keyboard and mouse and Frame generation count for
+every game, the rest is kept per game.
 
 | Setting | Recommended | Why |
 |---|---|---|
-| Graphics API on Proton / Wine | Automatic (DirectX 12) | smoother on the Deck; COGBox moves a game to Vulkan by itself if DirectX 12 can't start |
+| Graphics API | DirectX 12 | (needed for the next row) |
+| Graphics API on Proton / Wine | Automatic (= DirectX 12) | smoother on the Deck; COGBox moves a game to Vulkan by itself if DirectX 12 can't start |
 | Display mode | Borderless fullscreen | the Deck's own 1280x800 screen |
 | Render resolution | 800p (Steam Deck) | the whole 1280x800 screen in its 16:10 shape (Aspect ratio: Auto) |
 | Anti-aliasing | SMAA (or FSR) | |
 | Frame generation | Off | |
 | Shadow detail | Performance | wins back the extra work of 800p in busy scenes (Gears 2, Gears 3, Judgment) |
-| Frame rate limit | 60 (or 40) | for 40: also set the screen's refresh rate to 40 Hz in Steam's Performance menu, and leave Steam's own frame limiter off |
+| Frame rate limit | 60 (or 40 / 45) | 40 on the LCD Deck with its screen at 40 Hz, 45 on the OLED Deck with its screen at 45 Hz (Steam's Performance menu); leave Steam's own frame limiter off |
 | Button prompt style | Steam Deck / Steam Controller | |
 | Keyboard and mouse (Gears layout) | Off | play with the Deck's controls |
 
-For longer battery life: 720p instead of 800p, 40 fps, and Dynamic shadows off.
+For longer battery life: 720p (original) instead of 800p, 40 / 45 fps, and Dynamic shadows off (Gears 2, Gears 3, Judgment).
 
 The first minutes of each game can stutter while shaders are built; **Prepare all shaders now** on the Graphics tab
 does it in one go.

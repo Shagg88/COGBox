@@ -579,16 +579,18 @@ by itself. Choose either with "Graphics API on Proton / Wine" on the Graphics ta
 yet confirmed on a Steam Deck - reports welcome). Problem reports from Linux
 help a lot: "Make a problem report" saves them in COGBox's reports folder (and opens it).
 
-Recommended settings for Steam Deck (0.7.0: COGBox no longer sets them by itself - set them once):
-- Graphics API on Proton / Wine: Automatic (DirectX 12).
+Recommended settings for Steam Deck (0.7.0: COGBox no longer sets them by itself). Set them on each
+game's Graphics, Display and Controls tabs - Button prompt style, Keyboard and mouse and Frame
+generation count for every game, the rest is kept per game:
+- Graphics API: DirectX 12, and Graphics API on Proton / Wine: Automatic (= DirectX 12).
 - Display mode: Borderless fullscreen.
 - Render resolution: 800p (Steam Deck), Aspect ratio Auto (the whole 1280 x 800 screen in 16:10).
 - Anti-aliasing: SMAA (or FSR). Frame generation: Off.
 - Shadow detail: Performance (Gears 2, Gears 3, Judgment).
-- Frame rate limit: 60, or 40 with the screen's refresh rate at 40 Hz in Steam's Performance menu
-  (leave Steam's own frame limiter off).
+- Frame rate limit: 60, or 40 on the LCD Deck (screen at 40 Hz) / 45 on the OLED Deck (screen at 45 Hz)
+  in Steam's Performance menu (leave Steam's own frame limiter off).
 - Button prompt style: Steam Deck / Steam Controller. Keyboard and mouse (Gears layout): Off.
-- For longer battery life: 720p instead of 800p, 40 fps, Dynamic shadows off.
+- For longer battery life: 720p (original) instead of 800p, 40 / 45 fps, Dynamic shadows off (Gears 2, 3, Judgment).
 
 One Steam entry per game (Windows or Linux): add CogBox.exe again for each game and set its
 Launch Options to --play gears1, --play gears2, --play gears3 or --play judgment - COGBox then

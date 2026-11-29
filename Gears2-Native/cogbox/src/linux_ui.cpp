@@ -1,5 +1,4 @@
-// COGBox - Linux and Steam Deck through Proton / Wine, the launcher's side (proton049, 0.4.9): the recommended settings
-// (first start, or the About tab's button), and adding a copy without drag and drop (the Steam Deck's Game Mode has no
+// COGBox - Linux and Steam Deck through Proton / Wine, the launcher's side (proton049, 0.4.9): adding a copy without drag and drop (the Steam Deck's Game Mode has no
 // file manager to drag from): a folder picker, a pasted Linux path, and a search of the usual Linux folders through
 // Wine's Z: drive. Detection and path conversion are in proton.cpp. (The recommended settings went in 0.7.0: README.) 0.6.1: the add buttons (linux_copy_buttons) are for
 // every player now; the rest still runs only under Proton / Wine.
