@@ -1,0 +1,141 @@
+diff --git a/include/rex/ppc/intrinsics.h b/include/rex/ppc/intrinsics.h
+index 3c2fe090..7c36e410 100644
+--- a/include/rex/ppc/intrinsics.h
++++ b/include/rex/ppc/intrinsics.h
+@@ -21,6 +21,7 @@
+ #include <simde/x86/avx2.h>
+ #include <simde/x86/sse.h>
+ #include <simde/x86/sse4.1.h>
++#include <simde/x86/ssse3.h>
+ 
+ #if defined(__aarch64__) || defined(_M_ARM64)
+ #include <arm_neon.h>
+@@ -222,8 +223,32 @@ inline simde__m128i simde_mm_vctuxs(simde__m128 src1) {
+   return result;
+ }
+ 
++// COGBox patch 133 (found by Xenia Edge c3b4393c0): vsl / vsr on the console shift each byte by the low 3 bits of its
++// OWN byte of vB, taking the bits that leave it from the neighbouring byte; the whole-vector shifts below are that only
++// when every count is the same (what code that splats the count gives - the usual case, which keeps the fast path).
++// Lane j here is big-endian byte 15 - j, so "left" (toward byte 0) is toward lane 15.
++inline bool vshift_counts_uniform(simde__m128i b) {
++  const simde__m128i c = simde_mm_and_si128(b, simde_mm_set1_epi8(7));
++  return simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(c, simde_mm_shuffle_epi8(c, simde_mm_setzero_si128()))) == 0xFFFF;
++}
++inline simde__m128i vshift_bytes(simde__m128i a, simde__m128i b, bool left) {
++  alignas(16) uint8_t va[16], vb[16], r[16];
++  simde_mm_store_si128((simde__m128i*)va, a);
++  simde_mm_store_si128((simde__m128i*)vb, b);
++  for (int j = 0; j < 16; ++j) {
++    const unsigned n = vb[j] & 7u, v = va[j];
++    if (left) {
++      r[j] = uint8_t((v << n) | (j > 0 ? unsigned(va[j - 1]) >> (8u - n) : 0u));
++    } else {
++      r[j] = uint8_t((v >> n) | (j < 15 ? unsigned(va[j + 1]) << (8u - n) : 0u));
++    }
++  }
++  return simde_mm_load_si128((simde__m128i*)r);
++}
++
+ // Vector Shift Right
+ inline simde__m128i simde_mm_vsr(simde__m128i a, simde__m128i b) {
++  if (!vshift_counts_uniform(b)) return vshift_bytes(a, b, false);  // COGBox patch 133
+   b = simde_mm_srli_epi64(simde_mm_slli_epi64(b, 61), 61);
+   return simde_mm_castps_si128(simde_mm_insert_ps(
+       simde_mm_castsi128_ps(simde_mm_srl_epi64(a, b)),
+@@ -232,6 +257,7 @@ inline simde__m128i simde_mm_vsr(simde__m128i a, simde__m128i b) {
+ 
+ // Vector Shift Left - shift entire 128-bit vector left by bits in low 3 bits of b
+ inline simde__m128i simde_mm_vsl(simde__m128i a, simde__m128i b) {
++  if (!vshift_counts_uniform(b)) return vshift_bytes(a, b, true);  // COGBox patch 133
+   int shift = simde_mm_extract_epi8(b, 15) & 0x7;  // Get low 3 bits from byte 15 (BE: byte 0)
+   if (shift == 0)
+     return a;
+diff --git a/include/rex/ui/vulkan/functions/device_1_0.inc b/include/rex/ui/vulkan/functions/device_1_0.inc
+index aa55a4a2..c78f19a4 100644
+--- a/include/rex/ui/vulkan/functions/device_1_0.inc
++++ b/include/rex/ui/vulkan/functions/device_1_0.inc
+@@ -82,3 +82,4 @@ XE_UI_VULKAN_FUNCTION(vkQueueSubmit)
+ XE_UI_VULKAN_FUNCTION(vkUnmapMemory)
+ XE_UI_VULKAN_FUNCTION(vkUpdateDescriptorSets)
+ XE_UI_VULKAN_FUNCTION(vkWaitForFences)
++XE_UI_VULKAN_FUNCTION(vkQueueWaitIdle)  // COGBox patch 133 (last: earlier members keep their places)
+diff --git a/include/rex/ui/vulkan/presenter.h b/include/rex/ui/vulkan/presenter.h
+index 5e044544..ba1cdb90 100644
+--- a/include/rex/ui/vulkan/presenter.h
++++ b/include/rex/ui/vulkan/presenter.h
+@@ -425,6 +425,9 @@ class VulkanPresenter final : public Presenter {
+     bool swapchain_is_fifo = false;
+     std::vector<VkImage> swapchain_images;
+     std::vector<SwapchainFramebuffer> swapchain_framebuffers;
++    // COGBox patch 133 (found by Xenia Edge 2f260a5dc): one present semaphore per swap chain image. A per-submission
++    // one could be signalled again while the present of an earlier frame still waited on it.
++    std::vector<VkSemaphore> swapchain_present_semaphores;
+   };
+ 
+   explicit VulkanPresenter(HostGpuLossCallback host_gpu_loss_callback,
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 03d51be9..b24587bd 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -1052,6 +1052,21 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+     paint_context_.swapchain_framebuffers.emplace_back(image_view, framebuffer);
+   }
+ 
++  // COGBox patch 133: the present semaphores, one per image (destroyed with the swap chain's images).
++  {
++    VkSemaphoreCreateInfo semaphore_create_info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
++    paint_context_.swapchain_present_semaphores.reserve(paint_context_.swapchain_images.size());
++    while (paint_context_.swapchain_present_semaphores.size() < paint_context_.swapchain_images.size()) {
++      VkSemaphore semaphore;
++      if (dfn.vkCreateSemaphore(device, &semaphore_create_info, nullptr, &semaphore) != VK_SUCCESS) {
++        REXLOG_ERROR("VulkanPresenter: Failed to create a swapchain image present semaphore");
++        paint_context_.DestroySwapchainAndVulkanSurface();
++        return SurfacePaintConnectResult::kFailure;
++      }
++      paint_context_.swapchain_present_semaphores.push_back(semaphore);
++    }
++  }
++
+   is_vsync_implicit_out = paint_context_.swapchain_is_fifo;
+   return SurfacePaintConnectResult::kSuccess;
+ }
+@@ -1522,6 +1537,15 @@ VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
+     dfn.vkDestroyImageView(device, framebuffer.image_view, nullptr);
+   }
+   swapchain_framebuffers.clear();
++  if (!swapchain_present_semaphores.empty()) {
++    // COGBox patch 133: a present signals no fence, so the fences above do not say its semaphore wait is over.
++    if (present_queue_family != UINT32_MAX) {
++      const VulkanDevice::Queue::Acquisition queue_acquisition = vulkan_device->AcquireQueue(present_queue_family, 0);
++      dfn.vkQueueWaitIdle(queue_acquisition.queue());
++    }
++    for (VkSemaphore semaphore : swapchain_present_semaphores) dfn.vkDestroySemaphore(device, semaphore, nullptr);
++    swapchain_present_semaphores.clear();
++  }
+   swapchain_images.clear();
+   swapchain_extent.width = 0;
+   swapchain_extent.height = 0;
+@@ -1933,6 +1957,10 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+             assert_true(guest_output_paint_fs_[size_t(swapchain_effect)] != VK_NULL_HANDLE);
+             swapchain_effect_pipeline.swapchain_pipeline = CreateGuestOutputPaintPipeline(
+                 swapchain_effect, paint_context_.swapchain_render_pass);
++            // COGBox patch 133 (found by Xenia Edge 5317a8348): remember the format this pipeline was built for. It was
++            // never stored, so the check above saw a mismatch on every paint: a wait for the previous paint plus a
++            // pipeline destroyed and created again, every frame.
++            swapchain_effect_pipeline.swapchain_format = paint_context_.swapchain_render_pass_format;
+             if (swapchain_effect_pipeline.swapchain_pipeline == VK_NULL_HANDLE) {
+               guest_output_flow.effect_count = 0;
+             }
+@@ -2269,7 +2297,10 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+     paint_context_.ui_setup_command_buffer_current_index = SIZE_MAX;
+   }
+   command_buffers[command_buffer_count++] = draw_command_buffer;
+-  VkSemaphore present_semaphore = paint_submission.present_semaphore();
++  // COGBox patch 133: the image's own present semaphore (the submission's one only if the image has none).
++  VkSemaphore present_semaphore = swapchain_image_index < paint_context_.swapchain_present_semaphores.size()
++                                      ? paint_context_.swapchain_present_semaphores[swapchain_image_index]
++                                      : paint_submission.present_semaphore();
+   VkSubmitInfo submit_info;
+   submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+   submit_info.pNext = nullptr;

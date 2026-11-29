@@ -334,3 +334,13 @@ Gears 3 and Judgment use the same runtime.
   XamContentGetThumbnail size only for a size query (989756282), XamContentGetCreator clears the flag first
   (35c0b7c4e). Syntax-checked on Linux clang (0 new errors / warnings); not built or run on Windows yet. Apply it in
   the SDK root (`git apply`) after 131. Report: agentK/REPORT.md.
+- `sdk-patch133-edge-gpu-fixes.diff` (0.7.0, after 132; NOT BUILT yet): presenter / CPU-semantics fixes found by Xenia
+  Edge, rewritten for this SDK (each with its Edge hash in a `COGBox patch 133` comment). Vulkan presenter: the final
+  present pipeline now records the swap-chain format it was built for - it never did, so every paint waited for the
+  previous paint and destroyed and re-created the pipeline (5317a8348); one present semaphore per swap-chain image
+  instead of per paint submission, destroyed with the swap chain after the present queue is idle (2f260a5dc;
+  `vkQueueWaitIdle` added at the end of the device function table). Code generator runtime (`rex/ppc/intrinsics.h`,
+  so the GAMES must be rebuilt too): vsl / vsr shift each byte by its own count when the counts differ (the console's
+  behaviour, c3b4393c0); a splatted count keeps the old whole-vector shift. Syntax-checked on Linux clang (no new
+  errors / warnings); the vsl / vsr change checked against a byte model on 200,000 random vectors. Apply it in the SDK
+  root (`git apply`) after 132 (it also applies on 0.7.0's SDK alone). Report: agentG/REPORT.md.
