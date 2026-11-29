@@ -481,6 +481,69 @@ int AskLauncher(const wchar_t* name, DWORD tid) {
   return kLauncherFailed;
 }
 
+// #505 (Proton / FEX: the minidump held only thread stacks): the bytes around every register that points at readable
+// memory, written into the report itself - a guest pointer (a 32-bit value) is also tried against each register that
+// looks like the guest memory base (a 4 GB-aligned value above 4 GB). No allocation, syscalls only.
+uint8_t g_mem_bytes[256];
+void PutByteHex(uint8_t b) {
+  char s[3] = {"0123456789ABCDEF"[b >> 4], "0123456789ABCDEF"[b & 15], 0};
+  Put(s);
+}
+bool DumpAround(DWORD64 host, const char* what, DWORD64* done, int* n_done) {
+  if (host < 0x10000) return false;
+  const DWORD64 start = (host & ~DWORD64(15)) - 64;
+  for (int i = 0; i < *n_done; ++i)
+    if (start + 256 > done[i] && start < done[i] + 256) return false;  // overlaps a window already written
+  MEMORY_BASIC_INFORMATION mi{};
+  if (!VirtualQuery(reinterpret_cast<const void*>(start), &mi, sizeof(mi)) || mi.State != MEM_COMMIT ||
+      (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+    return false;
+  SIZE_T got = 0;
+  ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(start), g_mem_bytes, sizeof(g_mem_bytes), &got);
+  if (!got) return false;
+  done[(*n_done)++] = start;
+  Put("  ");
+  Put(what);
+  Put(" -> ");
+  PutHex(host);
+  Put(":\n");
+  for (SIZE_T o = 0; o < got; o += 16) {
+    Put("    ");
+    PutHex(start + o);
+    Put(" ");
+    for (SIZE_T k = o; k < o + 16 && k < got; ++k) {
+      Put(" ");
+      PutByteHex(g_mem_bytes[k]);
+    }
+    Put("\n");
+  }
+  return true;
+}
+void PutMemoryNearRegisters(const CONTEXT& r) {
+  const struct { const char* n; DWORD64 v; } regs[] = {
+      {"rax", r.Rax}, {"rbx", r.Rbx}, {"rcx", r.Rcx}, {"rdx", r.Rdx}, {"rsi", r.Rsi}, {"rdi", r.Rdi}, {"rbp", r.Rbp},
+      {"r8", r.R8},   {"r9", r.R9},   {"r10", r.R10}, {"r11", r.R11}, {"r12", r.R12}, {"r13", r.R13}, {"r14", r.R14},
+      {"r15", r.R15}};
+  DWORD64 bases[4];
+  int nb = 0;
+  for (const auto& x : regs)
+    if (x.v >= 0x100000000ull && !(x.v & 0xFFFFFFFFull) && nb < 4) {
+      bool seen = false;
+      for (int i = 0; i < nb; ++i) seen |= bases[i] == x.v;
+      if (!seen) bases[nb++] = x.v;
+    }
+  DWORD64 done[12];
+  int n_done = 0;
+  Put("memory near the registers (64 bytes before, 192 after; a 32-bit value also as guest base + value):\n");
+  for (const auto& x : regs) {
+    if (n_done >= 12) break;
+    DumpAround(x.v, x.n, done, &n_done);
+    if (x.v < 0x100000000ull)
+      for (int i = 0; i < nb && n_done < 12; ++i) DumpAround(bases[i] + x.v, x.n, done, &n_done);
+  }
+  if (!n_done) Put("  (none readable)\n");
+}
+
 void WriteReport(EXCEPTION_POINTERS* ep, DWORD tid) {
   // first of all: our own copy of the exception (the crashing thread's may go away after its wait)
   g_er = *ep->ExceptionRecord;
@@ -541,6 +604,8 @@ void WriteReport(EXCEPTION_POINTERS* ep, DWORD tid) {
     }
   }
   Section();  // r74 M1: the exception, registers and notes are on the disk before any stack is read
+  PutMemoryNearRegisters(r);  // #505
+  Section();
 
   Put("stack (module offset):\n");
   {
