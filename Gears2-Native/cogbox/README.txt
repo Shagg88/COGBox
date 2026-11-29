@@ -43,7 +43,7 @@ What you need
 
 Getting started
 ---------------
-1. Right-click COGBox-0.6.8.7z > Extract All... (Windows 11; on Windows 10 use 7-Zip, free from
+1. Right-click COGBox-0.7.0.7z > Extract All... (Windows 11; on Windows 10 use 7-Zip, free from
    7-zip.org) to a folder of its own that you can write to, for example C:\Games\COGBox. Don't start
    COGBox from inside the archive, and don't use Program Files (Windows protects it) - COGBox tells
    you on start-up if it's in such a place.
@@ -96,7 +96,10 @@ New in 0.7.0
   critical-section lock count is kept in the right byte order, and text formatting with many values reads the right ones.
 - Fixed: split screen pause (#468), launcher controller steps (#479, #483, #489), a failed shader save no longer ends the
   game (#473), launcher texts not translated (#499). Hungarian translation updated (#471).
-- Linux / Proton: Real occlusion (faster) is on under Proton too; COGBOX_WINE_OCCLUSION=0 in the launch options turns it off.
+- Alt+Tab out of full screen no longer freezes the picture on Vulkan (#509).
+- Smoother 60 fps on 59.94 Hz screens: the cap follows the screen's exact refresh rate (#504, #490).
+- Linux / Proton: Real occlusion (faster) is on under Proton too; COGBOX_WINE_OCCLUSION=0 in the launch options turns it off,
+  COGBOX_WINE_OCCLUSION_POLL=1 checks for the answers every millisecond instead of waiting for the GPU's signal.
 - Removed: XeGTAO and indirect lighting (#490); ambient occlusion is Default or Off.
 
 New in 0.6.9

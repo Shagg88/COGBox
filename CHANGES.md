@@ -42,19 +42,26 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   - **Kernel, XAM, file and memory fixes (SDK patches 132, 134, 135, 137; runtime 080)** and the code generator's
     `vmaxfp` / `vminfp` NaN results as on the console (patch 136, all four games rebuilt).
   - **Off by default after the cold A/B (b2400j)**: vertex-shader round-toward-zero
-    (`--gow2_renderer_vs_round_toward_zero`; our version doubled shader size and slowed pipeline creation, being redone
-    the way Edge does it) and the vertex-shader interpreter (`--gow2_renderer_vs_interpreter`).
+    (`--gow2_renderer_vs_round_toward_zero`; the first version doubled shader size; the Edge-style
+    version rounds only what reaches the screen position, and still costs the GPU 5-7% in the warm A/B, b2400q) and the vertex-shader interpreter (`--gow2_renderer_vs_interpreter`).
 - **Alt+Tab no longer freezes the picture** (#509, all four games, Vulkan): after Alt+Tab out of exclusive full screen the
   Vulkan swap chain went out of date while the window was minimized, and nothing reconnected it when the window came back
   (the game kept running behind a frozen picture). The window coming back, regaining focus or being redrawn now reconnects
   it (SDK patch 139, runtime 081). The log's present line now counts frames that reached the screen and dropped ones.
 - **Game events keep their own signal state** (SDK patch 138, runtime 081): setting or resetting an event no longer asks
   Windows for its previous state first - one system call less each time, which the games do many times a frame (Xenia
-  Edge's way; most noticeable under Proton). `--cogbox_event_state_shadow=false` restores 0.7.0's way.
+  Edge's way). `--cogbox_event_state_shadow=false` asks Windows as before.
+- **Smoother 60 on 59.94 Hz screens** (#504, #490): the frame-rate cap now runs at the screen's exact refresh rate when
+  it is close to it - the option still reads 60, the game paces at 59.94 on a 59.94 Hz screen (a timer at exactly 60
+  repeated and dropped frames in bursts while the counter showed 60). 30 and 120 follow the same rule.
+- **21-bit rounding of the shader maths turned off** (Xenia Canary's; Xenia Edge removed it too): against Edge's exact
+  model of the console's maths the plain PC result matches the hardware more often (rcp / rsq / sqrt / log about 50-68%
+  against 25%). No speed difference in the warm A/B; `--gow2_renderer_canary_r21=true` turns it back on.
 - **Idle work-queue thread** (Gears 2, Gears 3, Judgment): sleeps 1 ms when its queue is empty instead of yielding in a loop
   that kept a CPU core busy.
-- **Real occlusion (strict queries) under Wine / Proton**, the same queries as on Windows, with answers polled every
-  ~1 ms; `COGBOX_WINE_OCCLUSION=0` in the environment (Steam launch options: `COGBOX_WINE_OCCLUSION=0 %command%`)
+- **Real occlusion (strict queries) under Wine / Proton**, the same queries as on Windows, woken by the GPU's
+  completion event as on Windows (`COGBOX_WINE_OCCLUSION_POLL=1` in the environment checks every ~1 ms instead);
+  `COGBOX_WINE_OCCLUSION=0` in the environment (Steam launch options: `COGBOX_WINE_OCCLUSION=0 %command%`)
   turns it off again. Not yet run on a Steam Deck: if lens flares show through walls or objects vanish, turn it off and
   tell us.
 - **Sharpening (AMD CAS)** at every render resolution (#496, #498 by KiltedKernel). **Dynamic shadows** on / off (Gears 2,
