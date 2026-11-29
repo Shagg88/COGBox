@@ -1926,6 +1926,17 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     RetryRecordedPipelines();  // 0.6.1 (async SPIR-V)
     RetryGuessShaders();
     depth_wait_left_ms_ = std::max(0.0, REXCVAR_GET(gow2_renderer_depth_pipeline_wait_ms));  // patch 0132
+    // Review B (item P6 of the 12 Nov review): the switches Draw read on every draw, read once a frame instead (each
+    // REXCVAR_GET is a call into another translation unit; a frame is the finest a live change needs).
+    fc_.async_pipelines = REXCVAR_GET(gow2_renderer_async_pipelines);
+    fc_.pipeline_wait_ms = REXCVAR_GET(gow2_renderer_pipeline_wait_ms);
+    fc_.standin_bounded_wait = REXCVAR_GET(gow2_renderer_standin_bounded_wait);
+    fc_.export_wait = REXCVAR_GET(gow2_renderer_export_wait);
+    fc_.msaa2x_colour_draws = REXCVAR_GET(gow2_renderer_msaa2x_colour_draws);
+    fc_.learn_clear_pair = REXCVAR_GET(gow2_renderer_learn_clear_pair);
+    fc_.hdr_ui_automatic = REXCVAR_GET(gow2_hdr_ui_automatic);
+    fc_.export_prepare_mirror = REXCVAR_GET(gow2_renderer_export_prepare_mirror);
+    fc_.clear_msaa_twins = REXCVAR_GET(gow2_renderer_clear_msaa_twins);
     shader_wait_left_ms_ = shader_wait_budget_ms_;
     standin_wait_left_ms_ = standin_wait_budget_ms_;  // patch 0045
     query_vs_wait_left_ms_ = kQueryVsWaitPerFrameMs;  // 0.7.0 review S6
@@ -9919,7 +9930,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // seen, learn the pair: shaders of 3-vertex rectangle lists at 4x MSAA counted from frame 30; from frame 90 the
     // first pair with 30 such draws is taken.
     bool learned_clear = false;
-    if (!hint_clear && hint_clears_seen_ == 0 && REXCVAR_GET(gow2_renderer_learn_clear_pair) && prim == 0x08 &&
+    if (!hint_clear && hint_clears_seen_ == 0 && fc_.learn_clear_pair && prim == 0x08 &&
         msaa == 2 && index_count == 3 && vs_hash && ps_hash) {
       if (learned_clear_vs_) {
         learned_clear = vs_hash == learned_clear_vs_ && ps_hash == learned_clear_ps_;
@@ -10299,7 +10310,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       // the scene (rt0 base 1024 7e3, 2x MSAA) was never drawn - MSAA colour keys were not drawable,
       // so its resolve created an empty "resolve-only view" target fed from the depth tiles (dark silhouettes).
       // 2x MSAA colour is drawn now (--gow2_renderer_msaa2x_colour_draws); 4x stays as before (Gears 2/3 stand-ins).
-      const bool msaa2x_colour = colour_keys[k].msaa == 1 && REXCVAR_GET(gow2_renderer_msaa2x_colour_draws);
+      const bool msaa2x_colour = colour_keys[k].msaa == 1 && fc_.msaa2x_colour_draws;
       const bool drawable = draw_colour_ && (colour_keys[k].msaa == 0 || msaa2x_colour) &&
                             rr::ColorHostFormat(colour_keys[k].storage_class) != gpu::Format::kUnknown;
       if (drawable && msaa2x_colour) {
@@ -10466,7 +10477,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // waited for; --gow2_renderer_shader_wait_ms gives it a per-frame budget), and the resolves after it are reported
     // as incomplete rather than as differences.
     // Patch 0024 (Edge c8503efe6): an exporting draw waits for its shaders instead of losing its export.
-    const bool export_wait = memexport_ && REXCVAR_GET(gow2_renderer_export_wait) &&
+    const bool export_wait = memexport_ && fc_.export_wait &&
                              (vsg.memexport || (psg && psg->memexport));
     if (export_wait && vsg.state == rr::ShaderState::kPending && cache_->WaitReady(vsg, 2000.0)) ++stats_.export_waits;
     if (export_wait && psg && psg->state == rr::ShaderState::kPending && cache_->WaitReady(*psg, 2000.0))
@@ -10577,7 +10588,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // or other texture binding since: the backend still holds exactly these views - skip the lookups and the bind.
     const bool effect_bind=hdr_ && needs_ps && NativeSceneEffectsEnabled() && rr::native_hdr::FindSceneEffect(psg->ucode_hash);
     const bool scene_ui_bind = hdr_ && needs_ps && (psg->ucode_hash == rr::native_hdr::kSceneUi || effect_bind);
-    const bool native_ui_bind=hdr_ && needs_ps && REXCVAR_GET(gow2_hdr_ui_automatic) && native_hdr_valid_ &&
+    const bool native_ui_bind=hdr_ && needs_ps && fc_.hdr_ui_automatic && native_hdr_valid_ &&
         colour_rt[0] && colour_rt[0]->key==native_hdr_key_;
 
     bool tex_memo_hit = false;
@@ -10781,11 +10792,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         interp_pipelines_.insert(interp_key);
       }
     }
-    bool async_pso = REXCVAR_GET(gow2_renderer_async_pipelines) || vs_interp;
+    bool async_pso = fc_.async_pipelines || vs_interp;
     XENOS_SITE(1);
     // Job 037: a per-frame budget for waiting on new pipelines (--gow2_renderer_pipeline_wait_ms). While this frame has
     // waited less than the budget, pipelines are created (or waited for) synchronously; past it, as before.
-    const double pw = REXCVAR_GET(gow2_renderer_pipeline_wait_ms);  // patch 0047: negative = no cap
+    const double pw = fc_.pipeline_wait_ms;  // patch 0047: negative = no cap
     const double wait_budget = async_pso ? (pw < 0.0 ? 1e9 : pw) : 0.0;
     const bool budget_sync = !vs_interp && wait_budget > 0.0 && pipeline_wait_ms_frame_ < wait_budget;
     if (budget_sync) async_pso = false;
@@ -10794,7 +10805,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // 0.5.1: on a backend that can wait on its workers, a stand-in draw keeps async_pso and waits (bounded) below
     // (review: decided independently of the budget left - the shader waits above can spend it, and the old synchronous
     // build would then come back unbounded)
-    const bool standin_bounded = standin_wait && !vs_interp && async_pso && REXCVAR_GET(gow2_renderer_standin_bounded_wait) &&
+    const bool standin_bounded = standin_wait && !vs_interp && async_pso && fc_.standin_bounded_wait &&
                                  backend_->PipelineWaitSupported();
     // memexport draws write data that may be read later and never drawn again: those still build synchronously when the
     // bounded wait runs out (rare); full-screen passes, small targets and new VS repeat, so they are drawn a frame later.
@@ -11239,7 +11250,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // the switch off (then system flag 128 is clear and it writes nothing).
     const bool export_shader = vsg.memexport || (needs_ps && psg->memexport);
     const bool exports = memexport_ && export_shader;
-    if (exports && REXCVAR_GET(gow2_renderer_export_prepare_mirror)) MarkExports(r, vsg, true);  // patch 0024
+    if (exports && fc_.export_prepare_mirror) MarkExports(r, vsg, true);  // patch 0024
     if (export_shader) backend_->SetGuestWritable(true);
     if (hl_format_ && up_scene_done_ && !export_shader) HudlessDraw(colour_rt, ps, prim, index_count, depth_writes);
     const bool hdr_lineage_before=NativeSceneEffectsEnabled() && native_hdr_valid_ && colour_rt[0] &&
@@ -11304,13 +11315,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // at that key (the 640x360 7e3 translucency target, base 720 pitch 640), which then never got cleared and kept
     // last frame's contents. Clear such a real 4x twin too, with the clear's constant colour (colour only; a real 4x
     // depth twin is only logged for now).
-    if (is_clear && msaa && REXCVAR_GET(gow2_renderer_clear_msaa_twins)) {
+    if (is_clear && msaa && fc_.clear_msaa_twins) {
       for (uint32_t i = 0; i < 4; ++i) {
         if (!ps.blend.rt[i].write_mask || !((ps_colour >> i) & 1)) continue;
         const uint32_t ci = r[rr::reg::kColorInfo[i]];
         const rr::RenderTargetKey k4{Bits(ci, 0, 13) & (::xenos::edram::Tiles() - 1u), rr::ColorStorageClass(Bits(ci, 16, 4)), pitch, msaa};
         rr::RenderTarget* twin = rts_->FindAny(k4);  // patch 0141 review: either phase's twin
-        if ((!twin || !twin->texture || !twin->key.msaa) && REXCVAR_GET(gow2_renderer_msaa2x_colour_draws)) {
+        if ((!twin || !twin->texture || !twin->key.msaa) && fc_.msaa2x_colour_draws) {
           // the real twin can be the 2x target at the full pitch (the scene, base 1024 7e3).
           twin = rts_->FindAny({k4.base_tiles, k4.storage_class, pitch * 2, 1u});
           if (twin && twin->texture && i == 0 && psg && psg->constant_color0 >= 0) ++stats_.msaa2x_twin_clears;
@@ -16032,6 +16043,17 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint32_t resolve_sig_f1_ = 0;
   uint32_t pending_this_frame_ = 0, shader_errors_this_frame_ = 0, pipeline_failures_this_frame_ = 0;
   double pipeline_wait_ms_frame_ = 0.0;  // job 037: time waited for new pipelines in this frame
+  struct FrameCvars {  // review B: Draw's switches as read at the frame's start (the cvars' own defaults until then)
+    bool async_pipelines = REXCVAR_GET(gow2_renderer_async_pipelines);
+    double pipeline_wait_ms = REXCVAR_GET(gow2_renderer_pipeline_wait_ms);
+    bool standin_bounded_wait = REXCVAR_GET(gow2_renderer_standin_bounded_wait);
+    bool export_wait = REXCVAR_GET(gow2_renderer_export_wait);
+    bool msaa2x_colour_draws = REXCVAR_GET(gow2_renderer_msaa2x_colour_draws);
+    bool learn_clear_pair = REXCVAR_GET(gow2_renderer_learn_clear_pair);
+    bool hdr_ui_automatic = REXCVAR_GET(gow2_hdr_ui_automatic);
+    bool export_prepare_mirror = REXCVAR_GET(gow2_renderer_export_prepare_mirror);
+    bool clear_msaa_twins = REXCVAR_GET(gow2_renderer_clear_msaa_twins);
+  } fc_;
   double depth_wait_left_ms_ = 0.0;      // patch 0132: this frame's wait left for depth-only / shadow pipelines
   size_t frames_in_flight_ = 2;          // patch 0133: --gow2_renderer_frames_in_flight
   // Patch 0063 (load hold): this frame's pending pipelines (one per description), the load window, the hold budget.
