@@ -826,6 +826,10 @@ class Backend {
   // the textures' native resources (same order), and the backend's bindings are re-applied after it, as EndNative does.
   // For SDK calls that only record into the list. Whatever fn reads must stay alive until the next BeginNative / submit
   // (both wait for it). false = not available here (nothing done; use BeginNative). At most 8 textures.
+  virtual bool RecordNative(const TextureHandle* textures, const uint32_t* states, uint32_t count,
+                            std::function<void(void* command_list, void* const* resources)> fn) {
+    (void)textures; (void)states; (void)count; (void)fn; return false;
+  }
   // perf072 review: waits until every RecordNative call queued so far has run (before an SDK object it used is freed).
   virtual void WaitNativeRecorded() {}
   // perf072: RecordNative for the Vulkan SDK paths (FSR on Vulkan - what Proton / Steam Deck use): textures[i] are moved
@@ -836,10 +840,6 @@ class Backend {
   virtual bool RecordNativeVulkan(const TextureHandle* textures, const uint32_t* layouts, uint32_t count,
                                   std::function<void(void* command_buffer, void* const* images)> fn) {
     (void)textures; (void)layouts; (void)count; (void)fn; return false;
-  }
-  virtual bool RecordNative(const TextureHandle* textures, const uint32_t* states, uint32_t count,
-                            std::function<void(void* command_list, void* const* resources)> fn) {
-    (void)textures; (void)states; (void)count; (void)fn; return false;
   }
   // Notes/83 (frame generation on Vulkan): the same for the Vulkan backend, kept apart so the D3D12-only SDK paths
   // above never see Vulkan objects. BeginNativeVulkan ends any pass and returns the VkDevice and the recording
