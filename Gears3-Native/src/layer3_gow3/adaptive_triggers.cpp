@@ -17,7 +17,8 @@
 // PlayerController) -> Pawn -> Weapon -> the weapon's class, looked up by name up its superclass chain (most derived
 // first) in kWeapons below. Off when: no pawn (menus, loading, spectating), the pawn is dead, the game is paused
 // (WorldInfo.Pauser), a cutscene runs (PlayerController.bCinematicMode), the front end is open. The Lancer's chainsaw
-// (GearPawn.bDoingMeleeAttack while holding a Lancer) gets its own rumble on both triggers.
+// (holding a Lancer and GearPawn.bDoingMeleeAttack or, 0.7.0 as Gears 2 / Judgment, the Lancer's bStartedRipping) gets
+// its own rumble on both triggers.
 // A player's effect is sent when it changes, plus once a second (the runtime drops a repeat without a write - that is
 // how a pad that reconnected or joined that player gets it).
 //
@@ -126,8 +127,8 @@ struct Props {
   uint32_t engine = 0, player = 0, localPlayer = 0, controller = 0, playerController = 0, pawn = 0, actor = 0,
            worldInfo = 0, gearPawn = 0, lancer = 0;
   int gamePlayers = -1, actorOfPlayer = -1, controllerId = -1, pawnOfController = -1, weapon = -1, health = -1,
-      worldInfoOfActor = -1, pauser = -1, cinematic = -1, meleeing = -1;
-  uint32_t cinematicMask = 0, meleeingMask = 0;
+      worldInfoOfActor = -1, pauser = -1, cinematic = -1, meleeing = -1, ripping = -1;
+  uint32_t cinematicMask = 0, meleeingMask = 0, rippingMask = 0;
   uint32_t cursor = 0, passes = 0;
   bool done = false;
 
@@ -173,10 +174,15 @@ struct Props {
     meleeing = obj::PropertyOffset(gearPawn, "bDoingMeleeAttack");
     meleeingMask = obj::BoolMask(gearPawn, "bDoingMeleeAttack");
     if (meleeingMask & (meleeingMask - 1)) { REXLOG_WARN("adaptive triggers: {} mask 0x{:X} is not one bit - layout? ignored", "meleeingMask", meleeingMask); meleeingMask = 0; }   // review r19 (Judgment's check, all four games)
+    // 0.7.0 (review A T3, parity with Gears 2 / Judgment): the chainsaw feel also while the Lancer is ripping
+    ripping = obj::PropertyOffset(lancer, "bStartedRipping");
+    rippingMask = obj::BoolMask(lancer, "bStartedRipping");
+    if (rippingMask & (rippingMask - 1)) { REXLOG_WARN("adaptive triggers: {} mask 0x{:X} is not one bit - layout? ignored", "rippingMask", rippingMask); rippingMask = 0; }
     REXLOG_INFO("adaptive triggers: GamePlayers +0x{:X}, Actor +0x{:X}, ControllerId +0x{:X}, Pawn +0x{:X}, Weapon +0x{:X}, "
-                "Health +0x{:X}, Pauser +0x{:X}, bCinematicMode +0x{:X}/{:08X}, bDoingMeleeAttack +0x{:X}/{:08X}",
+                "Health +0x{:X}, Pauser +0x{:X}, bCinematicMode +0x{:X}/{:08X}, bDoingMeleeAttack +0x{:X}/{:08X}, "
+                "bStartedRipping +0x{:X}/{:08X}",
                 gamePlayers, actorOfPlayer, controllerId, pawnOfController, weapon, health, pauser, cinematic,
-                cinematicMask, meleeing, meleeingMask);
+                cinematicMask, meleeing, meleeingMask, ripping, rippingMask);
     if (g_impulseOn) FindImpulse();
     if (g_weaponLogOn) ue3::WeaponLogFindProps("gow3", weaponLog, pawn, actor);
     done = true;
@@ -288,7 +294,9 @@ Seen Look(uint32_t localPlayer, bool frontEnd) {
   const uint32_t weapon = obj::Read32(pawn + uint32_t(g_p.weapon));
   if (!weapon) return s;
   s.weapon = weapon;
-  if (obj::IsA(weapon, g_p.lancer) && obj::IsA(pawn, g_p.gearPawn) && g_p.Flag(pawn, g_p.meleeing, g_p.meleeingMask))
+  if (g_p.lancer && obj::IsA(weapon, g_p.lancer) &&
+      ((g_p.gearPawn && obj::IsA(pawn, g_p.gearPawn) && g_p.Flag(pawn, g_p.meleeing, g_p.meleeingMask)) ||
+       g_p.Flag(weapon, g_p.ripping, g_p.rippingMask)))
     s.feel = kChainsaw;
   else if (const uint32_t cls = obj::ClassOf(weapon))
     s.feel = FeelOfClass(cls);
