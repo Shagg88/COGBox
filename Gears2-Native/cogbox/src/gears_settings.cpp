@@ -1617,7 +1617,7 @@ std::string wine_note(const Option& o, const Environment& env) {
                "the low ports for administrator programs. Joining others should work. A possible fix (not confirmed yet) is in "
                "the README (\"Hosting from Linux / Steam Deck\").";
     if (o.id == "FrameCap" && env.steam_deck)
-        return "Steam Deck: 60 is the recommended limit. 40, with the screen's refresh rate set to 40 Hz in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one.";
+        return "Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one.";
     return "";
 }
 
