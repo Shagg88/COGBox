@@ -1900,3 +1900,9 @@ That path is on another computer (a file:// link with a host name). Copy the pat
 COGBox on GitHub: releases, the source and the tickets. Opens in your web browser. = A COGBox a GitHubon: kiadások, a forráskód és a hibajegyek. A böngészőben nyílik meg.
 saving = mentés
 building = építés
+# 0.7.0 review B S10: option names that were never translated
+(no longer offered) = (már nem választható)
+Player 3 input = 3. játékos bemenete
+Player 4 input = 4. játékos bemenete
+Strong = Erős
+Subtle = Finom
