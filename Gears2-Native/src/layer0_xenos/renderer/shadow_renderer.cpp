@@ -5861,7 +5861,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (up_vp_tries_ == 1)  // what the first scene draw reads, so a miss can be worked out from one log
       for (uint32_t b = 0; b + 3 < 64; b += 4) {
         if (!(vsg.Reads(b) || vsg.Reads(b + 1) || vsg.Reads(b + 2) || vsg.Reads(b + 3))) continue;
-        const float* m = reinterpret_cast<const float*>(&r[kRegFloatConstVs + b * 4]);
+        float m[16];  // copied, not read through a float pointer into the uint32 file (Canary f52e71154: aliasing)
+        std::memcpy(m, &r[kRegFloatConstVs + b * 4], sizeof(m));
         REXLOG_INFO("gow2_upscaler: first scene draw c{}-c{}: {} {} {} {} | {} {} {} {} | {} {} {} {} | {} {} {} {}", b, b + 3,
                     m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]);
       }

@@ -515,8 +515,10 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
   rex::ui::Presenter* presenter() const override { return presenter_.get(); }
 
   void SetInterruptCallback(uint32_t callback, uint32_t user_data) override {
-    interrupt_callback_ = callback;
-    interrupt_callback_data_ = user_data;
+    // Canary 43b09570a (the finding): the vblank and ring threads read the callback while the title sets it. Both
+    // halves go in one 64-bit word, so a dispatch never pairs a new callback with the old user data (a D3D device
+    // pointer for the games); 0 stops the dispatches.
+    interrupt_target_.store(callback ? (uint64_t(user_data) << 32) | callback : 0, std::memory_order_release);
     REXLOG_INFO("gow2_gpu: SetInterruptCallback({:08X}, {:08X})", callback, user_data);
   }
   void InitializeRingBuffer(uint32_t ptr, uint32_t size_log2) override {
@@ -629,13 +631,15 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
                    "expected)", header, opcode);
   }
   void DispatchInterrupt(uint32_t source, uint32_t cpu) {
-    if (!interrupt_callback_) return;
+    const uint64_t target = interrupt_target_.load(std::memory_order_acquire);
+    const uint32_t callback = uint32_t(target), user_data = uint32_t(target >> 32);
+    if (!callback) return;
     auto* thread = rex::system::XThread::GetCurrentThread();
     if (!thread) return;
     if (cpu == 0xFFFFFFFF) cpu = 2;
     thread->SetActiveCpu(uint8_t(cpu));
-    uint64_t args[] = {source, interrupt_callback_data_};
-    dispatcher_->ExecuteInterrupt(thread->thread_state(), interrupt_callback_, args, 2);
+    uint64_t args[] = {source, user_data};
+    dispatcher_->ExecuteInterrupt(thread->thread_state(), callback, args, 2);
   }
 
   // ---- threads ----
@@ -730,7 +734,7 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
   std::atomic<bool> worker_running_{false}, vsync_running_{false};
   std::atomic<uint32_t> write_index_{0xBAADF00D}, counter_{0};
   uint32_t read_index_ = 0, ring_ptr_ = 0, ring_bytes_ = 0, read_ptr_writeback_ = 0;
-  uint32_t interrupt_callback_ = 0, interrupt_callback_data_ = 0;
+  std::atomic<uint64_t> interrupt_target_{0};  // user data << 32 | callback (SetInterruptCallback)
   uint64_t interrupts_ = 0, unexpected_ = 0, no_observer_ = 0;
   bool vsync_ = true;
 };
