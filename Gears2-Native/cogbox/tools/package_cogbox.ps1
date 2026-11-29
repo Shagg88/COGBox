@@ -436,7 +436,8 @@ public static class CogBoxPack {
 $pairs = @()
 if ($un -and $un.Length -ge 3) {
   $r = ('user' + ('1' * 40)).Substring(0, $un.Length)
-  foreach ($sep in '\', '/') { $pairs += ,@("$sep$un$sep", "$sep$r$sep") }
+  # review C (C8): mixed separators too (\name/ and /name\), and a path that ends at the name (followed by a 0 byte)
+  foreach ($s1 in '\', '/') { foreach ($s2 in '\', '/', "`0") { $pairs += ,@("$s1$un$s2", "$s1$r$s2") } }
 }
 elseif ($un) {
   $r = ('u' * $un.Length)
@@ -456,6 +457,21 @@ if ($pairs.Count) {
   # the check: the name must be gone from every file in the package
   $left = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object { $_.Name -notmatch $slPattern } | Where-Object { $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($_.FullName)); $u = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($_.FullName)); @($pairs | Where-Object { $t -match [regex]::Escape($_[0]) -or $u -match [regex]::Escape($_[0]) }).Count -or $t -match [regex]::Escape($env:COMPUTERNAME) -or $u -match [regex]::Escape($env:COMPUTERNAME) })   # -match ignores case; both names in both encodings
   if ($left.Count) { $left | ForEach-Object { Write-Host "PROBLEM: the user or PC name is still in $($_.FullName)" }; Write-Host 'RESULT: FAIL'; exit 1 }
+  # review C (C8): the name on its own (4+ letters), anywhere: a FAIL in our own programs (the ports, the launcher, the
+  # runtime - built here, so any copy is ours), a NOTE with its surroundings in other files (a vendor DLL can hold the
+  # same letters by chance). Both encodings, any case.
+  if ($un -and $un.Length -ge 4) {
+    $own = '^(CogBox|gow[123j]|rexruntime|rexgpu[-\w]*)\.(exe|dll)$'; $bareFail = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' -and $_.Name -notmatch $slPattern })) {
+      $by = [IO.File]::ReadAllBytes($f.FullName)
+      foreach ($tx in @([Text.Encoding]::ASCII.GetString($by), [Text.Encoding]::Unicode.GetString($by))) {
+        $m = [regex]::Match($tx, [regex]::Escape($un), 'IgnoreCase')
+        if ($m.Success) {
+          $a = [Math]::Max(0, $m.Index - 24); $ctx = ($tx.Substring($a, [Math]::Min(56, $tx.Length - $a)) -replace '[^\x20-\x7E]', '.') -replace [regex]::Escape($un), '<name>'
+          if ($f.Name -match $own) { $bareFail += $f.Name; Write-Host "PROBLEM: the user name on its own in $($f.Name): '$ctx'" } else { Write-Host "  NOTE: the user name's letters in $($f.Name) (vendor file, not changed): '$ctx'" }
+          break } } }
+    if ($bareFail.Count) { Write-Host 'RESULT: FAIL'; exit 1 }
+  }
   Write-Host '  check: no user name or PC name left in any file of the package'
 }
 

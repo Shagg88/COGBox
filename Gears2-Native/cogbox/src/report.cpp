@@ -455,6 +455,72 @@ static void blank_binary(std::string &data)
     }
 }
 
+// review C (C6, 0.7.0): a crash .txt lists raw memory near the registers (#505) as rows of hex bytes
+// ("    0x<address>  4A 6F ..."), which the text masks can't see. Each block of consecutive rows is decoded, the user
+// and PC names (blank_binary) and the gamertags are blanked in it as 8-bit and UTF-16 text, any case, and it is
+// written back as hex in the same layout.
+static void scrub_hex_rows(std::string &t, const std::vector<std::string> &names)
+{
+    auto hexv = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    struct Row { size_t at, len; std::vector<size_t> pos; };   // pos: where each byte's two hex digits are in t
+    auto parse = [&](size_t at, size_t end, Row &r) {
+        size_t i = at;
+        if (end - i < 8 || t.compare(i, 6, "    0x") != 0) return false;
+        i += 6;
+        size_t a = i;
+        while (i < end && hexv(t[i]) >= 0) i++;
+        if (i == a || i >= end || t[i] != ' ') return false;
+        r.at = at; r.len = end - at; r.pos.clear();
+        auto byte_at = [&](size_t k) { return (hexv(t[k]) >= 0 && hexv(t[k + 1]) >= 0) || (t[k] == '?' && t[k + 1] == '?'); };
+        while (i + 3 <= end && t[i] == ' ' && t[i + 1] != ' ') {
+            if (!byte_at(i + 1)) return false;
+            r.pos.push_back(i + 1);   // "??" = a byte the game could not read (kept as it is)
+            i += 3;
+        }
+        // a row may be followed by two spaces (address, then the bytes)
+        if (r.pos.empty() && i + 4 <= end && t[i] == ' ' && t[i + 1] == ' ') {
+            i += 1;
+            while (i + 3 <= end && t[i] == ' ' && byte_at(i + 1)) { r.pos.push_back(i + 1); i += 3; }
+        }
+        while (i < end && (t[i] == '\r' || t[i] == ' ')) i++;
+        return !r.pos.empty() && r.pos.size() <= 16 && i == end;
+    };
+    std::vector<Row> block;
+    auto flush = [&]() {
+        if (block.empty()) return;
+        std::string bytes;
+        for (const Row &r : block) for (size_t p : r.pos) bytes += t[p] == '?' ? '\0' : (char)(hexv(t[p]) * 16 + hexv(t[p + 1]));
+        const std::string before = bytes;
+        blank_binary(bytes);
+        for (const std::string &n : names) {
+            if (n.size() < 3 || generic_name(n)) continue;
+            blank_pattern(bytes, n, 1);
+            std::string w;
+            for (char c : n) { w += c; w += '\0'; }
+            blank_pattern(bytes, w, 2);
+        }
+        if (bytes != before) {
+            size_t k = 0;
+            for (const Row &r : block)
+                for (size_t p : r.pos) {
+                    const unsigned char b = (unsigned char)bytes[k++];
+                    if (t[p] == '?') continue;
+                    t[p] = "0123456789ABCDEF"[b >> 4];
+                    t[p + 1] = "0123456789ABCDEF"[b & 15];
+                }
+        }
+        block.clear();
+    };
+    for (size_t at = 0; at < t.size();) {
+        size_t end = t.find('\n', at);
+        if (end == std::string::npos) end = t.size();
+        Row r;
+        if (parse(at, end, r)) block.push_back(r); else flush();
+        at = end + 1;
+    }
+    flush();
+}
+
 // ---- the zip ------------------------------------------------------------------------------------------------
 static bool read_whole(const std::string &path, std::string &out, size_t limit, bool trim)
 {
@@ -490,6 +556,7 @@ bool report_write(const std::vector<ReportFile> &files, const std::string &syste
 {
     // Shagg 23 Nov (docs/logging.md): the bug-report zip also takes the profiles' gamertags out of the text files
     auto masked = [&](std::string t) {
+        scrub_hex_rows(t, names);   // review C (C6): the crash report's memory rows first, while they are still bytes
         t = report_anonymise(t);
         for (const std::string &n : names)
             if (n.size() >= 3 && !generic_name(n)) replace_word_ci(t, n, "<gamertag>");

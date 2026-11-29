@@ -485,6 +485,30 @@ int AskLauncher(const wchar_t* name, DWORD tid) {
 // memory, written into the report itself - a guest pointer (a 32-bit value) is also tried against each register that
 // looks like the guest memory base (a 4 GB-aligned value above 4 GB). No allocation, syscalls only.
 uint8_t g_mem_bytes[256];
+bool g_mem_ok[256];  // review C (C12): which bytes could be read (a window may cross into an unreadable page)
+// review C (C6): the Windows user and PC names, read at install (no allocation in the crash path), blanked in every
+// window as 8-bit and UTF-16 text, ASCII letters in any case - a crash .txt a player attaches by hand never shows them
+// (the launcher's bug-report zip also re-scrubs these rows, gamertags included).
+wchar_t g_private_names[2][64];
+void BlankPrivate(uint8_t* b, size_t n) {
+  auto low = [](unsigned c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; };
+  for (const auto& w : g_private_names) {
+    size_t len = 0;
+    while (len < 63 && w[len]) ++len;
+    if (len < 3) continue;
+    for (int unit = 1; unit <= 2; ++unit)
+      for (size_t i = 0; i + len * unit <= n; ++i) {
+        size_t j = 0;
+        for (; j < len; ++j) {
+          const unsigned c = w[j];
+          const unsigned lo = b[i + j * unit], hi = unit == 2 ? b[i + j * unit + 1] : 0;
+          if (unit == 1 ? (c > 0x7F || low(lo) != low(c)) : (low(lo | (hi << 8)) != low(c))) break;
+        }
+        if (j == len)
+          for (j = 0; j < len; ++j) { b[i + j * unit] = 'x'; if (unit == 2) b[i + j * unit + 1] = 0; }
+      }
+  }
+}
 void PutByteHex(uint8_t b) {
   char s[3] = {"0123456789ABCDEF"[b >> 4], "0123456789ABCDEF"[b & 15], 0};
   Put(s);
@@ -494,26 +518,41 @@ bool DumpAround(DWORD64 host, const char* what, DWORD64* done, int* n_done) {
   const DWORD64 start = (host & ~DWORD64(15)) - 64;
   for (int i = 0; i < *n_done; ++i)
     if (start + 256 > done[i] && start < done[i] + 256) return false;  // overlaps a window already written
-  MEMORY_BASIC_INFORMATION mi{};
-  if (!VirtualQuery(reinterpret_cast<const void*>(start), &mi, sizeof(mi)) || mi.State != MEM_COMMIT ||
-      (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
-    return false;
-  SIZE_T got = 0;
-  ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(start), g_mem_bytes, sizeof(g_mem_bytes), &got);
-  if (!got) return false;
+  // review C (C12): page by page - the pointer's own page must be readable; a neighbouring page that is not (a
+  // page-aligned allocation with a free page before it, the end of a mapping) only blanks its part of the window
+  SIZE_T got_any = 0;
+  bool host_ok = false;
+  for (DWORD64 at = start; at < start + 256;) {
+    const DWORD64 page_end = (at | 0xFFF) + 1, end = page_end < start + 256 ? page_end : start + 256;
+    MEMORY_BASIC_INFORMATION mi{};
+    SIZE_T got = 0;
+    const bool readable = VirtualQuery(reinterpret_cast<const void*>(at), &mi, sizeof(mi)) && mi.State == MEM_COMMIT &&
+                          !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+    if (readable)
+      ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(at), g_mem_bytes + (at - start), SIZE_T(end - at), &got);
+    for (DWORD64 k = at; k < end; ++k) g_mem_ok[k - start] = readable && k - at < got;
+    if (readable && got && host >= at && host < end) host_ok = true;
+    got_any += got;
+    at = end;
+  }
+  if (!host_ok || !got_any) return false;
+  BlankPrivate(g_mem_bytes, sizeof(g_mem_bytes));
   done[(*n_done)++] = start;
   Put("  ");
   Put(what);
   Put(" -> ");
   PutHex(host);
   Put(":\n");
-  for (SIZE_T o = 0; o < got; o += 16) {
+  for (SIZE_T o = 0; o < sizeof(g_mem_bytes); o += 16) {
+    bool row_any = false;
+    for (SIZE_T k = o; k < o + 16; ++k) row_any |= g_mem_ok[k];
+    if (!row_any) continue;
     Put("    ");
     PutHex(start + o);
     Put(" ");
-    for (SIZE_T k = o; k < o + 16 && k < got; ++k) {
+    for (SIZE_T k = o; k < o + 16; ++k) {
       Put(" ");
-      PutByteHex(g_mem_bytes[k]);
+      if (g_mem_ok[k]) PutByteHex(g_mem_bytes[k]); else Put("??");
     }
     Put("\n");
   }
@@ -906,6 +945,9 @@ void XenosInstallCrashHandler() {
   g_guarantee_bytes = kb > 0 && kb <= 1024 ? kb * 1024 : 0;
   ApplyStackGuarantee();  // this thread; later ones get it from the TLS callback
 
+  // review C (C6): the names to blank in the memory rows, read now (the crash path does no allocation)
+  GetEnvironmentVariableW(L"USERNAME", g_private_names[0], 64);
+  GetEnvironmentVariableW(L"COMPUTERNAME", g_private_names[1], 64);
   SetUnhandledExceptionFilter(OnCrash);
   _set_invalid_parameter_handler(OnInvalidParameter);  // P0-2
   _set_purecall_handler(OnPureCall);

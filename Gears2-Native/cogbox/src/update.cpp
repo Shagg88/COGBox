@@ -495,6 +495,19 @@ static bool journal_write(const std::wstring &dir, const std::string &text)
     return ok;
 }
 
+// review C (C11): a file the update ADDS has no .old-cogbox copy - its name goes into the journal ("added: <rel>") before
+// it is put in place, so a roll-back can move it aside too (as <name>.new-cogbox, removed by the next start's tidy).
+static void journal_add(const std::wstring &dir, const std::string &rel)
+{
+    HANDLE h = CreateFileW(journal_path(dir).c_str(), FILE_APPEND_DATA, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    const std::string line = "added: " + rel + "\r\n";
+    DWORD wrote = 0;
+    WriteFile(h, line.data(), (DWORD)line.size(), &wrote, NULL);
+    FlushFileBuffers(h);
+    CloseHandle(h);
+}
+
 // The player's own things are never touched by an update, even if an archive held them by mistake (cleanup049: the
 // list is update_logic.cpp update_protected_path, so test/upgrade_cleanup_test.cpp checks it on Linux).
 static bool protected_path(const std::string &rel) { return update_protected_path(rel); }
@@ -628,6 +641,7 @@ static bool unpack(const std::wstring &archive, const std::string &ext)
             error = "Couldn't replace " + rel + " (is a game still running?).";
             break;
         }
+        if (!had) journal_add(g_exe_dir, rel);   // review C (C11): before the new file appears
         done.push_back({target, had, rel});   // from here on the undo puts the old one back (review 2)
         if (!MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(fresh.c_str());
@@ -643,6 +657,8 @@ static bool unpack(const std::wstring &archive, const std::string &ext)
         }
         journal_write(g_exe_dir, "A COGBox update failed and some replaced files could not be put back. The files it replaced "
                                  "are kept as <name>.old-cogbox. Download COGBox from its page and unpack it over this folder.\r\n");
+        for (const Done &d : done)   // review C (C11): the files it added stay listed for the next start's roll-back
+            if (!d.had_old && GetFileAttributesW(d.target.c_str()) != INVALID_FILE_ATTRIBUTES) journal_add(g_exe_dir, d.rel);
         return fail(error + " Some files couldn't be put back - COGBox keeps the old copies (*.old-cogbox). Download COGBox "
                     "from its page and unpack it over this folder.");
     }
@@ -874,11 +890,13 @@ static bool roll_back(const std::wstring &dir, int depth, bool *launcher_back)
         if (n.size() <= 11) continue;
         const std::wstring old = dir + L"\\" + n, orig = dir + L"\\" + n.substr(0, n.size() - 11);
         bool back = MoveFileExW(old.c_str(), orig.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-        if (!back && _wcsicmp(orig.c_str(), self.c_str()) == 0 &&
-            MoveFileExW(orig.c_str(), (orig + L".new-cogbox").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        // review C: not only CogBox.exe - every image this process has mapped (SDL3.dll beside it, an FFmpeg DLL) can be
+        // renamed but not replaced. Any such file moves aside as <name>.new-cogbox; the launcher then restarts.
+        const bool mapped = _wcsicmp(orig.c_str(), self.c_str()) == 0 || GetModuleHandleW(orig.c_str()) != NULL;
+        if (!back && mapped && MoveFileExW(orig.c_str(), (orig + L".new-cogbox").c_str(), MOVEFILE_REPLACE_EXISTING)) {
             back = MoveFileExW(old.c_str(), orig.c_str(), 0) != 0;
             if (back) *launcher_back = true;
-            else MoveFileExW((orig + L".new-cogbox").c_str(), orig.c_str(), 0);   // keep a launcher in place
+            else MoveFileExW((orig + L".new-cogbox").c_str(), orig.c_str(), 0);   // keep the file in place
         }
         ulog("  roll-back: %s %s", utf8(orig).c_str(), back ? "is the earlier release's again" : "could NOT be put back");
         if (!back) all = false;
@@ -893,6 +911,33 @@ static bool roll_back(const std::wstring &dir, int depth, bool *launcher_back)
     } while (FindNextFileW(f, &fd));
     FindClose(f);
     return all;
+}
+
+// review C (C11): the files the cut-off update added (journal "added: " lines) move aside as <name>.new-cogbox
+static void roll_back_added(const std::wstring &dir)
+{
+    HANDLE f = CreateFileW(journal_path(dir).c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    std::string text(1 << 20, '\0');
+    DWORD got = 0;
+    const bool read = ReadFile(f, &text[0], (DWORD)text.size(), &got, NULL) != 0;
+    CloseHandle(f);
+    if (!read) return;
+    text.resize(got);
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.compare(0, 7, "added: ") != 0) continue;
+        const std::string rel = line.substr(7);
+        if (rel.empty() || rel.find("..") != std::string::npos || rel.find(':') != std::string::npos || rel[0] == '\\') continue;
+        const std::wstring file = dir + L"\\" + wide(rel);
+        if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        const bool moved = MoveFileExW(file.c_str(), (file + L".new-cogbox").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        ulog("  roll-back: %s (added by the update) %s", rel.c_str(), moved ? "moved aside" : "could NOT be moved aside");
+    }
 }
 
 int update_tidy()
@@ -910,9 +955,15 @@ int update_tidy()
             // 0.7.0 (review A S10): put the release that was here before back, and check it is whole
             ulog("  putting back the release that was here before the update");
             bool launcher_back = false;
-            if (roll_back(dir, 0, &launcher_back) && release_whole(dir)) {
+            // review C: every file the update replaced is back = the folder is as it was before the update. The SHA256SUMS
+            // check is only logged: a release that was not whole BEFORE the update (a Custom DLSS file, an antivirus
+            // quarantine) must not turn a complete roll-back into "Play off".
+            if (roll_back(dir, 0, &launcher_back)) {
+                roll_back_added(dir);
+                const bool whole = release_whole(dir);
                 DeleteFileW(journal_path(dir).c_str());
-                ulog("  the earlier release is whole again%s", launcher_back ? " - COGBox restarts as that version" : "");
+                ulog("  the earlier release is back%s%s", whole ? " and whole" : " (it differs from its SHA256SUMS.txt as before the update)",
+                     launcher_back ? " - COGBox restarts as that version" : "");
                 result = launcher_back ? 4 : 3;
             } else {
                 g_tidy_keep_old = true;
@@ -934,6 +985,12 @@ bool update_restart()
     si.cb = sizeof si;
     PROCESS_INFORMATION pi;
     std::wstring cmd = L"\"" + exe + L"\"";
+    // review C (C10): keep the arguments (a front end that started COGBox with --play waits for it, GitHub #374)
+    if (const wchar_t *line = GetCommandLineW()) {
+        const wchar_t *p = line;
+        if (*p == L'"') { p++; while (*p && *p != L'"') p++; if (*p) p++; } else { while (*p && *p != L' ' && *p != L'\t') p++; }
+        if (*p) cmd += p;
+    }
     if (!CreateProcessW(exe.c_str(), &cmd[0], NULL, NULL, FALSE, 0, NULL, dir.c_str(), &si, &pi)) return false;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

@@ -120,6 +120,9 @@ static bool WriteWholeFile(const std::filesystem::path& path, const void* data, 
     ec.clear();
     std::filesystem::rename(staging, path, ec);
     if (!ec) break;
+    // review C: only a file held by someone else is worth waiting for (Windows: 5 access denied, 32 sharing violation)
+    if (!(ec.value() == 5 || ec.value() == 32 || ec == std::errc::permission_denied ||
+          ec == std::errc::device_or_resource_busy)) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
   if (ec) {
@@ -889,7 +892,8 @@ int AddVoiceLanguage(const std::filesystem::path& game, std::map<std::string, st
   std::map<fs::path, std::map<std::string, fs::path>> byDir;
   for (auto it = fs::recursive_directory_iterator(game, fs::directory_options::skip_permission_denied, ec);
        !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-    if (!it->is_regular_file(ec)) continue;
+    std::error_code fec;   // review C: its own code - an error here must not end the folder walk (the loop tests ec)
+    if (!it->is_regular_file(fec)) continue;
     std::string n = rex::path_to_utf8(it->path().filename());
     for (char& c : n) c = char(std::tolower(uint8_t(c)));
     if (n.size() > 12 && n.find("_loc_") != std::string::npos && n.ends_with(".xxx")) byDir[it->path().parent_path()][n] = it->path();

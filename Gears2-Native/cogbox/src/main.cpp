@@ -1002,16 +1002,20 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 "Judgment\\port, Gears1\\port ...). Some unzip tools flatten folders - KDE's Ark does.\n\nUnzip the release again keeping its "
                 "folders: Windows' Extract All, 7-Zip, or 'unzip' on Linux.", { "OK" });
     }
-    stale_cleanup_startup(a, a.ini.get("Notices", "WhatsNewSeen"));   // 0.4.8: old program files of an earlier release
-    upgrade_cleanup_startup(a, a.ini.get("Notices", "WhatsNewSeen"));   // cleanup049: settings.ini + shader caches of an earlier release
-    startup_notices(a);   // 0.2.0: the language prompt, then the title-update notice
+    // 0.7.0 (review A S10): an unfinished update is rolled back to the release that was here before; when that cannot be
+    // done, Play stays off until the release is unpacked again. Review C: BEFORE the old-files / upgrade clean-ups and the
+    // "what's new" notice - in a half-updated folder they ran with the NEW release's SHA256SUMS.txt (moving the earlier
+    // release's own program files away, so the roll-back could never be whole) and marked the new version done.
+    const int tidied = update_tidy();
+    if (tidied == 4) { if (update_restart()) a.quit = true; else a.updateBroken = true; }   // restart failed: mixed launcher
+    if (tidied == 2) a.updateBroken = true;
+    if (tidied != 2 && !a.quit) {
+        stale_cleanup_startup(a, a.ini.get("Notices", "WhatsNewSeen"));   // 0.4.8: old program files of an earlier release
+        upgrade_cleanup_startup(a, a.ini.get("Notices", "WhatsNewSeen"));   // cleanup049: settings.ini + shader caches of an earlier release
+    }
+    if (!a.quit) startup_notices(a);   // 0.2.0: the language prompt, then the title-update notice
     if (getenv("COGBOX_GETART")) art_download_start();   // test switch
     // 0.2.0: started from a game's desktop shortcut - play it straight away when it's ready, else show its box
-    // 0.7.0 (review A S10): before anything can start a game (--play below) - an unfinished update is rolled back to
-    // the release that was here before; when that cannot be done, Play stays off until the release is unpacked again
-    const int tidied = update_tidy();
-    if (tidied == 4 && update_restart()) a.quit = true;   // the running launcher was the new one: the earlier one starts
-    if (tidied == 2) a.updateBroken = true;
     if (!g_playArg.empty() && !a.quit) {
         for (int g = 0; g < G_ALL; g++) {
             if (g_playArg != game_def(g).key) continue;

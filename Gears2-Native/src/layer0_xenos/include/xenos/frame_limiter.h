@@ -44,7 +44,11 @@ class FrameLimiter {
     // 0.7.0 present-paced mode (reviewer A's model: 0 repeats / 0 drops): with the cap at the screen's rate, the next
     // frame starts when the screen has taken the last one (the presenter's count moved) - the timer is only the upper
     // bound (1.5 periods), so a minimized window or a stalled present never holds the game.
-    if (exact_hz > 0.0 && fps >= exact_hz - 0.6 && REXCVAR_GET(gow2_frame_present_paced)) return WaitForPresent(fps);
+    // review C: only at the screen's own rate (not 2x it: that would cap 120 to 60) and only while a presenter counts
+    // (no presenter = count 0 = no wait at all = no cap)
+    if (exact_hz > 0.0 && fps > exact_hz - 0.6 && fps < exact_hz + 0.6 && REXCVAR_GET(gow2_frame_present_paced) &&
+        XenosHostPresentedCount() != 0)
+      return WaitForPresent(fps);
     const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / fps));
     auto now = clock::now();
     if (fps != fps_ || next_.time_since_epoch().count() == 0 || now - next_ > period) next_ = now;  // first / changed / late
@@ -88,13 +92,13 @@ class FrameLimiter {
     const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / fps));
     const auto start = clock::now();
     const auto limit = start + period + period / 2;
+    // review C: a lower bound too - with vsync off (or a repaint that presents again) the count moves at once and the
+    // game would run uncapped; never start a frame sooner than 0.9 period after the last release
+    const auto floor = next_.time_since_epoch().count() ? next_ - period / 10 : start;
     double waited_ms = 0.0;
     if (presented_seen_ != 0) {
-      while (XenosHostPresentedCount() == presented_seen_) {
-        const auto now = clock::now();
-        if (now >= limit) break;
+      for (auto now = start; now < limit && (XenosHostPresentedCount() == presented_seen_ || now < floor); now = clock::now())
         SleepFor((std::min)(clock::duration(limit - now), clock::duration(std::chrono::microseconds(250))));
-      }
       waited_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
     }
     presented_seen_ = XenosHostPresentedCount();
