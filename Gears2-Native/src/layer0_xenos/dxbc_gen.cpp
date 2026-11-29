@@ -164,7 +164,7 @@ constexpr uint32_t kTexAffineBase = 48, kTexAffineVec = xenos::hlsl::kTexPostAff
 // Bits of float constants used as immediates.
 constexpr uint32_t kOneBits = 0x3F800000u;
 constexpr uint32_t kFltMaxBits = 0x7F7FFFFFu;
-std::atomic<uint64_t> g_rule_hits[3];  // patch 0087 (CanaryRuleHits)
+std::atomic<uint64_t> g_rule_hits[4];  // patch 0087 (CanaryRuleHits); [3] 0.7.0 getBCF census
 
 struct Gen {
   Gen(const Program& program, const hlsl::HlslOptions& options, bool final_pass)
@@ -2163,6 +2163,7 @@ struct Gen {
         break;
       case FetchOpcode::kGetTextureBorderColorFrac:
         Simplify("tex_border_color_frac", "getBCF returns 0 (not implemented)");
+        rule_bits |= 8u;  // 0.7.0 census: does any Gears shader use getBCF (Xenia Edge 36bc52f00 computes it exactly)
         zero_result();
         break;
       default:
@@ -4193,6 +4194,7 @@ DxbcTranslation TranslateToDxbc(const Program& program, const hlsl::HlslOptions&
   if (g.rule_bits & 1u) g_rule_hits[0].fetch_add(1, std::memory_order_relaxed);  // patch 0087
   if (g.rule_bits & 2u) g_rule_hits[1].fetch_add(1, std::memory_order_relaxed);
   if (g.rule_bits & 4u) g_rule_hits[2].fetch_add(1, std::memory_order_relaxed);
+  if (g.rule_bits & 8u) g_rule_hits[3].fetch_add(1, std::memory_order_relaxed);
   return out;
 }
 
@@ -4201,6 +4203,7 @@ RuleHits CanaryRuleHits() {
   h.tfetch1d_xy = g_rule_hits[0].load(std::memory_order_relaxed);
   h.mulsc_round_toward_zero = g_rule_hits[1].load(std::memory_order_relaxed);
   h.memexport_f16_nan_zero = g_rule_hits[2].load(std::memory_order_relaxed);
+  h.getbcf_shaders = g_rule_hits[3].load(std::memory_order_relaxed);
   return h;
 }
 

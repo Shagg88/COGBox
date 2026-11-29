@@ -54,6 +54,7 @@ std::vector<uint8_t> ObjectIdPixelShader();
 // Patch 0087: how many shaders (final translations, all threads, since start) each newer Canary rule changed.
 struct RuleHits {
   uint64_t tfetch1d_xy = 0, mulsc_round_toward_zero = 0, memexport_f16_nan_zero = 0;
+  uint64_t getbcf_shaders = 0;  // 0.7.0 census: shaders that use getBCF (it returns 0 here)
 };
 RuleHits CanaryRuleHits();
 

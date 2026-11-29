@@ -15174,9 +15174,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: DXBC back end: {} shaders made as DXBC so far ({:.1f} ms translating in all), {} left "
                   "to the HLSL path | {} draws in these frames paired DXBC with DXIL, {} drawn with a DXIL twin of the vertex "
                   "shader | newer Canary rules (patch 0087), shaders translated this run (not read from the DXBC store) changed: tfetch1D XY {}, mulsc toward zero {}, float16 "
-                  "export NaN {}",
+                  "export NaN {} | getBCF (returns 0) in {} shaders",
                   cs.dxbc, cs.translate_ms, cs.dxbc_fallbacks, stats_.dxbc_mixed, stats_.dxil_twins, rh.tfetch1d_xy,
-                  rh.mulsc_round_toward_zero, rh.memexport_f16_nan_zero);
+                  rh.mulsc_round_toward_zero, rh.memexport_f16_nan_zero, rh.getbcf_shaders);
     }
     if (stats_.pipeline_waits) {  // job 037 (this summary's frames)
       REXLOG_INFO("gow2_renderer: pipeline waits (budget {} ms/frame): {} in these frames, {:.1f} ms in total",
