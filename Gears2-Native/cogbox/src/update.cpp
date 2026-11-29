@@ -854,6 +854,47 @@ static void tidy(const std::wstring &dir, int depth)
     }
 }
 
+// 0.7.0 (review A S10): an update that was cut off (power, a killed launcher) leaves some new files and some old ones;
+// the release that was here before is <name>.old-cogbox for every file it replaced. Each copy goes back over its file;
+// the running CogBox.exe can be renamed but not replaced, so it moves aside as CogBox.exe.new-cogbox first (removed at
+// the next start) and the caller restarts COGBox. Same folders as tidy. False when any copy could not be put back.
+static bool roll_back(const std::wstring &dir, int depth, bool *launcher_back)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW((dir + L"\\*.old-cogbox").c_str(), &fd);
+    bool all = true;
+    std::vector<std::wstring> olds;
+    if (f != INVALID_HANDLE_VALUE) {
+        do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) olds.push_back(fd.cFileName); } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    std::wstring self(32768, L'\0');
+    self.resize(GetModuleFileNameW(NULL, &self[0], (DWORD)self.size()));
+    for (const std::wstring &n : olds) {
+        if (n.size() <= 11) continue;
+        const std::wstring old = dir + L"\\" + n, orig = dir + L"\\" + n.substr(0, n.size() - 11);
+        bool back = MoveFileExW(old.c_str(), orig.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        if (!back && _wcsicmp(orig.c_str(), self.c_str()) == 0 &&
+            MoveFileExW(orig.c_str(), (orig + L".new-cogbox").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            back = MoveFileExW(old.c_str(), orig.c_str(), 0) != 0;
+            if (back) *launcher_back = true;
+            else MoveFileExW((orig + L".new-cogbox").c_str(), orig.c_str(), 0);   // keep a launcher in place
+        }
+        ulog("  roll-back: %s %s", utf8(orig).c_str(), back ? "is the earlier release's again" : "could NOT be put back");
+        if (!back) all = false;
+    }
+    f = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (f == INVALID_HANDLE_VALUE) return all;
+    do {
+        const std::wstring n = fd.cFileName;
+        if (n == L"." || n == L".." || !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        if (depth < 3 && n != L"game" && n != L"user" && n != L"logs" && n != L"shadercache" && _wcsicmp(n.c_str(), L"_old-files") != 0)
+            if (!roll_back(dir + L"\\" + n, depth + 1, launcher_back)) all = false;
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+    return all;
+}
+
 int update_tidy()
 {
     const std::wstring dir = exe_dir_here();
@@ -866,8 +907,17 @@ int update_tidy()
             ulog("  every program file matches this folder's SHA256SUMS.txt - the release is whole; the kept copies go");
             result = 1;
         } else {
-            g_tidy_keep_old = true;
-            result = 2;
+            // 0.7.0 (review A S10): put the release that was here before back, and check it is whole
+            ulog("  putting back the release that was here before the update");
+            bool launcher_back = false;
+            if (roll_back(dir, 0, &launcher_back) && release_whole(dir)) {
+                DeleteFileW(journal_path(dir).c_str());
+                ulog("  the earlier release is whole again%s", launcher_back ? " - COGBox restarts as that version" : "");
+                result = launcher_back ? 4 : 3;
+            } else {
+                g_tidy_keep_old = true;
+                result = 2;
+            }
         }
         save_log();
     }

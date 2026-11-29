@@ -1007,7 +1007,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     startup_notices(a);   // 0.2.0: the language prompt, then the title-update notice
     if (getenv("COGBOX_GETART")) art_download_start();   // test switch
     // 0.2.0: started from a game's desktop shortcut - play it straight away when it's ready, else show its box
-    if (!g_playArg.empty()) {
+    // 0.7.0 (review A S10): before anything can start a game (--play below) - an unfinished update is rolled back to
+    // the release that was here before; when that cannot be done, Play stays off until the release is unpacked again
+    const int tidied = update_tidy();
+    if (tidied == 4 && update_restart()) a.quit = true;   // the running launcher was the new one: the earlier one starts
+    if (tidied == 2) a.updateBroken = true;
+    if (!g_playArg.empty() && !a.quit) {
         for (int g = 0; g < G_ALL; g++) {
             if (g_playArg != game_def(g).key) continue;
             a.front = g; a.carPos = (float)std::max(0, library_slot(a, g));
@@ -1017,10 +1022,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         }
     }
     refresh_pads(a);
-    if (update_tidy() == 2)   // to-do list 25 Nov (P0): an update didn't finish
-        set_message(a, "An earlier COGBox update didn't finish. The files it replaced are kept (*.old-cogbox). Download COGBox "
-                       "from its page and unpack it over the COGBox folder.", true);
-    if (a.ini.geti("Updates", "Check", 1) && !getenv("COGBOX_SHOT")) {
+    if (tidied == 2)   // to-do list 25 Nov (P0): an update didn't finish
+        set_message(a, "An earlier COGBox update didn't finish and couldn't be undone. The files it replaced are kept "
+                       "(*.old-cogbox). Download COGBox from its page and unpack it over the COGBox folder.", true);
+    else if (tidied >= 3)
+        set_message(a, "An earlier COGBox update didn't finish - COGBox put the version you had before back.", false);
+    if (a.ini.geti("Updates", "Check", 1) && !getenv("COGBOX_SHOT") && !a.quit) {
         if (a.modal.open && a.modal.tag == "legal") g_updateAfterLegal = true;   // legal050: nothing goes out before Accept
         else start_updates(a);
     }

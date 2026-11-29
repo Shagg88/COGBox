@@ -25,6 +25,8 @@ int update_install_state(float *progress, std::string *error);
 // at start: removes what the last update left behind. to-do list 25 Nov (P0): returns 2 when an update didn't finish and the
 // release here isn't whole - the files it replaced (*.old-cogbox) are kept (those whose file is gone are put back) and
 // the player is told to unpack the release over the folder; 1 when such an update is found whole after all; else 0.
+// 0.7.0: before giving 2 it puts the earlier release back (every *.old-cogbox over its file): 3 = done and whole,
+// 4 = done and whole but the running CogBox.exe was the new one (the caller restarts COGBox, update_restart).
 int update_tidy();
 // starts COGBox again (the new one); the caller then quits
 bool update_restart();

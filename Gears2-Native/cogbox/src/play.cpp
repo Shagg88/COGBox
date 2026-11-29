@@ -345,6 +345,11 @@ static std::string prepared_key(App &a, int g)
 void play_start(App &a, int g, bool prepare)
 {
     if (a.run.proc) return;
+    if (a.updateBroken) {   // 0.7.0 (review A S10): a half-updated COGBox folder mixes two releases
+        set_message(a, "An earlier COGBox update didn't finish. Download COGBox from its page and unpack it over the COGBox "
+                       "folder, then start COGBox again.", true);
+        return;
+    }
     // 0.6.0: a Join's room code is for this one start only - taken now, so a start that stops early (port missing,
     // update, a question) doesn't leave it for the next ordinary Play, which would then join an old lobby
     const std::string joinCode = a.joinLobby[g];
