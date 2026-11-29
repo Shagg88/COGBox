@@ -3308,7 +3308,13 @@ class VulkanBackend final : public Backend {
     Pipeline& p = *pipelines_[current_pipeline_];
     if (!p.ready.load(std::memory_order_acquire) || p.failed.load() || !p.pipeline) return false;
     for (int g = 0; g < 4 && cb_reupload_; ++g) ReuploadConstants();
-    if (cb_reupload_) return false;  // (review) the ring keeps forcing submits: the draw is dropped, not drawn stale
+    if (cb_reupload_) {  // (review) the ring keeps forcing submits: the draw is dropped, not drawn stale
+      static uint64_t reupload_drops = 0;  // 0.7.0 review: counted and logged like DrawIndexedKeep's drop
+      if (++reupload_drops == 1 || reupload_drops % 1000 == 0)
+        REXLOG_WARN("gow2_renderer: Vulkan: a draw was skipped - its constants forced a submit four times ({} so far)",
+                    reupload_drops);
+      return false;
+    }
     // GitHub #202/#213/#131: no early-out for a draw without targets. The memory-export-only draws (the renderer binds
     // no targets for them, as on D3D12) were all skipped here, so their eA/eM writes never reached the guest mirror -
     // yet the end-of-frame export readback still copied the mirror's (stale / zero) bytes over guest memory. Judgment

@@ -286,6 +286,11 @@ Gears 3 and Judgment use the same runtime.
   `-Wall -Wextra`, with and without `-fno-char8_t`, Catch2 3.4), as root and as a normal user: 42 pass, the read-only
   case runs on Windows only (POSIX rename replaces a read-only file); MinGW syntax-checks the Windows paths. Apply it
   in the SDK root (`git apply`).
+- `sdk-patch130-pause-owner-start.diff` (0.7.0, GitHub #468, after 129): in split screen, while the game is paused, Start
+  reaches the game only from the player who paused (the game names the pausing controller through
+  `rex_input_set_game_paused`, looked up by name so an older runtime only lacks it). Before, a second player's Start
+  opened a second pause menu over the first and neither could be closed. Runtime 074 = 073 + 130. Apply it in the
+  SDK root (`git apply`).
 - `sdk-patch131-upstream-fixes.diff` (0.7.0, after 130; runtime 075 + the code generator; jobs b2399g / b2399k / b2399l / b2399m):
   three upstream fixes found in the 28 Nov sweep. Runtime: sprintf-family stack arguments 9+ read as the doubleword at
   r1+0x50 (was 8 bytes at +0x54, so every one came out wrong; Xenia Canary 5fce020fa); the RTL critical-section
@@ -296,4 +301,5 @@ Gears 3 and Judgment use the same runtime.
   was ALREADY in every build since 0.6.4 as patch 109; b2399g found that release-prep\sdk-fix060 never held patches
   109 / 110 / 111 - the shipped tool was built from a copy with them - and b2399k put them into the tree.) The code
   generator is built from the tree = 074 + 109 / 110 / 111 + this patch's system.cpp. One independent review. Apply it in
-  the SDK root (`git apply`) after 109 / 110 / 111.
+  the SDK root (`git apply`) after 109 / 110 / 111. Runtime 075 = 074 + 131 (the runtime half: format.h and
+  xboxkrnl_rtl.cpp).
