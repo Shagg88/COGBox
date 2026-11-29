@@ -1538,7 +1538,7 @@ Shadow detail = 阴影细节
 Full (original) = 完整（原版）
 Balanced = 平衡
 Performance = 性能
-Fewer small and distant shadows for a higher frame rate where shadows slow the game down (busy fights). Close and large shadows, characters and cutscenes keep theirs; the rest fade out with the game's own fade. Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows. = 在阴影拖慢游戏的场景（激烈战斗）中减少小型和远处的阴影以提高帧率。近处和大型阴影、角色和过场动画的阴影保持不变；其余阴影以游戏自身的淡出效果消失。平衡：游戏最小阴影尺寸的两倍。性能：三倍，并且阴影稍微柔和一些。
+Fewer small and distant shadows for a higher frame rate where shadows slow the game down (busy fights). Close and large shadows, characters and cutscenes keep theirs; the rest fade out with the game's own fade. Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows. Performance+: as Performance, and at most 12 to 20 object shadows drawn a frame (boma's Smart Shadow Cuts; in Gears 3 also its two other parts) - can lift the frame rate a lot in busy scenes, some objects lose their shadow. Experimental. = 在阴影拖慢游戏的场景（激烈战斗）中减少小型和远处的阴影以提高帧率。近处和大型阴影、角色和过场动画的阴影保持不变；其余阴影以游戏自身的淡出效果消失。平衡：游戏最小阴影尺寸的两倍。性能：三倍，并且阴影稍微柔和一些。 性能+：与性能相同，并且每帧最多绘制 12 到 20 个物体阴影（boma 的 Smart Shadow Cuts；在 Gears 3 中还包括它的另外两部分）- 在繁忙场景中可大幅提高帧率，部分物体会失去阴影。实验性。
 # 0.6.4: the Mods tab's lines ({1}, {2}, {3} are filled in: names and numbers)
 Left out by the game: {1} = 被游戏排除：{1}
 Texture pack: 1 texture = 纹理包：1 个纹理
@@ -2006,3 +2006,4 @@ How the screen is split for 2 players. Side by side suits ultrawide monitors and
 Keyboard & mouse = 键盘和鼠标
 nothing left = 已没有剩余
 What this player uses in split-screen: a controller, or the keyboard and mouse. Auto takes what nobody chose - keyboard and mouse first, then controllers in order - and shows what it will be (Player 1 on Auto gets the keyboard and mouse; pick a controller for Player 1 and the next Auto player gets them). A device can drive one player: choosing it again takes it from the earlier player. Your choice is kept if a controller is unplugged; plug it in again and it is used. = 此玩家在分屏中使用什么：手柄，或键盘和鼠标。自动会使用没人选的设备 - 先是键盘和鼠标，然后按顺序是手柄 - 并显示会是什么（自动的玩家 1 获得键盘和鼠标；为玩家 1 选择一个手柄，下一个自动玩家就会获得它们）。一个设备只能控制一名玩家：再次选择它会把它从之前的玩家那里拿走。拔掉手柄后你的选择会保留；重新插上后就会使用它。
+Performance+ = 性能+

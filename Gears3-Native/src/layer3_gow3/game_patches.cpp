@@ -226,6 +226,31 @@ bool Gow3ShadowCap(PPCRegister& r16, PPCRegister& r30) {   // at `addi r11,r16,1
   static const bool code_ok = ue3::ShadowCapSiteOk("gow3_shadow_cap", m, 0x827E2AF0u);
   return ue3::ShadowCapSkip("gow3_shadow_cap", cap, r16.u32, r30.u32, m, code_ok);
 }
+// 0.7.0 (to-do A.2b, the two parts of boma's Canary "Smart Shadow Cuts" for Gears 3 never ported; both OFF by default
+// until the warm A/B): (1) "skip pre-allocated shadow caching which blows up NVIDIA when upscaling" - Canary's disc
+// 0x827CACC4 `mr r21,r19` -> `li r21,1`. TU6 sub_827DCE78 has the same code one fixed offset later: `li r21,1; beq
+// 0x827DCF40` / loc_827DCF3C `mr r21,r19` / loc_827DCF40 (PC's generated code, 29 Nov); the hook at 0x827DCF44 (both
+// paths reach it, r21 untouched in between) sets r21 = 1, as Canary's patch makes it on every path. The `mr` is checked
+// once (0x7EB59B78) before the first use. (2) "OneFrameRenderLag = FALSE": Canary's disc 0x829A138C loads
+// GSystemSettings +0x6C into r3 = [SystemSettings] OneFrameThreadLag (the key name is in the exe) - set through the
+// game's own ini below (--gow3_one_frame_thread_lag=false), no code patch.
+REXCVAR_DEFINE_BOOL(gow3_shadow_cache_skip, false, "Gears3",
+                    "Test switch (Canary Smart Shadow Cuts part, boma): skip the pre-allocated shadow caching that "
+                    "Canary reports as very slow on NVIDIA when upscaling. Off = the game's own");
+REXCVAR_DEFINE_BOOL(gow3_one_frame_thread_lag, true, "Gears3",
+                    "The engine's OneFrameThreadLag ([SystemSettings]): the render thread may run one frame behind the "
+                    "game thread. false = Canary's Smart Shadow Cuts setting (less latency, less overlap). Test switch");
+void Gow3ShadowCacheSkip(PPCRegister& r21) {   // at 0x827DCF44 (after loc_827DCF40), sub_827DCE78
+  if (!REXCVAR_GET(gow3_shadow_cache_skip)) return;
+  static const bool code_ok = [] {
+    const uint8_t* p = rex::Runtime::instance()->virtual_membase() + 0x827DCF3Cu;
+    const uint32_t w = (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+    if (w != 0x7EB59B78u) REXLOG_WARN("gow3_shadow_cache_skip: 0x827DCF3C is {:08X}, not `mr r21,r19` - left off", w);
+    else REXLOG_INFO("gow3_shadow_cache_skip: on (r21 = 1 in sub_827DCE78)");
+    return w == 0x7EB59B78u;
+  }();
+  if (code_ok) r21.u64 = 1;
+}
 // GitHub #207 (gow3_manifest_tu6.toml): a voice callback whose object is already gone (no vtable) is not called
 bool Gow3VoiceCallbackGone(PPCRegister& r3) {
   const uint8_t* m = rex::Runtime::instance()->virtual_membase();
@@ -1102,6 +1127,7 @@ void Gow3AddBuiltInIniEdits() {
   if (REXCVAR_GET(cogbox_test_skip_movies)) add += "Xbox360-GearEngine.ini|FullScreenMovie|bForceNoMovies=True;";
   if (REXCVAR_GET(gow3_trilinear)) add += kGow3TrilinearEdits;
   if (REXCVAR_GET(gow3_fast_mip_fade)) add += kGow3FastMipFadeEdits;
+  if (!REXCVAR_GET(gow3_one_frame_thread_lag)) add += "Xbox360-GearEngine.ini|SystemSettings|OneFrameThreadLag=False;";  // 0.7.0
   if (add.empty()) return;
   const std::string user = REXCVAR_GET(ue3_ini_edits);
   rex::cvar::SetFlagByName("ue3_ini_edits", add + user);  // the player's own edits come last, so they win

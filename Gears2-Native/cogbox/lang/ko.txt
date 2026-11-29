@@ -1538,7 +1538,7 @@ Shadow detail = 그림자 디테일
 Full (original) = 전체(원본)
 Balanced = 균형
 Performance = 성능
-Fewer small and distant shadows for a higher frame rate where shadows slow the game down (busy fights). Close and large shadows, characters and cutscenes keep theirs; the rest fade out with the game's own fade. Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows. = 그림자 때문에 게임이 느려지는 곳(치열한 전투)에서 프레임 속도를 높이기 위해 작고 먼 그림자를 줄입니다. 가깝고 큰 그림자, 캐릭터와 컷신의 그림자는 그대로 유지되고, 나머지는 게임 자체의 페이드로 사라집니다. 균형: 게임 최소 그림자 크기의 2배. 성능: 3배, 그리고 그림자가 약간 더 부드러워집니다.
+Fewer small and distant shadows for a higher frame rate where shadows slow the game down (busy fights). Close and large shadows, characters and cutscenes keep theirs; the rest fade out with the game's own fade. Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows. Performance+: as Performance, and at most 12 to 20 object shadows drawn a frame (boma's Smart Shadow Cuts; in Gears 3 also its two other parts) - can lift the frame rate a lot in busy scenes, some objects lose their shadow. Experimental. = 그림자 때문에 게임이 느려지는 곳(치열한 전투)에서 프레임 속도를 높이기 위해 작고 먼 그림자를 줄입니다. 가깝고 큰 그림자, 캐릭터와 컷신의 그림자는 그대로 유지되고, 나머지는 게임 자체의 페이드로 사라집니다. 균형: 게임 최소 그림자 크기의 2배. 성능: 3배, 그리고 그림자가 약간 더 부드러워집니다. 성능+: 성능과 같으며, 프레임당 그리는 물체 그림자를 최대 12~20개로 제한 (boma의 Smart Shadow Cuts. Gears 3에서는 나머지 두 부분도) - 붐비는 장면에서 프레임 레이트가 크게 오를 수 있지만 일부 물체는 그림자가 사라집니다. 실험적.
 # 0.6.4: the Mods tab's lines ({1}, {2}, {3} are filled in: names and numbers)
 Left out by the game: {1} = 게임에서 제외됨: {1}
 Texture pack: 1 texture = 텍스처 팩: 텍스처 1개
@@ -2003,3 +2003,4 @@ How the screen is split for 2 players. Side by side suits ultrawide monitors and
 Keyboard & mouse = 키보드 & 마우스
 nothing left = 남은 것 없음
 What this player uses in split-screen: a controller, or the keyboard and mouse. Auto takes what nobody chose - keyboard and mouse first, then controllers in order - and shows what it will be (Player 1 on Auto gets the keyboard and mouse; pick a controller for Player 1 and the next Auto player gets them). A device can drive one player: choosing it again takes it from the earlier player. Your choice is kept if a controller is unplugged; plug it in again and it is used. = 이 플레이어가 화면 분할에서 쓰는 것: 컨트롤러, 또는 키보드와 마우스. 자동은 아무도 고르지 않은 것을 씁니다 - 먼저 키보드와 마우스, 그다음 컨트롤러를 순서대로 - 그리고 무엇이 될지 보여 줍니다 (자동인 플레이어 1은 키보드와 마우스를 받고, 플레이어 1에 컨트롤러를 고르면 다음 자동 플레이어가 받습니다). 장치 하나는 플레이어 한 명을 조작합니다: 다시 고르면 이전 플레이어에게서 빠집니다. 컨트롤러를 뽑아도 선택은 유지되며, 다시 꽂으면 그 컨트롤러를 씁니다.
+Performance+ = 성능+

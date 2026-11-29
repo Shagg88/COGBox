@@ -419,10 +419,16 @@ std::vector<Option> make_options(Game g) {
     // ([SystemSettings] MinShadowResolution / ShadowFadeResolution and the pre-shadow pair). A shadow's size comes from how
     // big its caster is on screen; below the minimum it isn't drawn and up to the fade size it fades in. Raising both
     // drops small and far shadows first, with the game's own fade - large and close ones (characters, cutscenes) stay.
-    add(choice("ShadowDetail", "Shadow detail", Tab::Graphics, PG, { "Full (original)", "Balanced", "Performance" }, 0,
+    // 0.7.0 (to-do A.2b): Performance+ adds boma's Canary "Smart Shadow Cuts", made our own way (game hooks): a cap on
+    // the shadows drawn a frame (Gears 2: 12 per view + the per-light value cap 400; Gears 3 / Judgment: 20 per-object
+    // shadows), and in Gears 3 the patch's two other parts (no pre-allocated shadow caching, OneFrameThreadLag off).
+    add(choice("ShadowDetail", "Shadow detail", Tab::Graphics, PG, { "Full (original)", "Balanced", "Performance", "Performance+" }, 0,
                "Fewer small and distant shadows for a higher frame rate where shadows slow the game down (busy fights). "
                "Close and large shadows, characters and cutscenes keep theirs; the rest fade out with the game's own fade. "
-               "Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows.", 362),
+               "Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows. "
+               "Performance+: as Performance, and at most 12 to 20 object shadows drawn a frame (boma's Smart Shadow Cuts; "
+               "in Gears 3 also its two other parts) - can lift the frame rate a lot in busy scenes, some objects lose their "
+               "shadow. Experimental.", 362),
         "shadowdetail");
     // Shagg 24 Nov 18:07 (a player: 900p Vulkan "rock solid" 60 with --gow3_patch_no_dynamic_shadows): no dynamic
     // (projected) shadows at all: [SystemSettings] DynamicShadows=False in Gears 2 / 3 / Judgment (job b2397d), plus
@@ -2600,12 +2606,22 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             ini.push_back(ei + "|SystemSettings|DynamicShadows=False");
             if (isG3 && cap_exe(env, "gow3_patch_no_dynamic_shadows")) a.push_back("--gow3_patch_no_dynamic_shadows=true");
         }
-        const int sd = std::max(0, std::min(2, s.i("ShadowDetail")));
+        const int sd = std::max(0, std::min(3, s.i("ShadowDetail")));
         if (avail("ShadowDetail") && sd > 0) {
             const char* f = sd == 1 ? "2" : "3";
             for (const char* k : { "MinShadowResolution", "ShadowFadeResolution", "MinPreShadowResolution", "PreShadowFadeResolution" })
                 ini.push_back(ei + "|SystemSettings|" + k + "*=" + f);
-            if (sd == 2) ini.push_back(ei + "|SystemSettings|ShadowTexelsPerPixel*=0.75");
+            if (sd >= 2) ini.push_back(ei + "|SystemSettings|ShadowTexelsPerPixel*=0.75");
+            if (sd == 3) {   // 0.7.0 Performance+: Smart Shadow Cuts (each switch only for an exe that has it)
+                if (g == Game::Gears2) {
+                    if (cap_exe(env, "gow2_shadow_cap")) a.push_back("--gow2_shadow_cap=12");
+                    if (cap_exe(env, "gow2_shadow_value_cap")) a.push_back("--gow2_shadow_value_cap=400");
+                } else if (isG3) {
+                    if (cap_exe(env, "gow3_shadow_cap")) a.push_back("--gow3_shadow_cap=20");
+                    if (cap_exe(env, "gow3_shadow_cache_skip")) a.push_back("--gow3_shadow_cache_skip=true");
+                    if (cap_exe(env, "gow3_one_frame_thread_lag")) a.push_back("--gow3_one_frame_thread_lag=false");
+                } else if (cap_exe(env, "gowj_shadow_cap")) a.push_back("--gowj_shadow_cap=20");
+            }
         }
         int dd = std::max(0, std::min(2, s.i("DrawDist")));
         if (avail("DrawDist") && dd > 0) ini.push_back(ei + "|SystemSettings|MaxDrawDistanceScale=" + k_drawScale[dd]);
