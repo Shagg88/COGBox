@@ -1459,6 +1459,24 @@ bool GowjFindGuarded(PPCContext& ctx, uint8_t* base) {
   return true;
 #endif
 }
+// review R3-3: the set's header (elements, count, max) for the log, read under its own SEH - the fault may have been in
+// the set object itself (freed by its owner), so it is never read unguarded
+bool GowjReadSetHeader(const uint8_t* set, uint32_t (&h)[3]) {
+#if defined(_MSC_VER)
+  __try {
+    for (int i = 0; i < 3; ++i) {
+      const uint8_t* q = set + 4 * i;
+      h[i] = (uint32_t(q[0]) << 24) | (uint32_t(q[1]) << 16) | (uint32_t(q[2]) << 8) | q[3];
+    }
+    return true;
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    return false;
+  }
+#else
+  (void)set; (void)h;
+  return false;
+#endif
+}
 }  // namespace
 extern "C" void sub_82941098(PPCContext& ctx, uint8_t* base) {
   if (!REXCVAR_GET(gowj_find_guard)) return __imp__sub_82941098(ctx, base);
@@ -1473,14 +1491,15 @@ extern "C" void sub_82941098(PPCContext& ctx, uint8_t* base) {
   p[0] = p[1] = p[2] = p[3] = 0xFF;
   ctx.r3.u64 = out;
   // review C R2-1: who asked (the caller's return address) and the set's element count / capacity, so the thread that
-  // moves the set can be found (the set header itself was readable: the lookup read its hash size first)
-  const uint8_t* set = base + ctx.r4.u32;
-  auto be32 = [](const uint8_t* q) { return (uint32_t(q[0]) << 24) | (uint32_t(q[1]) << 16) | (uint32_t(q[2]) << 8) | q[3]; };
+  // moves the set can be found
   static std::atomic<int> told{0};
   const int n = told.fetch_add(1);
-  if (n < 8)
+  if (n < 8) {
+    uint32_t h[3] = {0, 0, 0};
+    const bool readable = GowjReadSetHeader(base + ctx.r4.u32, h);
     REXLOG_WARN("gowj_find_guard: the string-set lookup sub_82941098 read memory that was being moved (set {:08X}, "
-                "elements {:08X} count {} max {}, called from {:08X}, catch {}) - returned not found instead of crashing",
-                static_cast<uint32_t>(ctx.r4.u32), be32(set), be32(set + 4), be32(set + 8), static_cast<uint32_t>(ctx.lr),
-                n + 1);
+                "elements {:08X} count {} max {}{}, called from {:08X}, catch {}) - returned not found instead of crashing",
+                static_cast<uint32_t>(ctx.r4.u32), h[0], h[1], h[2], readable ? "" : " - header unreadable",
+                static_cast<uint32_t>(ctx.lr), n + 1);
+  }
 }

@@ -468,10 +468,10 @@ if ($pairs.Count) {
         $noted = $false
         foreach ($m in [regex]::Matches($tx, [regex]::Escape($un), 'IgnoreCase')) {
           $a = [Math]::Max(0, $m.Index - 24); $ctx = ($tx.Substring($a, [Math]::Min(56, $tx.Length - $a)) -replace '[^\x20-\x7E]', '.') -replace [regex]::Escape($un), '<name>'
-          # review C R2-4: a FAIL only where it reads like a path (a separator or a drive colon next to it); fixed texts such
+          # review C R2-4 / R3-2: a FAIL only where it reads like a path (a \ or / just before it); fixed texts such
           # as github.com/Shagg88/COGBox or a help text naming its author are a NOTE (a 'Shagg' build account must pack)
-          $pre = if ($m.Index -gt 0) { $tx[$m.Index - 1] } else { ' ' }; $post = if ($m.Index + $m.Length -lt $tx.Length) { $tx[$m.Index + $m.Length] } else { ' ' }
-          $pathLike = ($pre -eq '\' -or $pre -eq '/' -or $post -eq '\' -or $post -eq '/' -or $post -eq ':') -and -not ($tx.Substring([Math]::Max(0, $m.Index - 19), [Math]::Min(19, $m.Index)) -match 'github\.com/$')
+          $pre = if ($m.Index -gt 0) { $tx[$m.Index - 1] } else { ' ' }; 
+          $pathLike = ($pre -eq '\' -or $pre -eq '/') -and -not ($tx.Substring([Math]::Max(0, $m.Index - 19), [Math]::Min(19, $m.Index)) -match 'github\.com/$')
           if ($f.Name -match $own -and $pathLike) { $bareFail += $f.Name; Write-Host "PROBLEM: the user name in a path in $($f.Name): '$ctx'"; break }
           if (-not $noted) { $noted = $true; Write-Host "  NOTE: the user name's letters in $($f.Name) (not a path, not changed): '$ctx'" } } } }
     if ($bareFail.Count) { Write-Host 'RESULT: FAIL'; exit 1 }
