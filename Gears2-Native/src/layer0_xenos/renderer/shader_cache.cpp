@@ -2244,11 +2244,11 @@ hlsl::HlslOptions ShaderCache::TranslateOptions(bool is_vertex, uint32_t tess_qu
   return options;
 }
 bool ShaderCache::TranslateDxbcOnly(const uint32_t* dwords, size_t dword_count, bool is_vertex,
-                                    std::vector<uint8_t>& out) {
+                                    std::vector<uint8_t>& out, uint32_t variant) {
   const gpu::ShaderIL il = backend_.GetShaderIL();
   if (!dxbc_ || (il != gpu::ShaderIL::kDxil && il != gpu::ShaderIL::kSpirv) || !dwords || !dword_count) return false;
   const ucode::Program program = ucode::Decode(dwords, dword_count, is_vertex, DecodeOptions());
-  const hlsl::HlslOptions options = TranslateOptions(is_vertex, 0, dwords, dword_count);
+  const hlsl::HlslOptions options = TranslateOptions(is_vertex, is_vertex ? 0u : variant, dwords, dword_count);
   dxbc_gen::DxbcTranslation dt = dxbc_gen::TranslateToDxbc(program, options);
   if (!dt.ok) return false;
   if (il == gpu::ShaderIL::kSpirv) {
@@ -2272,12 +2272,13 @@ bool ShaderCache::TranslateDxbcOnly(const uint32_t* dwords, size_t dword_count, 
   return true;
 }
 
-bool ShaderCache::PreTranslate(const uint32_t* dwords, size_t dword_count, bool is_vertex) {  // 23 Nov, any thread
+bool ShaderCache::PreTranslate(const uint32_t* dwords, size_t dword_count, bool is_vertex,
+                               uint32_t variant) {  // 23 Nov, any thread
   const gpu::ShaderIL il = backend_.GetShaderIL();
   if (!dxbc_ || (il != gpu::ShaderIL::kDxil && il != gpu::ShaderIL::kSpirv) || !dwords || !dword_count) return false;
   const ucode::DecodeOptions decode_options = DecodeOptions();
   const ucode::Program program = ucode::Decode(dwords, dword_count, is_vertex, decode_options);
-  const hlsl::HlslOptions options = TranslateOptions(is_vertex, 0, dwords, dword_count);
+  const hlsl::HlslOptions options = TranslateOptions(is_vertex, is_vertex ? 0u : variant, dwords, dword_count);
   const uint64_t key = DxbcStoreKey(dwords, dword_count, is_vertex, decode_options, options);
   if (!key) return false;  // no store: nothing to hand over, the render thread translates as before
   // The DXBC only (spirv false): on Vulkan GetImpl converts a store miss to SPIR-V on its own background threads.

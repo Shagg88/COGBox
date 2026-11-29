@@ -782,6 +782,10 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_transfer_mixed_bpp, false, "Gears2",
                     "targets (Canary's sample mapping). Off = those tiles stay as the host texture last held them "
                     "('unknown ... colour' in the summary; Gears 3 ch22: ~476 tiles a frame, incl. the per-object "
                     "shadow depth)");
+REXCVAR_DEFINE_BOOL(gow2_renderer_export_pipeline_early, true, "Gears2",
+                    "b2399j: a vertex shader that memexports, created by the game, has its export-only draw's pipeline "
+                    "queued on a pipeline worker at once (Gears 3's cold menu froze 330 - 365 ms making it inside the "
+                    "draw). Off: made by the first such draw, synchronously");
 REXCVAR_DEFINE_BOOL(gow2_renderer_memexport, false, "Gears2",
                     "Gears 3 (notes/11): run vertex shaders that memexport - their eA/eM writes go to the guest-memory "
                     "mirror (u0), export-only draws (no rasterization) run as point lists with no targets, the written "
@@ -1213,6 +1217,10 @@ REXCVAR_DEFINE_BOOL(gow2_upscale_passthrough, false, "Gears2",
                     "Diagnostic (Gears 3 job 062): everything as with the upscaler (jitter, motion vectors, depth), but its "
                     "Evaluate is skipped and the jittered scene goes on unchanged - shows whether an artefact is already in "
                     "the scene the game draws under jitter, or comes from the upscaler's reconstruction");
+REXCVAR_DEFINE_BOOL(gow2_upscaler_early_start, true, "Gears2",
+                    "b2399j: DLSS's slow start (NGX finding, checking and loading nvngx_dlss.dll: 4.1 s in Judgment's "
+                    "first menu frame) runs at the renderer's start on its own thread, during the intro movies. Off: "
+                    "the old way, inside the first upscaled frame");
 REXCVAR_DEFINE_BOOL(gow2_upscale_resize_recreate, false, "Gears2",
                     "Diagnostic (GitHub #323): the old way - DLSS / FSR re-created for every scene size (Gears 2 "
                     "narrows its scene in heavy views, many times a second; ~20 ms each). Off: created once for the "

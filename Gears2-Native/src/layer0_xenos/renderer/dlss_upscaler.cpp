@@ -25,8 +25,10 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <format>
 #include <string>
+#include <thread>
 
 REXCVAR_DEFINE_STRING(gow2_dlss_preset, "recommended", "Gears2",
                       "DLSS model preset: auto / recommended (K for DLAA / Quality / Balanced; Performance M and Ultra "
@@ -132,6 +134,22 @@ class DlssUpscaler final : public Upscaler {
  public:
   ~DlssUpscaler() override { Release(); }
   Kind kind() const override { return Kind::kDlss; }
+  // b2399j (28 Nov): NGX's start (Init_with_ProjectID: it finds, checks and loads nvngx_dlss.dll) took 4.1 s inside the
+  // first upscaled frame - Judgment's cold menu froze at frame 694 (log 15:35:40.66 -> 15:35:44.77). It needs only the
+  // device, so the renderer starts it here at its own start, on a thread of its own, while the intro movies play;
+  // Create waits for it. No other NGX call runs until that thread is joined (NGX calls are not made concurrently).
+  void Prewarm(gpu::Backend& backend) override {
+    if (initialised_ || failed_ || warm_.joinable()) return;
+    ID3D12Device* dev = static_cast<ID3D12Device*>(backend.NativeDevice());
+    if (!dev) return;  // not D3D12: Create does it the old way (and fails there with its reason)
+    warm_device_ = dev;
+    warm_ = std::thread([this, dev] {
+      const auto t0 = std::chrono::steady_clock::now();
+      warm_ok_ = StartNgx(dev, &warm_why_);
+      warm_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    });
+    REXLOG_INFO("upscale: DLSS starts NGX early, on its own thread (b2399j)");
+  }
   std::string Status() const override { return status_; }
   // GitHub #323: the output always fills the creation target (InRenderSubrectDimensions maps the render subrect onto
   // all of it; there is no output size per evaluate), so a narrower scene is padded to the creation size by the renderer.
@@ -198,40 +216,82 @@ class DlssUpscaler final : public Upscaler {
     return false;
   }
 
+  // NGX's start for this device: Init, the capability check, our parameter block. On failure *why says why and
+  // nothing is kept. Runs on Prewarm's thread or in Create; it touches only the NGX members (initialised_, device_,
+  // params_) and logs, never status_ / failed_ (Create calls Fail with *why on the renderer's thread).
+  bool StartNgx(ID3D12Device* device, std::string* why) {
+    // 0.4.9 (shared049): where NGX looks for nvngx_dlss.dll - the exe's folder first (developer builds; the player's
+    // own file from the launcher's "Custom DLSS file"), then the release's <COGBox>\shared\ (gn_shared_dlls). NGX
+    // still checks NVIDIA's signature on whichever file it loads; "upscale: DLSS uses <path>" logs which one it was.
+    static const std::wstring exe_dir = gn_shared_dlls::ExeDir();
+    static const std::wstring shared_dir = gn_shared_dlls::SharedDir();
+    static const wchar_t* ngx_paths[2] = {};
+    unsigned ngx_count = 0;
+    if (!exe_dir.empty()) ngx_paths[ngx_count++] = exe_dir.c_str();
+    if (!shared_dir.empty()) ngx_paths[ngx_count++] = shared_dir.c_str();
+    NVSDK_NGX_FeatureCommonInfo common{};
+    common.PathListInfo.Path = ngx_paths;
+    common.PathListInfo.Length = ngx_count;
+    REXLOG_INFO("upscale: NGX looks for nvngx_dlss.dll in {}{}", gn_shared_dlls::Narrow(exe_dir),
+                shared_dir.empty() ? std::string() : " then " + gn_shared_dlls::Narrow(shared_dir));
+    const NVSDK_NGX_Result r = NVSDK_NGX_D3D12_Init_with_ProjectID(kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0",
+                                                                   L".", device, ngx_count ? &common : nullptr);
+    if (NVSDK_NGX_FAILED(r)) {
+      *why = std::format("NGX init failed ({:08X})", uint32_t(r));
+      return false;
+    }
+    initialised_ = true;
+    device_ = device;
+    NVSDK_NGX_Parameter* caps = nullptr;
+    if (NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_GetCapabilityParameters(&caps)) || !caps) {
+      *why = "no NGX capability parameters";
+      ReleaseNgx();
+      return false;
+    }
+    int available = 0, needs_driver = 0;
+    NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_Available, &available);
+    NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
+    NVSDK_NGX_D3D12_DestroyParameters(caps);
+    if (needs_driver || !available) {
+      *why = needs_driver ? "the NVIDIA driver is too old for this DLSS version"
+                          : "DLSS Super Resolution is not available on this GPU";
+      ReleaseNgx();
+      return false;
+    }
+    if (NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_AllocateParameters(&params_)) || !params_) {
+      params_ = nullptr;
+      *why = "could not allocate NGX parameters";
+      ReleaseNgx();
+      return false;
+    }
+    return true;
+  }
+  void ReleaseNgx() {
+    if (params_) NVSDK_NGX_D3D12_DestroyParameters(params_);
+    params_ = nullptr;
+    if (initialised_ && device_) NVSDK_NGX_D3D12_Shutdown1(device_);
+    initialised_ = false;
+    device_ = nullptr;
+  }
+
   bool Create(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh,
               bool hdr) {
     if (!device || !list) return Fail("no device / command list");
+    if (warm_.joinable()) {  // b2399j: the early start (Prewarm) - wait for it, then take its result
+      const auto t0 = std::chrono::steady_clock::now();
+      warm_.join();
+      const double waited = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      REXLOG_INFO("upscale: DLSS early NGX start {} in {:.0f} ms (the first upscale waited {:.0f} ms for it)",
+                  warm_ok_ ? "done" : "failed", warm_ms_, waited);
+      if (warm_device_ != device) {  // not expected (one device); the old way on the device in use
+        if (warm_ok_) ReleaseNgx();
+      } else if (!warm_ok_) {
+        return Fail(warm_why_);
+      }
+    }
     if (!initialised_) {
-      // 0.4.9 (shared049): where NGX looks for nvngx_dlss.dll - the exe's folder first (developer builds; the player's
-      // own file from the launcher's "Custom DLSS file"), then the release's <COGBox>\shared\ (gn_shared_dlls). NGX
-      // still checks NVIDIA's signature on whichever file it loads; "upscale: DLSS uses <path>" logs which one it was.
-      static const std::wstring exe_dir = gn_shared_dlls::ExeDir();
-      static const std::wstring shared_dir = gn_shared_dlls::SharedDir();
-      static const wchar_t* ngx_paths[2] = {};
-      unsigned ngx_count = 0;
-      if (!exe_dir.empty()) ngx_paths[ngx_count++] = exe_dir.c_str();
-      if (!shared_dir.empty()) ngx_paths[ngx_count++] = shared_dir.c_str();
-      NVSDK_NGX_FeatureCommonInfo common{};
-      common.PathListInfo.Path = ngx_paths;
-      common.PathListInfo.Length = ngx_count;
-      REXLOG_INFO("upscale: NGX looks for nvngx_dlss.dll in {}{}", gn_shared_dlls::Narrow(exe_dir),
-                  shared_dir.empty() ? std::string() : " then " + gn_shared_dlls::Narrow(shared_dir));
-      const NVSDK_NGX_Result r = NVSDK_NGX_D3D12_Init_with_ProjectID(kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0",
-                                                                     L".", device, ngx_count ? &common : nullptr);
-      if (NVSDK_NGX_FAILED(r)) return Fail(std::format("NGX init failed ({:08X})", uint32_t(r)));
-      initialised_ = true;
-      device_ = device;
-      NVSDK_NGX_Parameter* caps = nullptr;
-      if (NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_GetCapabilityParameters(&caps)) || !caps)
-        return Fail("no NGX capability parameters");
-      int available = 0, needs_driver = 0;
-      NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_Available, &available);
-      NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
-      NVSDK_NGX_D3D12_DestroyParameters(caps);
-      if (needs_driver) return Fail("the NVIDIA driver is too old for this DLSS version");
-      if (!available) return Fail("DLSS Super Resolution is not available on this GPU");
-      if (NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_AllocateParameters(&params_)) || !params_)
-        return Fail("could not allocate NGX parameters");
+      std::string why;
+      if (!StartNgx(device, &why)) return Fail(why);
     }
     if (feature_) {
       NVSDK_NGX_D3D12_ReleaseFeature(feature_);
@@ -277,12 +337,10 @@ class DlssUpscaler final : public Upscaler {
   }
 
   void Release() {
+    if (warm_.joinable()) warm_.join();  // b2399j: an early start still running (quit during the movies)
     if (feature_) NVSDK_NGX_D3D12_ReleaseFeature(feature_);
     feature_ = nullptr;
-    if (params_) NVSDK_NGX_D3D12_DestroyParameters(params_);
-    params_ = nullptr;
-    if (initialised_ && device_) NVSDK_NGX_D3D12_Shutdown1(device_);
-    initialised_ = false;
+    ReleaseNgx();
   }
 
   bool initialised_ = false, failed_ = false, hdr_ = false, eval_error_logged_ = false;
@@ -294,6 +352,12 @@ class DlssUpscaler final : public Upscaler {
   uint32_t rw_ = 0, rh_ = 0, ow_ = 0, oh_ = 0;
   uint64_t frames_ = 0;
   std::string status_ = "DLSS not started";
+  // b2399j: the early NGX start (Prewarm). Written by its thread, read only after warm_.join().
+  std::thread warm_;
+  ID3D12Device* warm_device_ = nullptr;
+  bool warm_ok_ = false;
+  double warm_ms_ = 0.0;
+  std::string warm_why_;
 };
 
 }  // namespace

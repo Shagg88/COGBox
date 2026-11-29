@@ -809,6 +809,9 @@ class Backend {
   virtual bool BeginNative(void** device, void** command_list) { (void)device; (void)command_list; return false; }
   virtual void* NativeTexture(TextureHandle texture, uint32_t state) { (void)texture; (void)state; return nullptr; }
   virtual void EndNative() {}
+  // b2399j: the ID3D12Device* alone, at any time after the backend started (no command list, nothing recorded) - for an
+  // SDK's start-up that needs only the device (DLSS's NGX, upscaler.h Prewarm). Null on other backends.
+  virtual void* NativeDevice() { return nullptr; }
   // Notes/83 (frame generation on Vulkan): the same for the Vulkan backend, kept apart so the D3D12-only SDK paths
   // above never see Vulkan objects. BeginNativeVulkan ends any pass and returns the VkDevice and the recording
   // VkCommandBuffer; NativeTextureVulkan moves a texture to `layout` (a VkImageLayout), with the barrier recorded at

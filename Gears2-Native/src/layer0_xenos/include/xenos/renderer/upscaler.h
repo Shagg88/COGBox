@@ -292,6 +292,9 @@ class Upscaler {
   // viewport draws reversed-Z); every SDK has a creation flag for it.
   virtual bool Configure(gpu::Backend& backend, uint32_t render_width, uint32_t render_height, uint32_t output_width,
                          uint32_t output_height, bool hdr, bool depth_infinite = false, bool depth_inverted = false) = 0;
+  // b2399j: start the SDK's slow device-only part now (the renderer's start, during the intro movies) on a thread of
+  // its own; the first Configure waits for it. Default: nothing (Configure does all of it).
+  virtual void Prewarm(gpu::Backend& backend) { (void)backend; }
   // Records the upscale into the backend's command list (Backend::BeginNative / NativeTexture / EndNative).
   virtual bool Evaluate(gpu::Backend& backend, const FrameInputs& inputs) = 0;
   // A line for the log: SDK / runtime version, feature state, or the reason it is off.

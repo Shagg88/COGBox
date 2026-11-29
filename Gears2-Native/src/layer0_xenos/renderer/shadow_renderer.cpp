@@ -345,7 +345,7 @@ struct FrameStats {
   double standin_wait_ms = 0.0;
   uint64_t draws = 0, drawn = 0, clears = 0, clear_copies = 0, colour_clears = 0, dummy_points = 0, patches = 0,
            tessellated = 0, patches_not_drawn = 0,
-           colour_only = 0, pipelines_prewarmed = 0, pipeline_waits = 0, memexport_draws = 0, memexport_only_draws = 0,
+           colour_only = 0, export_pipelines_early = 0, pipelines_prewarmed = 0, pipeline_waits = 0, memexport_draws = 0, memexport_only_draws = 0,
            memexport_ps_draws = 0, memexport_ranges = 0, memexport_bytes = 0, vertex_from_exports = 0,
            memexport_readbacks = 0, memexport_readback_bytes = 0, memexport_readback_failures = 0,
            memexport_ranges_gathered = 0, memexport_readbacks_issued = 0,  // patch 0042
@@ -2299,6 +2299,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // pipeline workers (75 %, below normal) never starve the game in play.
     const uint32_t n = want < 0 ? std::max(2u, std::min(usable / 2, usable > 2 ? usable - 2 : 2u))
                                 : std::clamp(uint32_t(want), 1u, std::max(1u, usable));
+    // 28 Nov (b2399j, Gears 3 cold LEVEL START 465 ms with the switch on vs 267 off): the no-alpha-test variant too, set
+    // once here before the threads start (ps_no_alpha_variant_ itself may change later on the render thread).
+    pre_both_variants_ = ps_no_alpha_variant_ || ps_noat_from_swap_ != 0;
     for (uint32_t i = 0; i < n; ++i)
       std::thread([this] {  // lives as long as the renderer (never destroyed), as the prebuild thread
 #ifdef _WIN32
@@ -2307,6 +2310,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         PreTranslateThread();
       }).detach();
     pre_threads_on_ = true;
+    REXLOG_INFO("gow2_renderer: shaders the game creates: pixel shaders pre-translated {} (b2399j)",
+                pre_both_variants_ ? "with and without the alpha test (both variants the draws ask for)" : "as drawn (one variant)");
     REXLOG_INFO("gow2_renderer: shaders the game creates are translated on {} background thread(s) ({} usable logical "
                 "processors, switch {}{}; normal priority on loading screens / menus, lowest in play), not on the "
                 "render thread (gow2_renderer_shader_precreate_threads)", n, usable, want, want < 0 ? " = automatic" : "");
@@ -2344,7 +2349,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           dwords[i] = std::byteswap(v);
         }
         const auto t0 = std::chrono::steady_clock::now();
-        if (cache_->PreTranslate(dwords.data(), dwords.size(), c.is_vertex)) pre_done_.fetch_add(1, std::memory_order_relaxed);
+        // 28 Nov (b2399j): the variant most draws ask for first (no alpha test), then the one with it
+        // (review) counted by variant 0, the one every shader has; a failed variant 1 is translated by its draw as before
+        if (!c.is_vertex && pre_both_variants_) cache_->PreTranslate(dwords.data(), dwords.size(), false, 1);
+        const bool ok = cache_->PreTranslate(dwords.data(), dwords.size(), c.is_vertex, 0);
+        if (ok) pre_done_.fetch_add(1, std::memory_order_relaxed);
         else pre_failed_.fetch_add(1, std::memory_order_relaxed);
         pre_us_.fetch_add(uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count()),
                           std::memory_order_relaxed);
@@ -2358,6 +2367,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
   }
   bool pre_threads_on_ = false;
+  bool pre_both_variants_ = false;  // 28 Nov (b2399j): pixel shaders pre-translated in both alpha-test variants
   std::atomic<bool> pre_loading_{true};  // the last frame had under 64 draws (loading screen / menu)
   std::mutex pre_mutex_;
   std::condition_variable pre_cv_;
@@ -2368,6 +2378,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   size_t PreQueued() {
     std::lock_guard<std::mutex> lock(pre_mutex_);
     return pre_queue_.size() + pre_busy_;
+  }
+  void QueueExportPipeline(const rr::GuestShader& g) {
+    // (review) only where pipelines are made on workers (D3D12): elsewhere an "async" request is built right here
+    if (!g.is_vertex || !g.memexport || !g.handle || !memexport_ || !REXCVAR_GET(gow2_renderer_export_pipeline_early) ||
+        !backend_->PipelineWaitSupported())
+      return;
+    const gpu::GraphicsPipelineDesc d = ExportOnlyPipelineDesc(g.handle);
+    const uint64_t misses_before = backend_->PipelineMisses();
+    backend_->GetGraphicsPipeline(d, true, nullptr);
+    if (backend_->PipelineMisses() == misses_before) return;  // already made or queued (a recorded list's, or a draw's)
+    ++stats_.export_pipelines_early;
+    // Patch 0151's record (the draw no longer sees the miss, so it would not write it): the next start builds it ahead.
+    if (pipeline_list_ && cache_->Find(g.ucode_hash, true, 0) == &g) RecordPipeline(d, g.ucode_hash, 0, 0);
   }
   void DrainCreatedShaders() {
     {
@@ -2405,6 +2428,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         const rr::GuestShader& g = cache_->Get(h, dwords.data(), dwords.size(), c.is_vertex);
         if (g.ready() && g.handle) {
           ++stats_.created_translated;
+          // b2399j (28 Nov): Gears 3's cold menu froze 330 - 365 ms at frame 648 making an export-only draw's pipeline
+          // synchronously (MemexportOnlyDraw: "sync create 363.7 ms"). Its description needs only this vertex shader,
+          // so a new exporting vertex shader the game creates has that pipeline queued now, on a pipeline worker; the
+          // draw then finds it made, or waits only for the rest of it. (Exports with a pixel shader keep the main
+          // path's pipeline - it depends on the draw's targets.)
+          QueueExportPipeline(g);
           gpu::ShaderHandle& partner_slot = c.is_vertex ? guess_vs_ : guess_ps_;  // the first of a stage pairs others
           if (!partner_slot) partner_slot = g.handle;
           guess_waiting_.push_back({c.is_vertex, g.handle});
@@ -2582,6 +2611,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
       if (g.ready() && g.handle) {
         ++stats_.created_translated;
+        QueueExportPipeline(g);  // b2399j, as in DrainCreatedShaders
         gpu::ShaderHandle& partner_slot = g.is_vertex ? guess_vs_ : guess_ps_;
         if (!partner_slot) partner_slot = g.handle;
         guess_waiting_.push_back({g.is_vertex, g.handle});
@@ -5588,6 +5618,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         up_camera_only_ = true;  // notes/80: the AO keeps its camera
       }
     }
+    // b2399j (DLSS's NGX), once the upscaler is sure to stay (review: not before the helper-shader check, which may drop it)
+    if (upscaler_ && REXCVAR_GET(gow2_upscaler_early_start)) upscaler_->Prewarm(*backend_);
     up_active_ = true;  // patch 0145
     up_inputs_only_ = !upscaler_;
     up_camera_move_ = REXCVAR_GET(gow2_upscale_camera_move);
@@ -11999,6 +12031,16 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // Gears 3 (notes/11): a draw that rasterizes nothing (edram mode no-op / multipass export / both faces culled / viz
   // kill) whose vertex shader memexports. Canary issues it with rasterization off; here the vertex shader runs once per
   // index as a point list with no targets and no pixel shader, the guest-memory mirror writable through u0.
+  // The export-only draw's pipeline (no pixel shader, points, no clip): one description for MemexportOnlyDraw and the
+  // early queue in DrainCreatedShaders, so the two always name the same pipeline.
+  static gpu::GraphicsPipelineDesc ExportOnlyPipelineDesc(gpu::ShaderHandle vs) {
+    gpu::GraphicsPipelineDesc d;
+    d.vs = vs;
+    d.ps = 0;
+    d.topology = gpu::Topology::kPointList;
+    d.depth_clip = false;
+    return d;
+  }
   void MemexportOnlyDraw(const uint32_t* r, const rr::GuestShader& vsg, uint32_t prim, uint32_t index_count,
                          const ObservedIndexBuffer* ib) {
     if (REXCVAR_GET(gow2_renderer_export_wait) && vsg.state == rr::ShaderState::kPending &&
@@ -12026,12 +12068,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       return;
     }
     if (!index_count) return;
-    gpu::GraphicsPipelineDesc d;
-    d.vs = vsg.handle;
-    d.ps = 0;
-    d.topology = gpu::Topology::kPointList;
-    d.depth_clip = false;
-    // Synchronous: an export must not be lost to a pipeline still being created.
+    const gpu::GraphicsPipelineDesc d = ExportOnlyPipelineDesc(vsg.handle);
+    // Synchronous: an export must not be lost to a pipeline still being created. (b2399j: one queued early by
+    // DrainCreatedShaders is waited for here - the backend moves it to the front - not made a second time.)
     bool pending = false;
     const uint64_t misses_before = backend_->PipelineMisses();  // patch 0151
     const gpu::PipelineHandle pipeline = backend_->GetGraphicsPipeline(d, false, &pending);
@@ -15318,10 +15357,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (stats_.created_seen != created_logged_.created_seen ||
           stats_.new_draw_pipelines != created_logged_.new_draw_pipelines) {
         REXLOG_INFO("gow2_renderer: frames {}-{}: shaders the game created (patch 0066): {} seen, {} already known, {} "
-                    "translated, {} guessed pipelines queued, {} waiting | new draw pipelines {}: VS made at load {}, "
+                    "translated, {} guessed pipelines queued, {} export-only pipelines queued early, {} waiting | new draw pipelines {}: VS made at load {}, "
                     "PS made at load {} (totals so far)",
                     frame_ - uint64_t(log_every_) + 1, frame_, stats_.created_seen, stats_.created_known,
-                    stats_.created_translated, stats_.created_guessed, CreatedQueued(), stats_.new_draw_pipelines,
+                    stats_.created_translated, stats_.created_guessed, stats_.export_pipelines_early, CreatedQueued(), stats_.new_draw_pipelines,
                     stats_.new_vs_from_load, stats_.new_ps_from_load);
         created_logged_ = stats_;
       }
