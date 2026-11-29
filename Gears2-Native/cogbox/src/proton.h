@@ -49,6 +49,16 @@ std::string summary(const Info &i);
 // The report's lines (every field that is known)
 std::vector<std::string> report_lines(const Info &i);
 
+// ---- "shaders prepared for" key (play.cpp prepared_key; review B) --------------------------------------------------
+// The first "N" or "N.M" in a version text: "10.0-rc3" -> "10.0", "GE-Proton10-34" -> "10",
+// "experimental-10.0-20261125" -> "10.0", "Proton - Experimental" -> "".
+std::string version_major_minor(const std::string &v);
+// What "Prepare all shaders" was done for: the graphics API, the graphics fingerprint, the COGBox version (every release
+// may change the translated shaders, and the upgrade moves the old pipeline files away) and, under Wine / Proton on
+// Linux, the Wine and Proton versions by major.minor only (a daily Proton Experimental or a GE build number does not
+// throw the compatibility layer's caches away). "" when the fingerprint is empty (unknown: never asked).
+std::string prepared_key(const std::string &fingerprint, bool vulkan, const std::string &cogbox_version, const Info &i);
+
 // ---- paths ----------------------------------------------------------------------------------------------------------
 // A pasted path made plain: spaces / newlines and surrounding quotes trimmed, file:// URLs decoded (%20 -> space)
 std::string clean_pasted(const std::string &s);

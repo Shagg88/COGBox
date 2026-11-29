@@ -93,6 +93,7 @@ int main(int argc, char **argv)
               !upgrade_streamline_leftover("Gears2\\port-tu6\\x\\sl.common.dll", now), "not streamline leftovers");
     CHECK_MSG(upgrade_cache_file("shaders.pack") && upgrade_cache_file("pipelines-d3d12.bin") && upgrade_cache_file("PREPARE-PROGRESS.TXT") &&
               upgrade_cache_file("vs-0123.dxil") && upgrade_cache_file("ps-1.spv"), "cache files");
+    CHECK_MSG(upgrade_cache_file("prepared-for.txt") && upgrade_cache_file("Prepared-For.txt"), "the prepared-for marker goes with the caches (review B)");
     CHECK_MSG(!upgrade_cache_file("ucode\\recorded.pack") && !upgrade_cache_file("ucode/recorded.pack") && !upgrade_cache_file("notes.txt") &&
               !upgrade_cache_file("my\\shaders.pack"), "not cache files");
     CHECK_MSG(upgrade_cache_key("") == "", "empty key");

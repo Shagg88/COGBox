@@ -198,6 +198,33 @@ bool is_remote_uri(const std::string &s0)
     return lower(s.substr(0, sl)) != "localhost";
 }
 
+std::string version_major_minor(const std::string &v)
+{
+    size_t a = 0;
+    while (a < v.size() && !(v[a] >= '0' && v[a] <= '9')) a++;
+    size_t b = a;
+    while (b < v.size() && v[b] >= '0' && v[b] <= '9') b++;
+    if (b == a) return std::string();
+    if (b + 1 < v.size() && v[b] == '.' && v[b + 1] >= '0' && v[b + 1] <= '9') {
+        b++;
+        while (b < v.size() && v[b] >= '0' && v[b] <= '9') b++;
+    }
+    return v.substr(a, b - a);
+}
+
+std::string prepared_key(const std::string &fingerprint, bool vulkan, const std::string &cogbox_version, const Info &i)
+{
+    if (fingerprint.empty()) return std::string();
+    std::string key = std::string(vulkan ? "vulkan: " : "d3d12: ") + fingerprint;
+    if (!cogbox_version.empty()) key += "|cogbox=" + cogbox_version;
+    if (i.wine && i.hostSystem != "Darwin") {   // (not on a Mac: CrossOver's version is not part of the key)
+        const std::string w = version_major_minor(i.wineVersion), p = version_major_minor(i.protonVersion);
+        if (!w.empty()) key += "|wine=" + w;
+        if (!p.empty()) key += "|proton=" + p;
+    }
+    return key;
+}
+
 bool looks_unix(const std::string &s) { return !s.empty() && (s[0] == '/' || s == "~" || s.rfind("~/", 0) == 0); }
 
 std::string to_wine(const std::string &input, const std::string &home)

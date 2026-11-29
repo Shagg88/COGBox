@@ -634,6 +634,17 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
                         : "NOT supported by this device / backend; standard positions kept (patch 0089)");
       else if (msaa_positions_mode_ == 2)
         REXLOG_INFO("gow2_renderer: MSAA sample positions: canary_off - standard positions, no viewport sample correction");
+      if (msaa_positions_mode_ == 1 && msaa_positions_ok_) {
+        // Review B: the backend clears an MSAA depth target under the pattern last given for its sample count, and knew
+        // none until the first MSAA draw - a depth target cleared before that draw was cleared under the standard
+        // pattern and then drawn under the Xenos one (D3D12: the pattern must be the one of the last clear). Both
+        // patterns are given once here (Edge clears each new MSAA depth target under its pattern at creation).
+        static constexpr int8_t kX4[4][2] = {{-2, -2}, {2, 2}, {-6, 6}, {6, -6}};
+        static constexpr int8_t kX2[2][2] = {{4, -4}, {-4, 4}};
+        backend_->SetSamplePositions(4, kX4);
+        backend_->SetSamplePositions(2, kX2);
+        backend_->SetSamplePositions(0, nullptr);
+      }
     }
     cache_->SetTexNumFormat(REXCVAR_GET(gow2_renderer_tex_num_format));  // patch 0040
     tex_post_constants_ = REXCVAR_GET(gow2_renderer_tex_num_format) && REXCVAR_GET(gow2_renderer_tex_post_constants);
@@ -712,7 +723,8 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     }
     StartPrebuild();  // patch 0068
     StartPreTranslate();  // 23 Nov: patch 0066's translation on background threads
-    texture_preload_on_ = REXCVAR_GET(gow2_renderer_texture_preload);  // 23 Nov
+    if (REXCVAR_GET(gow2_renderer_texture_preload))  // review B: removed (b2399a: pre-loaded 0 textures in all four games)
+      REXLOG_INFO("gow2_renderer: --gow2_renderer_texture_preload does nothing any more (removed: the game reports a texture after it is loaded)");
     reserve_upload_ = REXCVAR_GET(gow2_renderer_reserve_upload);  // 28 Nov: a test switch for 87e3d8a7 / 1a1d4db2
     if (!reserve_upload_) REXLOG_INFO("gow2_renderer: upload room before each draw OFF (--gow2_renderer_reserve_upload=false, as 0.7.0)");
     ::xenos::edram::SetExtended(REXCVAR_GET(gow2_renderer_edram_extended));   // before any target or transfer shader
@@ -1825,7 +1837,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (upscale_probe_ && frame_ % upscale_probe_ == 0) LogProbeFrame();
     FrameStep("upscaler end frame", [&] { UpscaleEndFrame(); });
     XENOS_SITE(1);
-    if (textures_ && texture_preload_on_) FrameStep("texture preload", [&] { DrainTexturePreload(); });  // 23 Nov
     if (textures_) FrameStep("texture end frame", [&] { textures_->EndFrame(frame_); });
     XENOS_SITE(1);
     FrameStep("destination eviction", [&] { EvictDestinations(); });  // patch 0032
@@ -1926,6 +1937,17 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     RetryRecordedPipelines();  // 0.6.1 (async SPIR-V)
     RetryGuessShaders();
     depth_wait_left_ms_ = std::max(0.0, REXCVAR_GET(gow2_renderer_depth_pipeline_wait_ms));  // patch 0132
+    // Review B (item P6 of the 12 Nov review): the switches Draw read on every draw, read once a frame instead (each
+    // REXCVAR_GET is a call into another translation unit; a frame is the finest a live change needs).
+    fc_.async_pipelines = REXCVAR_GET(gow2_renderer_async_pipelines);
+    fc_.pipeline_wait_ms = REXCVAR_GET(gow2_renderer_pipeline_wait_ms);
+    fc_.standin_bounded_wait = REXCVAR_GET(gow2_renderer_standin_bounded_wait);
+    fc_.export_wait = REXCVAR_GET(gow2_renderer_export_wait);
+    fc_.msaa2x_colour_draws = REXCVAR_GET(gow2_renderer_msaa2x_colour_draws);
+    fc_.learn_clear_pair = REXCVAR_GET(gow2_renderer_learn_clear_pair);
+    fc_.hdr_ui_automatic = REXCVAR_GET(gow2_hdr_ui_automatic);
+    fc_.export_prepare_mirror = REXCVAR_GET(gow2_renderer_export_prepare_mirror);
+    fc_.clear_msaa_twins = REXCVAR_GET(gow2_renderer_clear_msaa_twins);
     shader_wait_left_ms_ = shader_wait_budget_ms_;
     standin_wait_left_ms_ = standin_wait_budget_ms_;  // patch 0045
     query_vs_wait_left_ms_ = kQueryVsWaitPerFrameMs;  // 0.7.0 review S6
@@ -2516,134 +2538,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       guess_waiting_.clear();
     }
   }
-  // ---- 23 Nov: texture pre-load (Shagg: "why aren't the textures loading behind the loading screens") ----
-  // UnleashedRecomp creates each host texture inside the game's own texture-creation call (its renderer replaces the
-  // game's D3D), so a texture is ready before its first draw. Our texture cache only meets a texture when a draw binds
-  // it (TextureCache::Lookup), so at the first frame of play hundreds arrive at once (job 2378e: 377 - 1,660 textures,
-  // 48.7 MB, 55 - 121 ms in one frame). Here a game hook (the XDK's XGOffsetBaseTextureAddress, where UE3 gives a
-  // texture its memory - layer 1 d3d_watch.cpp) reports the texture's header; a few frames later (its data is being
-  // streamed in meanwhile) the header's fetch constant goes through the same Lookup a draw would make, on loading-screen
-  // frames, within --gow2_renderer_texture_preload_ms. Correctness is the page watch's, as for any texture: a texture
-  // whose memory is written after the pre-load is re-checked and reloaded at its first bind.
-  // The header's fetch constant is found, not assumed: the XDK's D3DBaseTexture keeps it at +0x1C, and the first 64
-  // headers are checked at every offset 0x00 - 0x40 for a texture fetch (type 2) whose base is what the call made it;
-  // the offset most of them agree on is used, or pre-loading turns itself off with a log line.
-  // 28 Nov (review of b2398x: "0 of 64 headers ... pre-load OFF" in every run of all four games - it never worked):
-  // XGOffsetBaseTextureAddress does not SET the base, it ADDS r4 to it - `lwz r10,32(r3); rlwinm r11,r10,0,0,19;
-  // add r11,r11,r4; rlwimi r11,r10,0,20,31; stw r11,32(r3)` (b2398t listings, all four games): new = ((old & ~0xFFF) +
-  // r4) with old's low 12 bits kept. The hook runs at the function's ENTRY, so the old dwords are read here, and a
-  // header matches when its base dword is exactly what the game's own sum makes of them.
- public:
-  void OnGuestTextureAddressed(uint32_t header, uint32_t base, uint32_t mip) {  // the game's loading thread
-    (void)mip;
-    if (!texture_preload_on_ || tp_off_.load(std::memory_order_relaxed) || !header || !(base & ~0xFFFu)) return;  // (review) a base under 4 KB tells nothing apart
-    TexturePreloadItem item{header, base, XenosSwapCount(), {}};
-    const uint8_t* p = memory_->TranslateVirtual<const uint8_t*>(header + 4);   // dword 1 of every candidate offset
-    if (!p) return;
-    // (review) the header is ~0x34 bytes and this reads to +0x44: never past the header's own 4 KB page (an offset
-    // whose dword is not read is not checked either - TpRead keeps to the same page)
-    const uint32_t in_page = (0x1000u - ((header + 4) & 0xFFFu)) / 4;
-    item.read = std::min(kTpOffsets, in_page);
-    for (uint32_t k = 0; k < item.read; ++k) {
-      uint32_t v;
-      std::memcpy(&v, p + 4 * k, 4);
-      item.old1[k] = std::byteswap(v);
-    }
-    std::lock_guard<std::mutex> lock(tp_mutex_);
-    if (tp_queue_.size() < 65536) tp_queue_.push_back(item);
-    ++tp_seen_;
-  }
-
- private:
-  static constexpr uint32_t kTpOffsets = 17;  // 0x00 - 0x40, step 4
-  struct TexturePreloadItem {
-    uint32_t header = 0, base = 0;
-    uint64_t swap = 0;
-    std::array<uint32_t, kTpOffsets> old1{};  // at the hook (function entry): dword 1 (the base) of each offset
-    uint32_t read = 0;                         // how many of them were read (the rest lie past the header's page)
-  };
-  bool TpRead(uint32_t header, uint32_t offset, uint32_t tf[6]) const {
-    if (((header + offset) & 0xFFFu) + 24u > 0x1000u) return false;  // (review) never into the next page
-    const uint8_t* p = memory_->TranslateVirtual<const uint8_t*>(header + offset);
-    if (!p) return false;
-    for (int i = 0; i < 6; ++i) {
-      uint32_t v;
-      std::memcpy(&v, p + 4 * i, 4);
-      tf[i] = std::byteswap(v);
-    }
-    return true;
-  }
-  static bool TpMatches(const uint32_t tf[6], uint32_t base, uint32_t old1) {  // a texture fetch the call offset
-    const uint32_t want = (((old1 & ~0xFFFu) + base) & ~0xFFFu) | (old1 & 0xFFFu);   // the game's own sum (see above)
-    return (tf[0] & 3u) == 2u && tf[1] == want;
-  }
-  void DrainTexturePreload() {  // recording thread, once a frame, before the texture cache's EndFrame
-    const bool loading = last_frame_draws_ < 64;
-    const double budget = loading ? REXCVAR_GET(gow2_renderer_texture_preload_ms) : REXCVAR_GET(gow2_renderer_texture_preload_play_ms);
-    if (budget <= 0.0 || tp_offset_ == kTpOff) return;
-    const uint64_t swap = XenosSwapCount();
-    std::deque<TexturePreloadItem> items;
-    {
-      std::lock_guard<std::mutex> lock(tp_mutex_);
-      // At least 2 swaps old: UE3 fills the memory after it is given it (the pages it writes later still reload).
-      while (!tp_queue_.empty() && tp_queue_.front().swap + 2 <= swap) {
-        items.push_back(tp_queue_.front());
-        tp_queue_.pop_front();
-      }
-    }
-    if (items.empty()) return;
-    const auto t0 = std::chrono::steady_clock::now();
-    size_t used = 0;
-    uint32_t tf[6];
-    for (const TexturePreloadItem& it : items) {
-      if (MsSince(t0) >= budget) break;
-      ++used;
-      if (tp_offset_ == kTpLearning) {  // the once-only layout check
-        for (uint32_t k = 0; k < kTpOffsets; ++k)
-          if (k < it.read && TpRead(it.header, k * 4, tf) && TpMatches(tf, it.base, it.old1[k])) ++tp_votes_[k];
-        if (++tp_checked_ >= 64) {
-          const uint32_t best = uint32_t(std::max_element(tp_votes_.begin(), tp_votes_.end()) - tp_votes_.begin());
-          const bool ok = tp_votes_[best] * 4 >= tp_checked_ * 3;
-          tp_offset_ = ok ? best * 4 : kTpOff;
-          REXLOG_INFO("gow2_renderer: texture pre-load: fetch constant at header +0x{:02X} in {} of {} headers (expected "
-                      "+0x1C){}", best * 4, tp_votes_[best], tp_checked_, ok ? "" : " - too few agree, pre-load OFF");
-          if (!ok) {
-            tp_off_.store(true);
-            std::lock_guard<std::mutex> lock(tp_mutex_);
-            tp_queue_.clear();
-            return;
-          }
-        }
-        continue;  // the learning headers are not pre-loaded (their draws load them as before)
-      }
-      if (tp_offset_ / 4 >= it.read || !TpRead(it.header, tp_offset_, tf)) continue;
-      if (!TpMatches(tf, it.base, it.old1[tp_offset_ / 4])) {  // header reused / freed / moved since the hook
-        ++tp_stale_;
-        continue;
-      }
-      if (textures_->Preload(tf, frame_)) ++tp_loaded_;
-      else ++tp_known_;
-    }
-    textures_->FinishPreloads();
-    tp_ms_total_ += MsSince(t0);
-    if (used < items.size()) {  // the rest next frame, oldest first
-      std::lock_guard<std::mutex> lock(tp_mutex_);
-      for (size_t i = items.size(); i-- > used;) tp_queue_.push_front(items[i]);
-    }
-  }
-  static constexpr uint32_t kTpLearning = ~0u, kTpOff = ~0u - 1;
-  bool texture_preload_on_ = false;
+  // (review B: the texture pre-load of 23 Nov is removed - b2399a: it pre-loaded 0 textures in all four games, the game
+  // reports a texture after it is loaded. XenosGuestTextureAddressed stays as an empty call for the games' hooks.)
   bool reserve_upload_ = true;  // --gow2_renderer_reserve_upload (read once at start)
-  std::atomic<bool> tp_off_{false};
   uint32_t last_frame_draws_ = 0;
-  std::mutex tp_mutex_;
-  std::deque<TexturePreloadItem> tp_queue_;
-  uint64_t tp_seen_ = 0;  // under tp_mutex_
-  uint32_t tp_offset_ = kTpLearning, tp_checked_ = 0;
-  std::array<uint32_t, kTpOffsets> tp_votes_{};
-  uint64_t tp_loaded_ = 0, tp_known_ = 0, tp_stale_ = 0;
-  double tp_ms_total_ = 0.0;
-  uint64_t tp_logged_loaded_ = ~0ull;
 
   std::mutex created_mutex_;
   std::deque<CreatedShader> created_queue_;                  // filled by the game's loading thread
@@ -4364,9 +4262,23 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         host_presents_last_ = now;
       }
       if (presenter_ && o.presented && !host.presented) {
-        REXLOG_WARN("gow2_present: frames {}-{}: {} images handed to the presenter but none reached the screen "
-                    "(outdated drops {}, other failures {}) - the window's swap chain is not connected (GitHub #509)",
-                    frame_ + 1 - uint64_t(log_every_), frame_, o.presented, host.dropped_outdated, host.not_presented);
+        // Review B: a minimized or covered window shows nothing either, and that is no fault - the #509 freeze is the
+        // game's own window IN FRONT with nothing reaching it. Only that case is a warning.
+        bool in_front = true;
+#ifdef _WIN32
+        DWORD front_pid = 0;
+        const HWND front = GetForegroundWindow();
+        if (front) GetWindowThreadProcessId(front, &front_pid);
+        in_front = front && front_pid == GetCurrentProcessId() && !IsIconic(front);
+#endif
+        if (in_front)
+          REXLOG_WARN("gow2_present: frames {}-{}: {} images handed to the presenter but none reached the screen "
+                      "(outdated drops {}, other failures {}) while the game's window is in front - its swap chain is "
+                      "not connected (GitHub #509)",
+                      frame_ + 1 - uint64_t(log_every_), frame_, o.presented, host.dropped_outdated, host.not_presented);
+        else
+          REXLOG_INFO("gow2_present: frames {}-{}: {} images handed to the presenter, none shown - the window is "
+                      "minimized or not in front", frame_ + 1 - uint64_t(log_every_), frame_, o.presented);
       }
       REXLOG_INFO("gow2_present: ours frames {}-{}: swaps {} | presented {} (on screen {}, outdated drops {}, failed {}) "
                   "| refresh failed {} | gamma pass not run {} "
@@ -9905,7 +9817,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // seen, learn the pair: shaders of 3-vertex rectangle lists at 4x MSAA counted from frame 30; from frame 90 the
     // first pair with 30 such draws is taken.
     bool learned_clear = false;
-    if (!hint_clear && hint_clears_seen_ == 0 && REXCVAR_GET(gow2_renderer_learn_clear_pair) && prim == 0x08 &&
+    if (!hint_clear && hint_clears_seen_ == 0 && fc_.learn_clear_pair && prim == 0x08 &&
         msaa == 2 && index_count == 3 && vs_hash && ps_hash) {
       if (learned_clear_vs_) {
         learned_clear = vs_hash == learned_clear_vs_ && ps_hash == learned_clear_ps_;
@@ -10285,7 +10197,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       // the scene (rt0 base 1024 7e3, 2x MSAA) was never drawn - MSAA colour keys were not drawable,
       // so its resolve created an empty "resolve-only view" target fed from the depth tiles (dark silhouettes).
       // 2x MSAA colour is drawn now (--gow2_renderer_msaa2x_colour_draws); 4x stays as before (Gears 2/3 stand-ins).
-      const bool msaa2x_colour = colour_keys[k].msaa == 1 && REXCVAR_GET(gow2_renderer_msaa2x_colour_draws);
+      const bool msaa2x_colour = colour_keys[k].msaa == 1 && fc_.msaa2x_colour_draws;
       const bool drawable = draw_colour_ && (colour_keys[k].msaa == 0 || msaa2x_colour) &&
                             rr::ColorHostFormat(colour_keys[k].storage_class) != gpu::Format::kUnknown;
       if (drawable && msaa2x_colour) {
@@ -10452,7 +10364,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // waited for; --gow2_renderer_shader_wait_ms gives it a per-frame budget), and the resolves after it are reported
     // as incomplete rather than as differences.
     // Patch 0024 (Edge c8503efe6): an exporting draw waits for its shaders instead of losing its export.
-    const bool export_wait = memexport_ && REXCVAR_GET(gow2_renderer_export_wait) &&
+    const bool export_wait = memexport_ && fc_.export_wait &&
                              (vsg.memexport || (psg && psg->memexport));
     if (export_wait && vsg.state == rr::ShaderState::kPending && cache_->WaitReady(vsg, 2000.0)) ++stats_.export_waits;
     if (export_wait && psg && psg->state == rr::ShaderState::kPending && cache_->WaitReady(*psg, 2000.0))
@@ -10563,7 +10475,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // or other texture binding since: the backend still holds exactly these views - skip the lookups and the bind.
     const bool effect_bind=hdr_ && needs_ps && NativeSceneEffectsEnabled() && rr::native_hdr::FindSceneEffect(psg->ucode_hash);
     const bool scene_ui_bind = hdr_ && needs_ps && (psg->ucode_hash == rr::native_hdr::kSceneUi || effect_bind);
-    const bool native_ui_bind=hdr_ && needs_ps && REXCVAR_GET(gow2_hdr_ui_automatic) && native_hdr_valid_ &&
+    const bool native_ui_bind=hdr_ && needs_ps && fc_.hdr_ui_automatic && native_hdr_valid_ &&
         colour_rt[0] && colour_rt[0]->key==native_hdr_key_;
 
     bool tex_memo_hit = false;
@@ -10767,11 +10679,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         interp_pipelines_.insert(interp_key);
       }
     }
-    bool async_pso = REXCVAR_GET(gow2_renderer_async_pipelines) || vs_interp;
+    bool async_pso = fc_.async_pipelines || vs_interp;
     XENOS_SITE(1);
     // Job 037: a per-frame budget for waiting on new pipelines (--gow2_renderer_pipeline_wait_ms). While this frame has
     // waited less than the budget, pipelines are created (or waited for) synchronously; past it, as before.
-    const double pw = REXCVAR_GET(gow2_renderer_pipeline_wait_ms);  // patch 0047: negative = no cap
+    const double pw = fc_.pipeline_wait_ms;  // patch 0047: negative = no cap
     const double wait_budget = async_pso ? (pw < 0.0 ? 1e9 : pw) : 0.0;
     const bool budget_sync = !vs_interp && wait_budget > 0.0 && pipeline_wait_ms_frame_ < wait_budget;
     if (budget_sync) async_pso = false;
@@ -10780,7 +10692,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // 0.5.1: on a backend that can wait on its workers, a stand-in draw keeps async_pso and waits (bounded) below
     // (review: decided independently of the budget left - the shader waits above can spend it, and the old synchronous
     // build would then come back unbounded)
-    const bool standin_bounded = standin_wait && !vs_interp && async_pso && REXCVAR_GET(gow2_renderer_standin_bounded_wait) &&
+    const bool standin_bounded = standin_wait && !vs_interp && async_pso && fc_.standin_bounded_wait &&
                                  backend_->PipelineWaitSupported();
     // memexport draws write data that may be read later and never drawn again: those still build synchronously when the
     // bounded wait runs out (rare); full-screen passes, small targets and new VS repeat, so they are drawn a frame later.
@@ -11225,7 +11137,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // the switch off (then system flag 128 is clear and it writes nothing).
     const bool export_shader = vsg.memexport || (needs_ps && psg->memexport);
     const bool exports = memexport_ && export_shader;
-    if (exports && REXCVAR_GET(gow2_renderer_export_prepare_mirror)) MarkExports(r, vsg, true);  // patch 0024
+    if (exports && fc_.export_prepare_mirror) MarkExports(r, vsg, true);  // patch 0024
     if (export_shader) backend_->SetGuestWritable(true);
     if (hl_format_ && up_scene_done_ && !export_shader) HudlessDraw(colour_rt, ps, prim, index_count, depth_writes);
     const bool hdr_lineage_before=NativeSceneEffectsEnabled() && native_hdr_valid_ && colour_rt[0] &&
@@ -11290,13 +11202,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // at that key (the 640x360 7e3 translucency target, base 720 pitch 640), which then never got cleared and kept
     // last frame's contents. Clear such a real 4x twin too, with the clear's constant colour (colour only; a real 4x
     // depth twin is only logged for now).
-    if (is_clear && msaa && REXCVAR_GET(gow2_renderer_clear_msaa_twins)) {
+    if (is_clear && msaa && fc_.clear_msaa_twins) {
       for (uint32_t i = 0; i < 4; ++i) {
         if (!ps.blend.rt[i].write_mask || !((ps_colour >> i) & 1)) continue;
         const uint32_t ci = r[rr::reg::kColorInfo[i]];
         const rr::RenderTargetKey k4{Bits(ci, 0, 13) & (::xenos::edram::Tiles() - 1u), rr::ColorStorageClass(Bits(ci, 16, 4)), pitch, msaa};
         rr::RenderTarget* twin = rts_->FindAny(k4);  // patch 0141 review: either phase's twin
-        if ((!twin || !twin->texture || !twin->key.msaa) && REXCVAR_GET(gow2_renderer_msaa2x_colour_draws)) {
+        if ((!twin || !twin->texture || !twin->key.msaa) && fc_.msaa2x_colour_draws) {
           // the real twin can be the 2x target at the full pitch (the scene, base 1024 7e3).
           twin = rts_->FindAny({k4.base_tiles, k4.storage_class, pitch * 2, 1u});
           if (twin && twin->texture && i == 0 && psg && psg->constant_color0 >= 0) ++stats_.msaa2x_twin_clears;
@@ -15634,20 +15546,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                     frame_ - uint64_t(log_every_) + 1, frame_, pre_done_.load(), pre_failed_.load(),
                     double(pre_us_.load()) / 1000.0, PreQueued());
       }
-      if (texture_preload_on_ && tp_loaded_ + tp_known_ + tp_stale_ != tp_logged_loaded_) {  // 23 Nov
-        tp_logged_loaded_ = tp_loaded_ + tp_known_ + tp_stale_;
-        uint64_t seen, queued;
-        {
-          std::lock_guard<std::mutex> lock(tp_mutex_);
-          seen = tp_seen_;
-          queued = tp_queue_.size();
-        }
-        REXLOG_INFO("gow2_renderer: frames {}-{}: texture pre-load: {} reported by the game, {} pre-loaded, {} already "
-                    "known, {} header changed, {} waiting, {:.0f} ms | first binds that found a pre-loaded texture {} "
-                    "(totals so far)",
-                    frame_ - uint64_t(log_every_) + 1, frame_, seen, tp_loaded_, tp_known_, tp_stale_, queued,
-                    tp_ms_total_, textures_ ? textures_->PreloadHits() : 0);
-      }
       detail_base_ = bs;
       drawn_base_ = stats_.drawn;
     }
@@ -16018,6 +15916,17 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint32_t resolve_sig_f1_ = 0;
   uint32_t pending_this_frame_ = 0, shader_errors_this_frame_ = 0, pipeline_failures_this_frame_ = 0;
   double pipeline_wait_ms_frame_ = 0.0;  // job 037: time waited for new pipelines in this frame
+  struct FrameCvars {  // review B: Draw's switches as read at the frame's start (the cvars' own defaults until then)
+    bool async_pipelines = REXCVAR_GET(gow2_renderer_async_pipelines);
+    double pipeline_wait_ms = REXCVAR_GET(gow2_renderer_pipeline_wait_ms);
+    bool standin_bounded_wait = REXCVAR_GET(gow2_renderer_standin_bounded_wait);
+    bool export_wait = REXCVAR_GET(gow2_renderer_export_wait);
+    bool msaa2x_colour_draws = REXCVAR_GET(gow2_renderer_msaa2x_colour_draws);
+    bool learn_clear_pair = REXCVAR_GET(gow2_renderer_learn_clear_pair);
+    bool hdr_ui_automatic = REXCVAR_GET(gow2_hdr_ui_automatic);
+    bool export_prepare_mirror = REXCVAR_GET(gow2_renderer_export_prepare_mirror);
+    bool clear_msaa_twins = REXCVAR_GET(gow2_renderer_clear_msaa_twins);
+  } fc_;
   double depth_wait_left_ms_ = 0.0;      // patch 0132: this frame's wait left for depth-only / shadow pipelines
   size_t frames_in_flight_ = 2;          // patch 0133: --gow2_renderer_frames_in_flight
   // Patch 0063 (load hold): this frame's pending pipelines (one per description), the load window, the hold budget.
@@ -16321,8 +16230,9 @@ void XenosGuestShaderCreated(bool is_vertex, uint32_t guest_address, uint32_t si
   if (g_release_target && REXCVAR_GET(gow2_renderer_shader_precreate))
     g_release_target->OnGuestShaderCreated(is_vertex, guest_address, size_bytes);
 }
-void XenosGuestTextureAddressed(uint32_t header, uint32_t base_address, uint32_t mip_address) {  // 23 Nov
-  if (g_release_target) g_release_target->OnGuestTextureAddressed(header, base_address, mip_address);
+// Review B: the texture pre-load is removed (it never pre-loaded a texture); the games' hooks still call this.
+void XenosGuestTextureAddressed(uint32_t header, uint32_t base_address, uint32_t mip_address) {
+  (void)header; (void)base_address; (void)mip_address;
 }
 
 bool XenosRendererPresents() { return g_renderer_presents; }

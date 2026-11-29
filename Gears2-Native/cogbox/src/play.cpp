@@ -336,17 +336,10 @@ static bool apply_menu_changes(App &a, int g, const std::string &logDir)
 // (prepared-for.txt in the game's shader cache, written when Prepare all shaders finishes)
 static std::string prepared_key(App &a, int g)
 {
-    const std::string fp = report_graphics_fingerprint();
-    if (fp.empty()) return std::string();
-    std::string key = std::string(gs::runs_vulkan(a.cur[g], a.env[g]) ? "vulkan: " : "d3d12: ") + fp;
-    // to-do list 25 Nov (Deck): under Wine / Proton the compatibility stack builds the pipelines too (vkd3d-proton, its
-    // cache) - a new Wine or Proton version says "prepare again" once; the caches themselves are never removed. (Not on a
-    // Mac: CrossOver's version is not part of the key.) An unknown version keeps the key as before.
-    if (a.proton.wine && a.proton.hostSystem != "Darwin") {
-        if (!a.proton.wineVersion.empty()) key += "|wine=" + a.proton.wineVersion;
-        if (!a.proton.protonVersion.empty()) key += "|proton=" + a.proton.protonVersion;
-    }
-    return key;
+    // Review B: the key also names this COGBox version (a new release changes the shaders and the upgrade moves the old
+    // pipeline files away - without it a player who had prepared was never asked again and played into a cold driver
+    // cache), and the Wine / Proton versions only by major.minor (proton.cpp prepared_key).
+    return proton::prepared_key(report_graphics_fingerprint(), gs::runs_vulkan(a.cur[g], a.env[g]), COGBOX_VERSION, a.proton);
 }
 
 void play_start(App &a, int g, bool prepare)
@@ -437,7 +430,8 @@ void play_start(App &a, int g, bool prepare)
             if (!now.empty() && was != now) {
                 ask(a, "coldprep", g, tr("Prepare the shaders first?"),
                     std::string(tr(was.empty() ? "The shaders haven't been prepared for this PC yet."
-                                               : "Your graphics driver, graphics card or Graphics API has changed since the shaders were prepared.")) +
+                                               : a.wine ? "Your graphics driver, graphics card, Graphics API, COGBox or Proton / Wine version has changed since the shaders were prepared."
+                                                        : "Your graphics driver, graphics card or Graphics API has changed since the shaders were prepared."   /* (also after a COGBox update; the translated text is kept) */)) +
                         " " + tr("Without them, the first minutes of play stutter while the graphics driver builds them.") + "\n\n" +
                         tr("Prepare all shaders now? It takes a few minutes, once; the game opens to build them, closes, then starts again to play."),
                     { tr("Prepare now"), tr("Play now"), tr("Don't ask again") });

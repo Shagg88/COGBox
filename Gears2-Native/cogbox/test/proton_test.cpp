@@ -28,6 +28,32 @@ static proton::Inputs inputs(std::map<std::string, std::string> env, std::map<st
 
 int main()
 {
+    // ---- review B: the "shaders prepared for" key
+    EQ(proton::version_major_minor("10.0-rc3"), "10.0");
+    EQ(proton::version_major_minor("GE-Proton10-34"), "10");
+    EQ(proton::version_major_minor("experimental-10.0-20261125"), "10.0");
+    EQ(proton::version_major_minor("Proton - Experimental"), "");
+    EQ(proton::version_major_minor("9.0-4"), "9.0");
+    EQ(proton::version_major_minor(""), "");
+    {
+        proton::Info win;   // Windows: no Wine part
+        EQ(proton::prepared_key("NVIDIA 3080 Ti 32.0.15; ", false, "0.7.0", win), "d3d12: NVIDIA 3080 Ti 32.0.15; |cogbox=0.7.0");
+        EQ(proton::prepared_key("", false, "0.7.0", win), "");   // unknown graphics: never asked
+        CHECK(proton::prepared_key("x", false, "0.6.9", win) != proton::prepared_key("x", false, "0.7.0", win));   // a new release asks once
+        CHECK(proton::prepared_key("x", true, "0.7.0", win) != proton::prepared_key("x", false, "0.7.0", win));
+        proton::Info a, b, c, mac;
+        a.wine = b.wine = c.wine = mac.wine = true;
+        a.hostSystem = b.hostSystem = c.hostSystem = "Linux";
+        mac.hostSystem = "Darwin";
+        a.wineVersion = "10.0"; a.protonVersion = "experimental-10.0-20261125";
+        b.wineVersion = "10.0"; b.protonVersion = "experimental-10.0-20261129";   // the next daily build
+        c.wineVersion = "11.0"; c.protonVersion = "GE-Proton11-2";
+        mac.wineVersion = "10.0";
+        EQ(proton::prepared_key("x", false, "0.7.0", a), "d3d12: x|cogbox=0.7.0|wine=10.0|proton=10.0");
+        CHECK(proton::prepared_key("x", false, "0.7.0", a) == proton::prepared_key("x", false, "0.7.0", b));   // not asked again
+        CHECK(proton::prepared_key("x", false, "0.7.0", a) != proton::prepared_key("x", false, "0.7.0", c));   // a new major: asked
+        EQ(proton::prepared_key("x", false, "0.7.0", mac), "d3d12: x|cogbox=0.7.0");
+    }
     // ---- paths
     EQ(proton::to_wine("/home/deck/Games", ""), "Z:\\home\\deck\\Games");
     EQ(proton::to_wine("/home/deck/Games/", ""), "Z:\\home\\deck\\Games");

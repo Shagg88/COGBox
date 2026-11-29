@@ -21,6 +21,7 @@
 #include <ue3/shadow_cap.h>  // --gowj_shadow_cap (shared with Gears 3)
 #include <ue3/aspect.h>  // the ultrawide shape maths (shared)
 #include <ue3/menu_fps.h>  // GitHub #101 front-end cap (layer 2, shared with Gears 2)
+#include <ue3/idle_spin.h>  // review B: the idle work-queue thread's wait
 #include <ue3/native_viewport.h>  // 0.6.6 true 1080p menus
 #include <ue3/tick_log.h>  // --gowj_tick_log (shared)
 #include <ue3/objects.h>
@@ -1408,13 +1409,25 @@ extern "C" void sub_8275B278(PPCContext& __restrict ctx, uint8_t* base) {  // FC
 REXCVAR_DEFINE_BOOL(gowj_idle_worker_sleep, true, "Judgment",
                     "The engine's queued-work thread sleeps 1 ms when its queue is empty instead of yielding in a loop "
                     "(which keeps a whole CPU core busy). false = the game's own Sleep(0)");
+REXCVAR_DEFINE_INT32(gowj_idle_worker_spin_us, 200, "Judgment",
+                     "With --gowj_idle_worker_sleep: microseconds the queued-work thread keeps yielding after it last "
+                     "had work before it starts sleeping 1 ms per look (new work then waits no timer tick). 0 = sleep "
+                     "at once, as 0.7.0");
 extern "C" void __imp__sub_82DB38F8(PPCContext& ctx, uint8_t* base);
 extern "C" void sub_82DB38F8(PPCContext& ctx, uint8_t* base) {
   static const bool idle_sleep = REXCVAR_GET(gowj_idle_worker_sleep);
   if (idle_sleep && ctx.r3.u32 == 0 && static_cast<uint32_t>(ctx.lr) == 0x82403618u) {
     static std::atomic<bool> logged{false};
-    if (!logged.exchange(true)) REXLOG_INFO("gowj_idle_worker_sleep: the queued-work thread sleeps 1 ms when idle");
-    ctx.r3.u64 = 1;  // Sleep(1) through the game's own path (SleepEx -> KeDelayExecutionThread)
+    static const int64_t spin_us = std::clamp(REXCVAR_GET(gowj_idle_worker_spin_us), 0, 100000);
+    if (!logged.exchange(true))
+      REXLOG_INFO("gowj_idle_worker_sleep: the queued-work thread sleeps 1 ms when idle (after {} us of yielding)", spin_us);
+    // Review B: yield (the game's own Sleep(0)) for the first spin_us after the loop last had work, then 1 ms sleeps.
+    thread_local ue3::idle_spin::State spin;
+    if (ue3::idle_spin::ShouldSleep(spin, ue3::idle_spin::NowUs(), spin_us))
+      ctx.r3.u64 = 1;  // Sleep(1) through the game's own path (SleepEx -> KeDelayExecutionThread)
+    __imp__sub_82DB38F8(ctx, base);
+    ue3::idle_spin::NoteExit(spin, ue3::idle_spin::NowUs());
+    return;
   }
   __imp__sub_82DB38F8(ctx, base);
 }
