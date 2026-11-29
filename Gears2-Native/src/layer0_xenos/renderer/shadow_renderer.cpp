@@ -982,6 +982,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     draw_colour_ = REXCVAR_GET(gow2_renderer_colour);
     ps_placeholder_ = REXCVAR_GET(gow2_renderer_ps_placeholder);  // 0.7.0
     rect_list_depth_clamp_ = REXCVAR_GET(gow2_renderer_rect_list_depth_clamp);  // 0.7.0
+    guard_band_ = REXCVAR_GET(gow2_renderer_guard_band);  // 0.7.0
     clamp_next_base_ = REXCVAR_GET(gow2_renderer_clamp_next_base);
     {
       const std::string alt = REXCVAR_GET(gow2_renderer_alt_rule);
@@ -10860,6 +10861,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       v.z_min *= 0.5f;  // exact: guest [0, 1] -> host [0, 0.5]
       v.z_max *= 0.5f;
     }
+    ApplyGuardBand(v, r, prim == 0x08);  // 0.7.0
     SystemConstants sc{};
     sc.sys0[0] = (v.w_not_reciprocal ? 1u : 0u) | (v.xy_divided_by_w ? 2u : 0u) | (v.z_divided_by_w ? 4u : 0u) |
                  (ps.raster.primitive_polygonal ? 8u : 0u) |
@@ -13923,6 +13925,33 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     stats_.shader_wait_ms += ms;
   }
 
+  // 0.7.0 guard band (found by Xenia Edge c47487a9b; our own form): the Xenos clips X and Y at PA_CL_GB_HORZ /
+  // VERT_CLIP_ADJ times W, not at the viewport, and never clips rectangle lists - pixels outside the viewport but
+  // inside the scissor are drawn. The host clips at its viewport, so the draw's host viewport is widened about its
+  // centre by that factor (rectangle lists: as far as the API's viewport bounds allow) and the vertex shader's NDC
+  // scale / offset divided by it: every vertex lands on the same pixel, and the host clip planes sit where the
+  // guest's do. Only the backend's viewport and the system constants change (ps.viewport stays the guest's for every
+  // other reader). Clipping disabled: unchanged (already a viewport the size of the API bounds).
+  void ApplyGuardBand(rr::ViewportState& v, const uint32_t* r, bool rect_list) const {
+    if (!guard_band_ || v.clip_disabled) return;
+    const float adj[2] = {std::bit_cast<float>(r[0x2305]), std::bit_cast<float>(r[0x2303])};  // HORZ / VERT_CLIP_ADJ
+    float* const pos[2] = {&v.x, &v.y};
+    float* const ext[2] = {&v.width, &v.height};
+    for (uint32_t i = 0; i < 2; ++i) {
+      const float e = *ext[i];
+      if (!(e > 0.0f)) continue;
+      const float c = *pos[i] + e * 0.5f;
+      const float room = std::min(c + 32768.0f, 32767.0f - c);  // D3D12 / Vulkan viewport bounds
+      const float gmax = room > 0.0f ? 2.0f * room / e : 1.0f;
+      const float g = std::min(rect_list ? gmax : adj[i], gmax);
+      if (!(g > 1.0f)) continue;  // (NaN / unset registers: as before)
+      *ext[i] = e * g;
+      *pos[i] = c - *ext[i] * 0.5f;
+      v.ndc_scale[i] /= g;
+      v.ndc_offset[i] /= g;
+    }
+  }
+
   void SkipForShaders(bool pending) {
     TraceDraw(pending ? "skipped: shader / pipeline pending" : "skipped: shader / pipeline failed");  // patch 0016
     if (pending) {
@@ -15611,6 +15640,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   bool draw_colour_ = true;    // --gow2_renderer_colour
   bool ps_placeholder_ = true;  // --gow2_renderer_ps_placeholder (0.7.0)
   bool rect_list_depth_clamp_ = true;  // --gow2_renderer_rect_list_depth_clamp (0.7.0)
+  bool guard_band_ = true;  // --gow2_renderer_guard_band (0.7.0)
   bool clamp_next_base_ = true;  // --gow2_renderer_clamp_next_base
   int alt_mode_ = 0;           // --gow2_renderer_alt_rule: 0 off, 2 always
   bool alt_active_ = false;

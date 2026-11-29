@@ -71,6 +71,8 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_rect_list_depth_clamp, true, "Gears2",
                     "0.7.0 (found by Xenia Edge 62a3fc714): rectangle lists are drawn whole with their depth clamped, as on the Xenos, instead of clipped at the near / far planes. false = clipped, as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_vs_round_toward_zero, true, "Gears2",
                     "0.7.0 (the Xenos ALU rounds every sum and product toward zero and does not fuse multiply-adds - found by Xenia Edge 043a7cb40 / 0558d6242, which fixed z-fighting and geometry lost at the near / far plane with it): vertex shaders round each add, multiply, multiply-add and dot-product step toward zero (an exact error term, then one step back when the host rounded away from zero). Pixel shaders keep the host rounding (too costly per pixel). false = host rounding, as before");
+REXCVAR_DEFINE_BOOL(gow2_renderer_guard_band, true, "Gears2",
+                    "0.7.0 (found by Xenia Edge c47487a9b): X and Y are clipped at the Xenos guard band (PA_CL_GB_*_CLIP_ADJ times W) instead of the viewport, and rectangle lists are not clipped - what lies outside the viewport but inside the scissor is drawn, as on the console. false = clipped at the viewport, as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_translate_async, false, "Gears2",
                     "r070 (job b2398q: from a cold shader cache the chapter recipe pack translated its shaders on the "
                     "renderer thread - ~20% of it, Gears 3 ~10.2 ms frames against ~8.2 for the first ~30 s): those "
