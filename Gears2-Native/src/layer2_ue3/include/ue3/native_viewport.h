@@ -35,6 +35,11 @@ namespace ue3::native_viewport {
 inline std::atomic<uint32_t> g_viewport{0};  // the game's FViewport (guest address)
 inline std::atomic<uint32_t> g_lines{0};     // the true-1080p screen height (0 = off)
 inline std::atomic<bool> g_installed{false};
+// 0.7.0 (review A / B, 28 Nov): the screen width the game's own size function made (each game's NativeSceneWidth hook
+// reports it). At 800 lines in the 16:10 video mode Gears 3 / Judgment's FViewport still reports the console's 1280x720,
+// and 1280 x 800 / 720 = 1424 is wider than the 1280-wide screen; no menu may be laid out wider than the screen.
+inline std::atomic<uint32_t> g_screen_w{0};
+inline void NoteScreenWidth(uint32_t w) { if (w >= 320u && w <= 8192u) g_screen_w.store(w, std::memory_order_relaxed); }
 inline PPCFunc* g_orig_x = nullptr;
 inline PPCFunc* g_orig_y = nullptr;
 inline uint32_t g_fn_x = 0, g_fn_y = 0, g_slot = 0;
@@ -64,7 +69,10 @@ inline Size ScalePair(uint32_t w, uint32_t h) {
   if (h >= l) return { w, h };
   const uint32_t den = h > 720u ? h : 720u;
   if (uint64_t(w) * 720u > uint64_t(1280u) * den) return { w, h };
-  return { (w * l / den + 7u) / 8u * 8u, (h * l / den + 1u) & ~1u };
+  uint32_t nw = (w * l / den + 7u) / 8u * 8u;
+  const uint32_t sw = g_screen_w.load(std::memory_order_relaxed);
+  if (sw && nw > sw) nw = sw;  // 0.7.0: never wider than the screen (16:10 at 800 lines: 1280x720 -> 1280x800)
+  return { nw, (h * l / den + 1u) & ~1u };
 }
 
 inline void SizeXHook(PPCContext& ctx, uint8_t* base) {

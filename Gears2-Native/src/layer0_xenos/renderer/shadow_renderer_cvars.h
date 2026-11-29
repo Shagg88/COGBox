@@ -305,6 +305,7 @@ REXCVAR_DECLARE(bool, gow2_upscale_dejitter_depth);
 REXCVAR_DECLARE(bool, gow2_upscale_passthrough);
 REXCVAR_DECLARE(bool, gow2_upscaler_early_start);
 REXCVAR_DECLARE(bool, gow2_renderer_export_pipeline_early);
+REXCVAR_DECLARE(bool, gow2_renderer_precreate_no_alpha);
 REXCVAR_DECLARE(bool, gow2_upscale_resize_recreate);
 REXCVAR_DECLARE(bool, gow2_upscale_resize_reset);
 REXCVAR_DECLARE(int32_t, gow2_upscale_jitter_scope);

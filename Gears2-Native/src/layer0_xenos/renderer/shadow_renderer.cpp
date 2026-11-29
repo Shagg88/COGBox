@@ -642,6 +642,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     if (ps_noat_from_swap_) ps_no_alpha_variant_ = false;  // on from that swap (the warm-up still makes the variants)
     // b2399o (review): both variants made ahead whether or not the pre-translation threads run (DrainCreatedShaders)
     pre_both_variants_ = ps_no_alpha_variant_ || ps_noat_from_swap_ != 0;
+    precreate_no_alpha_ = REXCVAR_GET(gow2_renderer_precreate_no_alpha);  // 28 Nov reviews: off until it shows a gain
     cache_->SetMulMinAbs(REXCVAR_GET(gow2_renderer_dxbc_mul_min_abs));  // job 634
     {
       rr::ShaderCache::Lean lean;  // job 636
@@ -2313,7 +2314,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }).detach();
     pre_threads_on_ = true;
     REXLOG_INFO("gow2_renderer: shaders the game creates: pixel shaders pre-translated {} (b2399j)",
-                pre_both_variants_ ? "with and without the alpha test (both variants the draws ask for)" : "as drawn (one variant)");
+                pre_both_variants_ && precreate_no_alpha_ ? "with and without the alpha test (both variants the draws ask for)" : "as drawn (one variant)");
     REXLOG_INFO("gow2_renderer: shaders the game creates are translated on {} background thread(s) ({} usable logical "
                 "processors, switch {}{}; normal priority on loading screens / menus, lowest in play), not on the "
                 "render thread (gow2_renderer_shader_precreate_threads)", n, usable, want, want < 0 ? " = automatic" : "");
@@ -2353,7 +2354,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         const auto t0 = std::chrono::steady_clock::now();
         // 28 Nov (b2399j): the variant most draws ask for first (no alpha test), then the one with it
         // (review) counted by variant 0, the one every shader has; a failed variant 1 is translated by its draw as before
-        if (!c.is_vertex && pre_both_variants_) cache_->PreTranslate(dwords.data(), dwords.size(), false, 1);
+        if (!c.is_vertex && pre_both_variants_ && precreate_no_alpha_) cache_->PreTranslate(dwords.data(), dwords.size(), false, 1);  // (28 Nov reviews: same switch)
         const bool ok = cache_->PreTranslate(dwords.data(), dwords.size(), c.is_vertex, 0);
         if (ok) pre_done_.fetch_add(1, std::memory_order_relaxed);
         else pre_failed_.fetch_add(1, std::memory_order_relaxed);
@@ -2369,6 +2370,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
   }
   bool pre_threads_on_ = false;
+  bool precreate_no_alpha_ = false;  // --gow2_renderer_precreate_no_alpha (28 Nov reviews)
   bool pre_both_variants_ = false;  // 28 Nov (b2399j): pixel shaders pre-translated in both alpha-test variants
   std::atomic<bool> pre_loading_{true};  // the last frame had under 64 draws (loading screen / menu)
   std::mutex pre_mutex_;
@@ -2432,7 +2434,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       // b2399o (28 Nov): the no-alpha-test variant too, while the game is still loading (see ShaderCache::
       // PrecreateNoAlpha); its DXBC is usually in the store already (pre-translation threads, b2399j)
       const auto precreate_no_alpha = [&] {
-        if (c.is_vertex || !pre_both_variants_ || cache_->Find(h, false, 1)) return;
+        if (c.is_vertex || !pre_both_variants_ || !precreate_no_alpha_ || cache_->Find(h, false, 1)) return;
         host_dwords();
         cache_->PrecreateNoAlpha(h, dwords.data(), dwords.size());
         ++stats_.created_no_alpha;
@@ -8997,7 +8999,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                     "static, {:.1f} not matched, table full {}, pipeline not ready {}, other size {}, depth target changed "
                     "{}, over {} entries {} (ID table {} objects); {} moving identities (found moving {:.1f}/frame; differed "
                     "{:.1f}/frame, not yet confirmed {:.1f}/frame - perf071); came back to their own carried entry {:.1f}/frame, "
-                    "ambiguous pairings {:.1f}/frame (0.7.1)",
+                    "ambiguous pairings {:.1f}/frame (0.7.0)",
                     om_tracked_ / f, om_matched_ / f, om_fast_ / f, om_drawn_ / f, om_frames_, om_dedup_ / f, om_static_ / f,
                     (om_tracked_ - om_matched_) / f, om_full_, om_pending_, om_size_miss_, om_key_miss_, kOmMaxEntries,
                     om_overflow_, kOmMaxObjects, om_moving_.size(), om_moving_found_ / f, om_moving_seen_ / f,

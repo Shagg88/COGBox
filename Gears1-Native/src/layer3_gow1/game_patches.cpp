@@ -202,6 +202,7 @@ void Gow1NativeSceneWidth(PPCRegister& r31) {  // before `li r5,120` at 0x824BC4
   static std::atomic<bool> logged{false};
   const uint32_t width = Gow1NativeWidth(r31.u32);
   if (!logged.exchange(true)) REXLOG_INFO("gow1_native_lines: screen width {} -> {}", r31.u32, width);
+  ue3::native_viewport::NoteScreenWidth(width);  // 0.7.0: the menus never wider than this
   r31.u64 = width;
 }
 void Gow1NativeDeviceHeight(PPCRegister& r11) {  // after `li r11,720` at 0x824BC490: the height beside that width

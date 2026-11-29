@@ -60,7 +60,7 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_wait_urgent, true, "Gears2",
                     "builds it. false = as 0.6.9: it stayed at the back of the queue while the bounded wait ran out. "
                     "D3D12 and Vulkan");
 REXCVAR_DEFINE_INT32(gow2_renderer_recipe_priority, -3, "Gears2",
-                     "0.7.1: Windows priority of the pipeline workers while they build chapter recipe pack pipelines: -3 "
+                     "0.7.0: Windows priority of the pipeline workers while they build chapter recipe pack pipelines: -3 "
                      "auto (below normal while gow2_renderer_recipe_play_workers limits them, else the workers' own), -2 "
                      "lowest, -1 below normal, 0 normal (0.7.0). A pipeline a draw needs is never a recipe job");
 REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_translate_async, false, "Gears2",
@@ -70,7 +70,7 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_translate_async, false, "Gears2",
                     "ones. false = as 0.7.0 (the default until it is measured: translated on the renderer thread, 4 ms a frame at "
                     "most). D3D12 and Vulkan");
 REXCVAR_DEFINE_INT32(gow2_renderer_recipe_play_workers, 0, "Gears2",
-                     "0.7.1 (Gears 3 / Judgment: 'Building shaders' near 64 for ~30 s at about half the frame rate): at most "
+                     "0.7.0 (Gears 3 / Judgment: 'Building shaders' near 64 for ~30 s at about half the frame rate): at most "
                      "this many chapter recipe pack pipelines are built at once while the game is being played, at the "
                      "start-up backlog priority (they were taken like a draw's own request: every worker, normal priority). "
                      "A pipeline a draw is waiting for is never held back; in menus, loading and pause all workers take "
@@ -782,10 +782,14 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_transfer_mixed_bpp, false, "Gears2",
                     "targets (Canary's sample mapping). Off = those tiles stay as the host texture last held them "
                     "('unknown ... colour' in the summary; Gears 3 ch22: ~476 tiles a frame, incl. the per-object "
                     "shadow depth)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_export_pipeline_early, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_precreate_no_alpha, false, "Gears2",
+                    "b2399o (off: no gain measured - b2399q / b2399r level start unchanged): the no-alpha-test variant of a "
+                    "pixel shader the game creates is made ahead on loading frames as well as variant 0");
+REXCVAR_DEFINE_BOOL(gow2_renderer_export_pipeline_early, false, "Gears2",
                     "b2399j: a vertex shader that memexports, created by the game, has its export-only draw's pipeline "
                     "queued on a pipeline worker at once (Gears 3's cold menu froze 330 - 365 ms making it inside the "
-                    "draw). Off: made by the first such draw, synchronously");
+                    "draw). Off (default since 28 Nov: it never fired in b2399o / q / r): made by the first such draw, "
+                    "synchronously");
 REXCVAR_DEFINE_BOOL(gow2_renderer_memexport, false, "Gears2",
                     "Gears 3 (notes/11): run vertex shaders that memexport - their eA/eM writes go to the guest-memory "
                     "mirror (u0), export-only draws (no rasterization) run as point lists with no targets, the written "
@@ -1030,11 +1034,11 @@ REXCVAR_DEFINE_BOOL(gow2_upscale_character_motion, false, "Gears2",
 REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_address_key, false, "Gears2",
                     "Object motion: also key draws by their vertex / index addresses (the first take; Gears 1 characters never matched)");
 REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_carry, true, "Gears2",
-                    "0.7.1 (b2397v: Judgment's still props found moving): last frame's object entries no draw took stay one "
+                    "0.7.0 (b2397v: Judgment's still props found moving): last frame's object entries no draw took stay one "
                     "frame more, so an object that drops out for a frame (occlusion at the edge of view) comes back to its "
                     "own entry instead of another piece of the same mesh. false = 0.7.0");
 REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_unique, true, "Gears2",
-                    "0.7.1: a pairing whose runner-up was nearly as near (within 2x the winner's distance) never counts "
+                    "0.7.0: a pairing whose runner-up was nearly as near (within 2x the winner's distance) never counts "
                     "as an object moving by itself. false = 0.7.0");
 REXCVAR_DEFINE_BOOL(gow2_upscale_object_motion_fast_match, true, "Gears2",
                     "0.7.0 (Gears 3 upscaled cost ~2.4 ms more CPU a frame): object motion first tries the draw at the same "

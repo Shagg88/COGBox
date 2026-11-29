@@ -267,6 +267,7 @@ void Gow3NativeSceneWidth(PPCRegister& r11) {  // before the width's store (belo
   if (!Gow3NativeLines()) return;
   const uint32_t width = Gow3NativeWidth(r11.u32);
   GOW3_LOG_ONCE("gow3_native_lines: screen width {} -> {}", r11.u32, width);
+  ue3::native_viewport::NoteScreenWidth(width);  // 0.7.0: the menus never wider than this
   r11.u64 = width;
 }
 void Gow3NativeSceneWidthMax(PPCRegister& r11) { Gow3NativeSceneWidth(r11); }  // after `li r11,1280` (one name per hook)

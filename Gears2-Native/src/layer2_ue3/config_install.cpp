@@ -76,6 +76,30 @@ REXCVAR_DEFINE_BOOL(gow2_pause_fullscreen, false, "Gears2",
                     "GitHub #420)");
 
 namespace {
+// 0.7.0 (28 Nov reviews): every file this writes for the game's view is written whole - to <name>.new, closed and
+// checked, then renamed over the old one; a failed write or close removes the .new and leaves the old file as it was.
+static bool WriteWholeFile(const std::filesystem::path& path, const void* data, size_t size) {
+  std::filesystem::path staging = path;
+  staging += ".new";
+  {
+    std::ofstream w(staging, std::ios::binary | std::ios::trunc);
+    w.write(static_cast<const char*>(data), std::streamsize(size));
+    w.close();
+    if (!w) {
+      std::error_code ignored;
+      std::filesystem::remove(staging, ignored);
+      return false;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(staging, path, ec);
+  if (ec) {
+    std::error_code ignored;
+    std::filesystem::remove(staging, ignored);
+    return false;
+  }
+  return true;
+}
 constexpr const char* kGameDevice = "\\Device\\Harddisk0\\Partition1";
 constexpr const char* kOverlayDevice = "\\Device\\Ue3IniOverlay";
 
@@ -1062,9 +1086,7 @@ void InstallModOverlay(rex::Runtime* runtime, std::map<std::string, std::filesys
       }
       if (!changed) continue;
       const fs::path tocOut = out_dir / tname;
-      std::ofstream o(tocOut, std::ios::binary | std::ios::trunc);
-      o << outText;
-      if (o) map[tl] = tocOut;
+      if (WriteWholeFile(tocOut, outText.data(), outText.size())) map[tl] = tocOut;  // 0.7.0: written whole
       REXLOG_INFO("ue3_mods: {}: {} line(s) changed or added (given the replaced files' size and MD5)", tname, changed);
     }
     const std::string devname = std::string("\\Device\\Ue3ModOverlay") + std::to_string(devices);
@@ -1148,10 +1170,7 @@ void AddPackagePatch(rex::Runtime* runtime, std::map<std::string, std::filesyste
   const fs::path out_dir = runtime->user_data_root() / "package-patches";
   fs::create_directories(out_dir, ec);
   const fs::path out = out_dir / rex::to_path(real);
-  std::ofstream o(out, std::ios::binary | std::ios::trunc);
-  o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-  o.close();
-  if (!o) {
+  if (!WriteWholeFile(out, bytes.data(), bytes.size())) {
     REXLOG_WARN("{}: could not write {}", what, out.string());
     return;
   }
@@ -1283,9 +1302,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     if (n == "Coalesced_int.bin" || written == 0)
       for (const std::string& l : log) REXLOG_INFO("ue3_ini_edits: {}: {}", n, l);
     const std::vector<uint8_t> edited = ue3::WriteConfigBundle(bundle);
-    std::ofstream o(out_dir / n, std::ios::binary | std::ios::trunc);
-    o.write(reinterpret_cast<const char*>(edited.data()), std::streamsize(edited.size()));
-    if (!o) {
+    if (!WriteWholeFile(out_dir / n, edited.data(), edited.size())) {
       REXLOG_WARN("ue3_ini_edits: could not write {}", (out_dir / n).string());
       continue;
     }

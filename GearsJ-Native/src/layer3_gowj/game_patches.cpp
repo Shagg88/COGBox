@@ -1002,6 +1002,7 @@ void GowjNativeSceneWidth(PPCRegister& r5) {  // before `lis r11,-31925` at 0x82
   static bool l = false;
   const uint32_t width = GowjNativeWidth(r5.u32);
   LogOnce(l, "native lines: screen width", uint32_t(r5.u32), width);
+  ue3::native_viewport::NoteScreenWidth(width);  // 0.7.0: the menus never wider than this
   r5.u64 = width;
 }
 void GowjNativeCallHeight(PPCRegister& r6) {  // after `li r6,720` at 0x829926A4: the height passed with the width

@@ -685,6 +685,7 @@ void Gow2NativeSceneWidth(PPCRegister& r11) {
   static bool logged = false;
   const uint32_t width = Gow2NativeWidth(r11.u32);
   if (!logged) { logged = true; REXLOG_INFO("gow2_native_lines: screen width {} -> {}", r11.u32, width); }
+  ue3::native_viewport::NoteScreenWidth(width);  // 0.7.0: the menus never wider than this
   r11.u64 = width;
 }
 

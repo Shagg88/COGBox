@@ -2,7 +2,7 @@ COGBox - Gears of War native PC ports
 =====================================
 
 COGBox starts the native PC ports of Gears of War, Gears of War 2, Gears of War 3 and Gears of War:
-Judgment. This README is for COGBox 0.6.9.
+Judgment. This README is for COGBox 0.7.0.
 These are fan-made ports, rebuilt from the Xbox 360 games' own code by static recompilation. This
 is an unofficial fan project. COGBox isn't affiliated with Microsoft, Epic Games or The
 Coalition.
@@ -84,6 +84,22 @@ Online play is off until you turn it on in the Social tab. Everyone in a match m
 release - the same release - for a smooth game: players on different versions can fail to find or join each
 other, or fall out of sync. Update with the launcher's "new version" notice or from the release page.
 
+
+New in 0.7.0
+------------
+- No more white or grey textures after a load (#481). New shader recipes for every game (fewer stutters on a first play).
+- DLSS and FSR draw at a true lower resolution at every output. Sharpening (AMD CAS) at any resolution (#496, #498).
+- 800p (Steam Deck) render resolution: the whole 1280 x 800 screen in its 16:10 shape.
+- Judgment with DLSS no longer freezes for about 5 seconds at the first menu.
+- Dynamic shadows on / off (Gears 2, Gears 3, Judgment). Camera shake (walking) option (#474, #487).
+- Button prompts follow your controller's layout (#500); "Original" prompt style (#492); Steam Deck pictures (#464, #482).
+- Memory fixes from upstream (ReXGlue / Xenia): memory cleared 128 bytes at a time is cleared whole, the kernel's
+  critical-section lock count is kept in the right byte order, and text formatting with many values reads the right ones.
+- Fixed: split screen pause (#468), launcher controller steps (#479, #483, #489), a failed shader save no longer ends the
+  game (#473), launcher texts not translated (#499). Hungarian translation updated (#471).
+- Linux / Proton: Real occlusion (faster) is on under Proton too; COGBOX_WINE_OCCLUSION=0 in the launch options turns it off.
+- Removed: XeGTAO and indirect lighting (#490); ambient occlusion is Default or Off.
+- The last version for CPUs without AVX2 (COGBox-0.7.0-noavx2.7z).
 
 New in 0.6.9
 ------------

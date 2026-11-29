@@ -60,6 +60,9 @@ if (-not $Version) {
   $m = Select-String -Path (Join-Path $cogbox 'src\app.h') -Pattern '#define COGBOX_VERSION "([0-9.]+)"' | Select-Object -First 1
   if ($m) { $Version = $m.Matches[0].Groups[1].Value } else { $problems += 'no version (src\app.h COGBOX_VERSION)' }
 }
+# 0.7.0 (28 Nov reviews: everything still said 0.6.9): the launcher that ships must be built from this version
+$lvExe = (Get-Item -LiteralPath (Join-Path $launcher 'CogBox.exe') -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+if ($Version -and "$lvExe".Trim() -ne $Version) { $problems += "launcher CogBox.exe says version '$lvExe', the archive is '$Version' - rebuild the launcher from this source" }
 if ($Variant -eq 'noavx2') { foreach ($p in $ports) { $p.from = "$($p.from)-noavx2" } }
 foreach ($p in $ports) {
   if (-not (Test-Path (Join-Path $p.from $p.exe))) { $problems += "missing port: $($p.from)\$($p.exe)" }
@@ -75,6 +78,16 @@ foreach ($p in $ports) {
   if (-not (Test-Path (Join-Path $p.from 'D3D12\D3D12Core.dll'))) { $problems += "no D3D12\D3D12Core.dll beside $($p.from)\$($p.exe) (Agility SDK, 0.2.0)" }
   foreach ($f in $needDlls) { if ($p.noShared -and $f -eq 'dxcompiler.dll') { continue }; if (-not (Test-Path (Join-Path $p.from $f))) { $problems += "missing next to $($p.to): $($p.from)\$f" } }
   if (-not @(Get-ChildItem -LiteralPath $p.from -Filter 'rexruntime*.dll' -File -ErrorAction SilentlyContinue).Count) { $problems += "no rexruntime*.dll in $($p.from)" }
+  # 0.7.0 (28 Nov reviews A / B: the build folders still held 0.6.9's runtime 073, the test packages had 075 copied in by
+  # hand): each port's rexruntime.dll must be the runtime named in runtime.sha256 beside this script (075 = 074 + SDK
+  # patch 131 runtime part). A new runtime means a new line, committed.
+  $rtList = Join-Path (Split-Path -Parent $PSCommandPath) 'runtime.sha256'
+  $rtWant = if (Test-Path -LiteralPath $rtList) { @(Get-Content -LiteralPath $rtList | ForEach-Object { if ($_ -match '^\s*([0-9a-fA-F]{64})\s+\*?rexruntime\.dll') { $Matches[1].ToLower() } }) } else { @() }
+  if (-not $rtWant.Count) { $problems += "missing or empty $rtList (the runtime this release ships)" }
+  else {
+    $rtHave = Join-Path $p.from 'rexruntime.dll'
+    $rtSha = if (Test-Path -LiteralPath $rtHave) { (Get-FileHash -LiteralPath $rtHave -Algorithm SHA256).Hash.ToLower() } else { '' }
+    if ($rtWant -notcontains $rtSha) { $problems += "$rtHave is not the runtime runtime.sha256 names (sha256 '$rtSha') - copy work\release-prep\rexruntime-075.dll there" } }
 }
 # 0.6.3 (Shagg 11-15): no "-normal" exes. 0.5.0 - 0.6.2 shipped a second build of each game without the faster
 # recompiler option (<stem>-normal.exe, from tools\build_normal_code.ps1, now removed), which the launcher fell back to

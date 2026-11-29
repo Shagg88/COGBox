@@ -79,6 +79,30 @@ REXCVAR_DEFINE_BOOL(gow3_playlist_names, true, "ui",
                     "Name the Forces of Nature Guardian playlist, which no shipped text names (ue3/playlist_names.h); restart");
 
 namespace {
+// 0.7.0 (28 Nov reviews): every file this writes for the game's view is written whole - to <name>.new, closed and
+// checked, then renamed over the old one; a failed write or close removes the .new and leaves the old file as it was.
+static bool WriteWholeFile(const std::filesystem::path& path, const void* data, size_t size) {
+  std::filesystem::path staging = path;
+  staging += ".new";
+  {
+    std::ofstream w(staging, std::ios::binary | std::ios::trunc);
+    w.write(static_cast<const char*>(data), std::streamsize(size));
+    w.close();
+    if (!w) {
+      std::error_code ignored;
+      std::filesystem::remove(staging, ignored);
+      return false;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(staging, path, ec);
+  if (ec) {
+    std::error_code ignored;
+    std::filesystem::remove(staging, ignored);
+    return false;
+  }
+  return true;
+}
 constexpr const char* kGameDevice = "\\Device\\Harddisk0\\Partition1";
 constexpr const char* kOverlayDevice = "\\Device\\Ue3IniOverlay";
 
@@ -321,10 +345,7 @@ bool MakePatchedPackage(const std::filesystem::path& src_dir, const std::filesys
     return false;
   }
   fs::create_directories(out_dir, ec);
-  std::ofstream o(out, std::ios::binary | std::ios::trunc);
-  o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-  o.close();
-  if (!o) {
+  if (!WriteWholeFile(out, bytes.data(), bytes.size())) {
     REXLOG_WARN("ue3_package_patches: could not write {}", out.string());
     return false;
   }
@@ -716,9 +737,7 @@ void InstallModOverlay(rex::Runtime* runtime, std::map<std::string, std::filesys
       outText = added + outText;
       if (!changed) continue;
       const fs::path tocOut = out_dir / tname;
-      std::ofstream o(tocOut, std::ios::binary | std::ios::trunc);
-      o << outText;
-      if (o) map[tl] = tocOut;
+      if (WriteWholeFile(tocOut, outText.data(), outText.size())) map[tl] = tocOut;  // 0.7.0: written whole
       REXLOG_INFO("ue3_mods: {}: {} line(s) changed or added", tname, changed);
     }
     const std::string devname = std::string("\\Device\\Ue3ModOverlay") + std::to_string(devices);
@@ -900,9 +919,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     if (log_this)
       for (const std::string& l : log) REXLOG_INFO("ue3_ini_edits: {}: {}", n, l);
     const std::vector<uint8_t> edited = ue3::WriteConfigBundle(bundle);
-    std::ofstream o(out_dir / n, std::ios::binary | std::ios::trunc);
-    o.write(reinterpret_cast<const char*>(edited.data()), std::streamsize(edited.size()));
-    if (!o) {
+    if (!WriteWholeFile(out_dir / n, edited.data(), edited.size())) {
       REXLOG_WARN("ue3_ini_edits: could not write {}", (out_dir / n).string());
       continue;
     }
@@ -944,9 +961,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     int changed = 0;
     for (const TocChange& e : new_entries) changed += ue3::UpdateTocEntry(text, e.name, e.size, e.md5, e.uncompressed_size);
     if (!changed) continue;
-    std::ofstream o(out_root / t, std::ios::binary | std::ios::trunc);
-    o.write(text.data(), std::streamsize(text.size()));
-    if (!o) {
+    if (!WriteWholeFile(out_root / t, text.data(), text.size())) {
       REXLOG_WARN("ue3_ini_edits: could not write {}", (out_root / t).string());
       continue;
     }

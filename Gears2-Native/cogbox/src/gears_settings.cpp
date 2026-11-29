@@ -2438,7 +2438,11 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // perf072 (Shagg 27 Nov: "make the fix"): also under Wine / Proton (not a Mac: CrossOver's D3DMetal is untested) with
     // an exe that can poll the answers instead of waiting on the completion event - without strict queries the games
     // draw ~3x as much there (Gears 2 ~4,630 vs ~1,365 draws a frame). The poll needs no Win32-event bridge.
-    const bool wineQueries = env.wine && !env.mac && cap_exe(env, "gow2_renderer_query_wake_event");
+    // 0.7.0 (28 Nov reviews: never run on Linux / a Deck yet, and no player setting): COGBOX_WINE_OCCLUSION=0 in the
+    // environment (Steam: launch options "COGBOX_WINE_OCCLUSION=0 %command%") turns it off again under Wine / Proton.
+    const char* wineOccEnv = std::getenv("COGBOX_WINE_OCCLUSION");
+    const bool wineOccOff = wineOccEnv && wineOccEnv[0] == '0';
+    const bool wineQueries = env.wine && !env.mac && !wineOccOff && cap_exe(env, "gow2_renderer_query_wake_event");
     const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && (!env.wine || wineQueries) && g != Game::Gears1 &&
                                (g != Game::Gears2 || cap_exe(env, "gow2_renderer_queries"));
     if (realOcclusion) a.push_back("--gow2_renderer_queries=strict");

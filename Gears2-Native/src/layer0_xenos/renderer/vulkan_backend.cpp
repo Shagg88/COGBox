@@ -1378,7 +1378,14 @@ class VulkanBackend final : public Backend {
     if (!PrepareDraw()) return UINT64_MAX;
     if (stats_.submits != list) {
       const uint64_t list2 = stats_.submits;
-      if (!RingAlloc(uint64_t(index_count) * 4, 4, at) || stats_.submits != list2) return UINT64_MAX;
+      if (!RingAlloc(uint64_t(index_count) * 4, 4, at) || stats_.submits != list2) {
+        // 0.7.0 (28 Nov review B): this draw is skipped - logged (first one, then every 1,000th) so it is not silent
+        static uint64_t dropped = 0;
+        if (++dropped == 1 || dropped % 1000 == 0)
+          REXLOG_WARN("gow2_renderer: Vulkan: an indexed draw was skipped - its index copy forced a second submit ({} so far)",
+                      dropped);
+        return UINT64_MAX;
+      }
       std::memcpy(ring_.mapped + at, indices, size_t(index_count) * 4);
       stats_.upload_bytes += uint64_t(index_count) * 4;
     }
@@ -2193,7 +2200,7 @@ class VulkanBackend final : public Backend {
     workers_.reserve(n);
     for (uint32_t i = 0; i < n; ++i) workers_.emplace_back([this] { Worker(); });
     REXLOG_INFO("gow2_renderer: Vulkan pipeline workers: {} thread(s); chapter recipe pack pipelines at most {} at once "
-                "during play (0.7.1; gow2_renderer_recipe_play_workers)",
+                "during play (0.7.0; gow2_renderer_recipe_play_workers)",
                 n, recipe_play_limit_ ? std::to_string(recipe_play_limit_) : std::string("on all workers"));
     return true;
   }

@@ -4991,7 +4991,7 @@ class D3D12Backend final : public Backend {
                 "gow2_renderer_backlog_play_workers)",
                 n, hw, prio_name(prio), prio_name(backlog_prio_),
                 backlog_play_limit_ ? std::to_string(backlog_play_limit_) : std::string("all"));  // patch 0056 / 0162
-    REXLOG_INFO("gow2_renderer: chapter recipe pack pipelines: at most {} built at once during play, at {} priority (0.7.1; "
+    REXLOG_INFO("gow2_renderer: chapter recipe pack pipelines: at most {} built at once during play, at {} priority (0.7.0; "
                 "gow2_renderer_recipe_play_workers)",
                 recipe_play_limit_ ? std::to_string(recipe_play_limit_) : std::string("all workers"),
                 prio_name(recipe_prio_));

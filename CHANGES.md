@@ -1,5 +1,50 @@
 # COGBox changes
 
+## 0.7.0
+
+No more white textures, new shader recipes for every game, true DLSS / FSR upscaling at every output, an 800p mode for
+the Steam Deck, and upstream memory fixes. The last version for CPUs without AVX2.
+
+- **White / grey textures after a load fixed** (#481): new textures are no longer held back by the 4 ms texture-load
+  budget, a texture the driver refuses is retried, and texture-pack files are read on background threads.
+- **New chapter recipe packs** (recipes-2397x, 27 Nov): a fresh sweep of all four campaigns, records written with zeroed
+  padding (duplicates merged: Gears 3 6,429 records instead of 13,351). On a first play with an empty shader cache,
+  Gears 3 skipped ~5,900 draws waiting for pipelines instead of ~35,000 with the old packs (b2399r / b2399o, one run each).
+  The packer now refuses any other packs (cogbox/tools/recipe-packs.sha256).
+- **DLSS and FSR upscale at every render resolution** (true lower internal resolution, all four games), also at 16:10.
+- **800p (Steam Deck) render resolution**: true 1280x800 with the 16:10 picture (the Deck drew 1152x720 and stretched it).
+  The menus are laid out at the screen's size and never wider than the screen (Gears 1 crashed when they were 1424 wide;
+  Gears 3 / Judgment laid them out 1424 wide).
+- **Judgment with DLSS**: NGX's start (about 4-5 s finding, checking and loading nvngx_dlss.dll) ran inside the first
+  upscaled frame and froze the first menu; it now runs on its own thread from the renderer's start, during the intro
+  movies (`--gow2_upscaler_early_start`, on). Measured: the first upscale waited 0 ms.
+- **SDK patch 131 (runtime 075 + code generator)**, upstream fixes: plain `dcbz` clears the whole 128-byte line (the XDK's
+  memset / memcpy clear 128 bytes at a time; 32 bytes left three quarters of each block as it was - ReXGlue d8dbcd56);
+  the RTL critical-section lock count is big-endian like the rest of the structure (ReXGlue a04d6fcf / Xenia Edge
+  27d11a29a); sprintf-family stack arguments 9+ read at r1+0x50 (Xenia Canary 5fce020fa). The packer refuses a runtime
+  other than 075 (cogbox/tools/runtime.sha256).
+- **Idle work-queue thread** (Gears 2, Gears 3, Judgment): sleeps 1 ms when its queue is empty instead of yielding in a loop
+  that kept a CPU core busy.
+- **Real occlusion (strict queries) under Wine / Proton** with polled answers; `COGBOX_WINE_OCCLUSION=0` in the environment
+  turns it off again (not yet run on a Steam Deck).
+- **Sharpening (AMD CAS)** at every render resolution (#496, #498 by KiltedKernel). **Dynamic shadows** on / off (Gears 2,
+  Gears 3, Judgment). **Camera shake (walking)** (#474, #487). Social pop-ups can be turned off (#485).
+- **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
+  prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
+- **Launcher**: Discord / GitHub buttons (#486); Detect best settings section (#488, #493); controller steps (#479, #483,
+  #489); player lists follow controllers plugged in or out (#469); untranslated texts (#499); resolutions by name; import
+  saves picks the profile; safer updates and save imports; a CPU without AVX2 is told this is its last version.
+- **Fixed**: split screen pause (#468); a shader save that can't get memory no longer ends the game (#473); Vulkan constant
+  and index re-copies after a forced submit; D3D12 sampler tables not overwritten within a frame.
+- **Files written for the game's view** (edited config bundles, tables of contents, package patches, title-update configs):
+  written to `<name>.new`, closed and checked, then renamed, in all four games.
+- **Removed**: XeGTAO and indirect lighting (#490).
+- **Off by default, not measured as a gain** (switches kept): recipe play workers, recipe priority, translate-async, recipe
+  yield, destroy without drain, query lead submit, texture pre-load, no-alpha-test variants made ahead
+  (`--gow2_renderer_precreate_no_alpha`), early export-only pipelines (`--gow2_renderer_export_pipeline_early`).
+- Known: Gears 3's first launch (empty shader cache) still has a ~0.45 s hitch at the level start and ~0.3 s at the first
+  menu; four Gears 1 chapters have recipes for their opening only.
+
 ## 0.6.9
 
 A quick update for the crash at the end of a round, match, co-op session or level in 0.6.8.

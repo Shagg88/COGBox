@@ -19,7 +19,7 @@
 #include "util.h"
 #include "proton.h"   // proton049
 
-#define COGBOX_VERSION "0.6.9"
+#define COGBOX_VERSION "0.7.0"
 #define COGBOX_NAME "COGBox"
 
 namespace gs = cogbox::gears;
