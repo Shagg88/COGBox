@@ -422,7 +422,10 @@ int summary() {
                         const bool want = g != Game::Gears1 && (!wine || (!mac && poll));
                         const bool strict = has("--gow2_renderer_queries=strict");
                         const bool polled = has("--gow2_renderer_query_wake_event=false");
-                        if (strict != want || polled != (want && wine)) {
+                        // how-audit: the completion event as on Windows; the poll only with COGBOX_WINE_OCCLUSION_POLL=1
+                        const char* poll_env = std::getenv("COGBOX_WINE_OCCLUSION_POLL");
+                        const bool poll_wanted = poll_env && poll_env[0] == '1';
+                        if (strict != want || polled != (want && wine && poll_wanted)) {
                             std::cout << "FAIL real occlusion under Wine (game " << int(g) << ", wine " << wine << ", mac " << mac
                                       << ", poll " << poll << "): strict " << strict << ", polled " << polled << "\n";
                             ++fails;
