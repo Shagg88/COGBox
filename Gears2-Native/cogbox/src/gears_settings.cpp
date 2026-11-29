@@ -421,13 +421,15 @@ std::vector<Option> make_options(Game g) {
     // drops small and far shadows first, with the game's own fade - large and close ones (characters, cutscenes) stay.
     // 0.7.0 (to-do A.2b): Performance+ adds boma's Canary "Smart Shadow Cuts", made our own way (game hooks): a cap on
     // the shadows drawn a frame (Gears 2: 12 per view + the per-light value cap 400; Gears 3 / Judgment: 20 per-object
-    // shadows), and in Gears 3 the patch's two other parts (no pre-allocated shadow caching, OneFrameThreadLag off).
+    // shadows), and in Gears 3 the patch's shadow-cache part (no pre-allocated shadow caching). Review C R2-2: its
+    // OneFrameThreadLag=False part makes the game thread wait for the render thread - not in a frame-rate preset until
+    // the A/B (--gow3_one_frame_thread_lag stays as a switch).
     add(choice("ShadowDetail", "Shadow detail", Tab::Graphics, PG, { "Full (original)", "Balanced", "Performance", "Performance+" }, 0,
                "Fewer small and distant shadows for a higher frame rate where shadows slow the game down (busy fights). "
                "Close and large shadows, characters and cutscenes keep theirs; the rest fade out with the game's own fade. "
                "Balanced: twice the game's minimum shadow size. Performance: three times, and slightly softer shadows. "
                "Performance+: as Performance, and at most 12 to 20 object shadows drawn a frame (boma's Smart Shadow Cuts; "
-               "in Gears 3 also its two other parts) - can lift the frame rate a lot in busy scenes, some objects lose their "
+               "in Gears 3 also its shadow-cache part) - can lift the frame rate a lot in busy scenes, some objects lose their "
                "shadow. Experimental.", 362),
         "shadowdetail");
     // Shagg 24 Nov 18:07 (a player: 900p Vulkan "rock solid" 60 with --gow3_patch_no_dynamic_shadows): no dynamic
@@ -2619,7 +2621,6 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                 } else if (isG3) {
                     if (cap_exe(env, "gow3_shadow_cap")) a.push_back("--gow3_shadow_cap=20");
                     if (cap_exe(env, "gow3_shadow_cache_skip")) a.push_back("--gow3_shadow_cache_skip=true");
-                    if (cap_exe(env, "gow3_one_frame_thread_lag")) a.push_back("--gow3_one_frame_thread_lag=false");
                 } else if (cap_exe(env, "gowj_shadow_cap")) a.push_back("--gowj_shadow_cap=20");
             }
         }

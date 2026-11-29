@@ -29,4 +29,4 @@ int update_install_state(float *progress, std::string *error);
 // 4 = done and whole but the running CogBox.exe was the new one (the caller restarts COGBox, update_restart).
 int update_tidy();
 // starts COGBox again (the new one); the caller then quits
-bool update_restart();
+bool update_restart(bool keep_args = false);   // keep_args: the roll-back restart (--play, #374)

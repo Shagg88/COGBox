@@ -1007,9 +1007,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     // "what's new" notice - in a half-updated folder they ran with the NEW release's SHA256SUMS.txt (moving the earlier
     // release's own program files away, so the roll-back could never be whole) and marked the new version done.
     const int tidied = update_tidy();
-    if (tidied == 4) { if (update_restart()) a.quit = true; else a.updateBroken = true; }   // restart failed: mixed launcher
+    if (tidied == 4) { if (update_restart(true)) a.quit = true; else a.updateBroken = true; }   // restart failed: mixed launcher
     if (tidied == 2) a.updateBroken = true;
-    if (tidied != 2 && !a.quit) {
+    if (tidied != 2 && tidied != 4 && !a.quit) {   // review C R2-9: not over an earlier release after a failed restart
         stale_cleanup_startup(a, a.ini.get("Notices", "WhatsNewSeen"));   // 0.4.8: old program files of an earlier release
         upgrade_cleanup_startup(a, a.ini.get("Notices", "WhatsNewSeen"));   // cleanup049: settings.ini + shader caches of an earlier release
     }

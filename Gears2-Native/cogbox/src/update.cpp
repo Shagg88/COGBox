@@ -977,7 +977,7 @@ int update_tidy()
     return result;
 }
 
-bool update_restart()
+bool update_restart(bool keep_args)
 {
     std::wstring dir = exe_dir_here(), exe = dir + L"\\CogBox.exe";
     STARTUPINFOW si;
@@ -986,7 +986,7 @@ bool update_restart()
     PROCESS_INFORMATION pi;
     std::wstring cmd = L"\"" + exe + L"\"";
     // review C (C10): keep the arguments (a front end that started COGBox with --play waits for it, GitHub #374)
-    if (const wchar_t *line = GetCommandLineW()) {
+    if (const wchar_t *line = keep_args ? GetCommandLineW() : nullptr) {   // review C R2-8: the roll-back restart only
         const wchar_t *p = line;
         if (*p == L'"') { p++; while (*p && *p != L'"') p++; if (*p) p++; } else { while (*p && *p != L' ' && *p != L'\t') p++; }
         if (*p) cmd += p;

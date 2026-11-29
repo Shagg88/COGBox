@@ -1445,7 +1445,7 @@ REXCVAR_DEFINE_BOOL(gowj_find_guard, true, "Judgment",
 extern "C" void __imp__sub_82941098(PPCContext& ctx, uint8_t* base);
 namespace {
 bool GowjFindGuarded(PPCContext& ctx, uint8_t* base) {
-#if defined(_MSC_VER)
+#if defined(_MSC_VER)   // SEH: the game builds (clang targeting MSVC); review C R2-1: any other build logs that it has none
   __try {
     __imp__sub_82941098(ctx, base);
     return true;
@@ -1453,6 +1453,8 @@ bool GowjFindGuarded(PPCContext& ctx, uint8_t* base) {
     return false;
   }
 #else
+  static std::atomic<bool> said{false};
+  if (!said.exchange(true)) REXLOG_WARN("gowj_find_guard: this build has no SEH - the lookup runs unguarded");
   __imp__sub_82941098(ctx, base);
   return true;
 #endif
@@ -1470,8 +1472,15 @@ extern "C" void sub_82941098(PPCContext& ctx, uint8_t* base) {
   uint8_t* p = base + out;  // the result: an index, -1 = not found (big-endian)
   p[0] = p[1] = p[2] = p[3] = 0xFF;
   ctx.r3.u64 = out;
+  // review C R2-1: who asked (the caller's return address) and the set's element count / capacity, so the thread that
+  // moves the set can be found (the set header itself was readable: the lookup read its hash size first)
+  const uint8_t* set = base + ctx.r4.u32;
+  auto be32 = [](const uint8_t* q) { return (uint32_t(q[0]) << 24) | (uint32_t(q[1]) << 16) | (uint32_t(q[2]) << 8) | q[3]; };
   static std::atomic<int> told{0};
-  if (told.fetch_add(1) < 8)
-    REXLOG_WARN("gowj_find_guard: the string-set lookup sub_82941098 read memory that was being moved (set {:08X}) - "
-                "returned not found instead of crashing", static_cast<uint32_t>(ctx.r4.u32));
+  const int n = told.fetch_add(1);
+  if (n < 8)
+    REXLOG_WARN("gowj_find_guard: the string-set lookup sub_82941098 read memory that was being moved (set {:08X}, "
+                "elements {:08X} count {} max {}, called from {:08X}, catch {}) - returned not found instead of crashing",
+                static_cast<uint32_t>(ctx.r4.u32), be32(set), be32(set + 4), be32(set + 8), static_cast<uint32_t>(ctx.lr),
+                n + 1);
 }

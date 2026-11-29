@@ -498,6 +498,15 @@ static void scrub_hex_rows(std::string &t, const std::vector<std::string> &names
             std::string w;
             for (char c : n) { w += c; w += '\0'; }
             blank_pattern(bytes, w, 2);
+            // review C round 2: guest memory is big-endian - a UE3 FString (TCHAR) holds the gamertag as UTF-16BE
+            std::string be;
+            for (char c : n) { be += '\0'; be += c; }
+            for (size_t i = 0; i + be.size() <= bytes.size(); i++) {
+                size_t j = 0;
+                for (; j < be.size(); j++)
+                    if (tolower((unsigned char)bytes[i + j]) != tolower((unsigned char)be[j])) break;
+                if (j == be.size()) { for (j = 1; j < be.size(); j += 2) bytes[i + j] = 'x'; i += be.size() - 1; }
+            }
         }
         if (bytes != before) {
             size_t k = 0;
