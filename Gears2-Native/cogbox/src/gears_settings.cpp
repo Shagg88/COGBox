@@ -2196,10 +2196,17 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // 0.7.0 (review): 800 lines are whole only in the 16:10 picture (1280x800); a 16:9 one would be 1422.2 wide (1424, not
     // 16:9) - there 800p takes the upscaled 720p path below
     const bool lines_ok = lines != 800 || picture_16_10(g, s, env);
+    // 0.7.0 (GitHub #510): Gears 1's top-and-bottom split screen draws only the top player at true 1080p (the bottom
+    // half black with a strip of garbage; side by side is fine, and so was 0.6.5's upscaled 1080p) - there 2+ players
+    // with the game's own split keep the upscaled 720p
+    const bool g1_split_rows = g == Game::Gears1 && lines > 0 && played_players(g, s) >= 1 &&   // (extra players: 1 = two)
+                               !(avail("SplitLayout") && s.i("SplitLayout") == 1);
+    if (g1_split_rows) notes.push_back("launcher: Gears 1 split screen top and bottom - " + std::to_string(lines) + "p upscaled (GitHub #510)");
     if (lines == 800 && !lines_ok) notes.push_back("launcher: 800p is for 16:10 screens (Steam Deck) - this 16:9 picture gets 720p upscaled");
     const bool true1080 = lines > 0 && lines_ok && cap_exe(env, k_nativeLines[gi]) && cap_exe(env, "gow2_renderer_edram_extended") &&
                           cap_exe(env, "_native_lines: UI scene viewport") &&
-                          (!(avail("Ultrawide") && on("Ultrawide")) || cap_exe(env, "the wide picture is scaled the same way"));
+                          (!(avail("Ultrawide") && on("Ultrawide")) || cap_exe(env, "the wide picture is scaled the same way")) &&
+                          !g1_split_rows;
     // GitHub #496: Sharpening (AMD CAS) - RCAS strength (the lobe's share, 1 = RCAS at 0 stops): Low 0.25 (about 2
     // stops), Medium 0.5 (1 stop; the 1080p upscale's own value since 0.2.0), High 0.8 (strong, short of the full lobe's
     // edge lines). Off sends nothing here, so a setting without it starts the game exactly as before.
