@@ -384,9 +384,14 @@ bool MakePatchedPackage(const std::filesystem::path& src_dir, const std::filesys
   *toc = {*real_name, bytes.size(), ue3::Md5Hex(bytes.data(), bytes.size()), compressed ? 0 : -1};
   toc->old_sha1 = old_sha1;
   toc->new_sha1 = ue3::Sha1(bytes.data(), bytes.size());
-  std::ofstream n(note, std::ios::trunc);
-  n << key << "\n" << toc->size << " " << toc->uncompressed_size << " " << toc->md5 << " " << DigestHex(toc->old_sha1)
-    << " " << DigestHex(toc->new_sha1) << "\n";
+  // 0.7.0 (whole-project review N9): the note is written whole too (.new + rename, as the package beside it), so a
+  // torn note can never pair this package with another's sizes
+  std::ostringstream nt;
+  nt << key << "\n" << toc->size << " " << toc->uncompressed_size << " " << toc->md5 << " " << DigestHex(toc->old_sha1)
+     << " " << DigestHex(toc->new_sha1) << "\n";
+  const std::string note_text = nt.str();
+  if (!WriteWholeFile(note, note_text.data(), note_text.size()))
+    REXLOG_WARN("ue3_package_patches: could not write {} (the patch is made again next start)", note.string());
   REXLOG_INFO("ue3_package_patches: {}: {} patch(es){}, {} bytes", *real_name, applied,
               compressed ? " (decompressed, stored plain)" : "", bytes.size());
   return true;

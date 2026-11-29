@@ -2114,7 +2114,8 @@ class D3D12Backend final : public Backend {
     BuildPipelineDesc(d, pd, p.topology);
     // Saved pipelines: one already in the library loads in ~1 ms, synchronously - no pending draws for it.
     std::wstring library_name;
-    if (pipeline_library_) library_name = PipelineLibraryName(pd);
+    if (pipeline_library_ && std::find(not_stored_vs_.begin(), not_stored_vs_.end(), d.vs) == not_stored_vs_.end())
+      library_name = PipelineLibraryName(pd);  // 0.7.0 review N5: a stand-in vertex shader's pipelines stay off the disk
     // Patch 0010: with pipeline_load_async, an asynchronous request leaves the library load to the worker.
     if (pipeline_library_ && !(async && options_.pipeline_load_async && StartPipelineWorkers())) {
       ID3D12PipelineState* loaded = nullptr;
@@ -3797,6 +3798,9 @@ class D3D12Backend final : public Backend {
     return t.resource;
   }
   void WaitNativeRecorded() override { proxy_.Drain(); }
+  void SetShaderNotStored(ShaderHandle shader) override {
+    if (shader) not_stored_vs_.push_back(shader);
+  }
   bool RecordNative(const TextureHandle* textures, const uint32_t* states, uint32_t count,
                     std::function<void(void*, void* const*)> fn) override {
     if (native_open_ || count > 8 || !fn || !Recording()) return false;
@@ -5468,6 +5472,7 @@ class D3D12Backend final : public Backend {
     return true;
   }
   ID3D12PipelineLibrary1* pipeline_library_ = nullptr;
+  std::vector<ShaderHandle> not_stored_vs_;  // 0.7.0 review N5 (SetShaderNotStored; render thread only)
   std::vector<uint8_t> pipeline_library_blob_;
   std::mutex pipeline_library_mutex_;
   std::mutex pending_stores_mutex_;  // 0.6.5: pipelines built during a save (taken after pipeline_library_mutex_)

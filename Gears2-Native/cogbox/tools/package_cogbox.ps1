@@ -488,6 +488,15 @@ foreach ($f in @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object
   $sums += "$h  $($f.FullName.Substring($stage.Length + 1))"
 }
 Set-Content (Join-Path $stage 'SHA256SUMS.txt') $sums
+# 0.7.0 (review B N3): CONTENTS.sha256 = every file of the release, programs and data (SHA256SUMS.txt keeps the programs
+# only: the stale-file and past-release checks read it). The updater's start-up check (update.cpp release_whole) reads it
+# to tell an update cut short from a whole release.
+$all = @()
+foreach ($f in @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object { $_.Name -ne 'CONTENTS.sha256' })) {
+  $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLower()
+  $all += "$h  $($f.FullName.Substring($stage.Length + 1))"
+}
+Set-Content (Join-Path $stage 'CONTENTS.sha256') $all
 # Shagg 11-14: no zip any more (0.6.2 on) - the .7z is the one archive (COGBox's updater reads .7z first, then .zip)
 # 0.4.9 review: the .7z (smaller download; COGBox's updater reads it too). Solid blocks bounded at 64 MB (-ms=64m), so the
 # launcher never has to unpack more than one 64 MB block in memory per file it extracts (archive7z.cpp refuses blocks over

@@ -398,5 +398,16 @@ Gears 3 and Judgment use the same runtime.
 - `sdk-patch141-xam-deferred-delay-switch.diff` (runtime 082 = 081 + 29 + 141, built by b2400w; reviewer A): the delay
   before a deferred XAM overlapped call completes becomes the switch `--cogbox_xam_deferred_ms` (default 25, clamped
   0-1000; 100 = as 0.6.9 / patch 135). Our own code. Apply in the SDK root after 135.
+- `sdk-patch142-review-kernel-fixes.diff` (0.7.0, after 141; runtime 083 = 082 + 142, built by the 0.7.0 build job; our
+  own code, from the review sweep of 29 Nov): NtFreeVirtualMemory with size 0 compares the base by page (a base inside
+  the allocation's first page releases it); system-only notifications (top bit of the id) reach only listeners made with
+  is_system (kept in a table in xnotifylistener.cpp, so the header the game exes include does not change); the overlay
+  check in virtual_file_system.cpp asks exists() with an error code (an error keeps the entry instead of ending the
+  game); the physical heap at 0x00000000 (the host's window on guest physical memory) stays host-writable when the guest
+  protects an alias page (`--cogbox_raw_physical_writable`, default true; the problem was reported upstream as ReXGlue
+  issue 613); XamPartyGetUserList's first argument is named `caller`. Checked and NOT needed in our tree (upstream
+  ReXGlue commits dd16b5f4 / 3755349d / f4ed3d73 / d8a93be7): async reads already report PENDING (patch 132), a host
+  file's size is re-read on every query (HostPathEntry::update), our XMA loop end is never raised to the packet header,
+  and fibers share their thread's already-initialised context.
 - Runtime 082 also carries `sdk-patch29-utf8-tolerant.diff` (invalid UTF-8 in a content name no longer stops the game;
   content_manager.h reads the name with strnlen).

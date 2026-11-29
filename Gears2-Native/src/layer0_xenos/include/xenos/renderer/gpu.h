@@ -581,6 +581,9 @@ class Backend {
   virtual bool WaitGraphicsPipeline(const GraphicsPipelineDesc& desc, double max_ms) { (void)desc; (void)max_ms; return false; }
   // 0.5.1: true when WaitGraphicsPipeline really waits on a worker (D3D12), so a caller can bound its wait.
   virtual bool PipelineWaitSupported() const { return false; }
+  // 0.7.0 (second review N5): pipelines made with this vertex shader are never written to the saved-pipeline store on
+  // disk (the VS interpreter's 50-66 KB pipelines are stand-ins). Backends without such a store ignore it.
+  virtual void SetShaderNotStored(ShaderHandle shader) { (void)shader; }
   // Patch 0058: while on, asynchronous requests are start-up backlog (the recorded pipelines of earlier sessions): the
   // workers take them after every pipeline a live draw is waiting for.
   virtual void SetPipelineBacklog(bool on) { (void)on; }

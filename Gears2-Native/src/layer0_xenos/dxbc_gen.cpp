@@ -4415,7 +4415,7 @@ struct VsInterpGen : Gen {
     a.OpMov(R(pc, kX), LU(0));
     a.OpMov(R(pc, kY), Sys(5).Select(2));
     a.OpUShR(R(pc, kZ), Sys(5).Select(3), LU(18));
-    a.OpMov(R(pc, kW), LU(0));  // review: pass counter - at most 16384 passes (the record count's limit)
+    a.OpMov(R(pc, kW), LU(0));  // review: pass counter - at most records + 1 passes (second review N6)
     a.OpLoop();
     {
       Scope sc(*this);
@@ -4424,7 +4424,8 @@ struct VsInterpGen : Gen {
       BreakIf(S1(t, 0));
       // A bad skip count (a stale ring offset read as records) cannot keep the loop going: the GPU would hang.
       a.OpIAdd(R(pc, kW), S1(pc, 3), LU(1));
-      a.OpUGE(R(t, kX), S1(pc, 3), LU(16385));
+      a.OpIAdd(R(t, kY), S1(pc, 2), LU(1));  // second review N6: a real program needs at most `records` passes
+      a.OpUGE(R(t, kX), S1(pc, 3), S1(t, 1));
       BreakIf(S1(t, 0));
       a.OpIShL(R(t, kX), S1(pc, 0), LU(5));
       a.OpIAdd(R(t, kX), S1(t, 0), S1(pc, 1));

@@ -1,0 +1,205 @@
+diff --git a/src/filesystem/virtual_file_system.cpp b/src/filesystem/virtual_file_system.cpp
+index 408b24d0..18f761a1 100644
+--- a/src/filesystem/virtual_file_system.cpp
++++ b/src/filesystem/virtual_file_system.cpp
+@@ -284,7 +284,10 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
+         // For a plain host folder the two paths are the same.
+         const auto* own = dynamic_cast<const HostPathEntry*>(entry);
+         const auto file_path = own ? own->host_path() : host_path_entry->host_path() / rex::to_path(entry->name());
+-        if (!std::filesystem::exists(file_path)) {
++        // COGBox patch 142 (0.7.0 review A T8): asked with an error code - exists() without one throws on a host
++        // error (access denied, a dropped network / USB drive), which ended the game; an error keeps the entry.
++        std::error_code exists_ec;
++        if (!std::filesystem::exists(file_path, exists_ec) && !exists_ec) {
+           entry->Delete();
+           entry = nullptr;
+         }
+diff --git a/src/kernel/xam/xam_notify.cpp b/src/kernel/xam/xam_notify.cpp
+index 9abcef64..080ec1f0 100644
+--- a/src/kernel/xam/xam_notify.cpp
++++ b/src/kernel/xam/xam_notify.cpp
+@@ -23,6 +23,14 @@ namespace xam {
+ using namespace rex::system;
+ using namespace rex::system::xam;
+ 
++}  // namespace xam
++}  // namespace kernel
++namespace system {
++void MarkNotifyListenerSystem(XNotifyListener* listener, bool is_system);  // xnotifylistener.cpp, patch 142
++}  // namespace system
++namespace kernel {
++namespace xam {
++
+ uint32_t xeXamNotifyCreateListener(uint64_t mask, uint32_t is_system, uint32_t max_version) {
+   assert_true(max_version < 11);
+ 
+@@ -31,6 +39,7 @@ uint32_t xeXamNotifyCreateListener(uint64_t mask, uint32_t is_system, uint32_t m
+   }
+ 
+   auto listener = object_ref<XNotifyListener>(new XNotifyListener(REX_KERNEL_STATE()));
++  rex::system::MarkNotifyListenerSystem(listener.get(), is_system != 0);  // patch 142 (before it is registered)
+   listener->Initialize(mask, max_version);
+ 
+   // Handle ref is incremented, so return that.
+diff --git a/src/kernel/xam/xam_party.cpp b/src/kernel/xam/xam_party.cpp
+index 606884cf..aecb97ce 100644
+--- a/src/kernel/xam/xam_party.cpp
++++ b/src/kernel/xam/xam_party.cpp
+@@ -24,7 +24,7 @@ namespace rex {
+ namespace kernel {
+ namespace xam {
+ 
+-u32 XamPartyGetUserList_entry(u32 player_count, mapped_u32 party_list) {
++u32 XamPartyGetUserList_entry(u32 caller, mapped_u32 party_list) {
+   // COGBox patch 132: titles read the user count from the list without checking the result, so it reads as an empty
+   // list (found by Xenia Edge 61dc2608a). Patch 137 (review): only the count and its padding (the first 8 bytes) are
+   // cleared - a 0 count means the users are never read, and clearing the whole 32-user list (0xF08 bytes) wrote past
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+index 5c2fab06..c06950fc 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+@@ -440,9 +440,13 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
+     if (!heap->QueryRegionInfo(base_addr_value, &info) || !info.state) {
+       return X_STATUS_MEMORY_NOT_ALLOCATED;
+     }
+-    if (info.allocation_base != base_addr_value) {
++    // COGBox patch 142 (0.7.0 review A R3): the base is compared by page, as the console does (Xenia Edge compares
++    // page numbers) - a base inside the allocation's first page releases it, and the page-aligned base is reported.
++    const uint32_t page = heap->page_size();
++    if (info.allocation_base / page != base_addr_value / page) {
+       return X_STATUS_FREE_VM_NOT_AT_BASE;
+     }
++    base_addr_value = info.allocation_base;
+     if (!heap->Release(base_addr_value, &region_size_value)) {
+       return X_STATUS_UNSUCCESSFUL;
+     }
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+index 800fd803..3d41140e 100644
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -45,6 +45,14 @@ REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
+ 
+ REXCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
+ 
++// COGBox patch 142 (0.7.0; our own code - the problem was reported upstream as ReXGlue issue 613): the physical heap
++// at 0x00000000, which the A0 / C0 / E0 alias heaps forward to, is the host's own window on guest physical memory -
++// the renderer, audio and the kernel write through it. A guest protection of an alias page (read-only, no-access, a
++// release with protect_on_release) no longer reaches that window; the alias views keep the guest's protection.
++REXCVAR_DEFINE_BOOL(cogbox_raw_physical_writable, true, "Memory",
++                    "Keep the raw physical view (guest physical memory at 0x00000000) host-writable when the guest "
++                    "protects an alias page. false = the guest's protection reaches it, as before");
++
+ namespace rex::memory {
+ 
+ uint32_t get_page_count(uint32_t value, uint32_t page_size, uint32_t page_size_shift) {
+@@ -951,6 +959,11 @@ bool Memory::HasAnyFunctionTable() const {
+   return !function_tables_.empty();
+ }
+ 
++// patch 142: true for the host's window on physical memory while cogbox_raw_physical_writable is on
++static bool HostWindowStaysWritable(memory::HeapType type, uint32_t heap_base) {
++  return type == memory::HeapType::kGuestPhysical && heap_base == 0 && REXCVAR_GET(cogbox_raw_physical_writable);
++}
++
+ rex::memory::PageAccess ToPageAccess(uint32_t protect) {
+   bool is_writable =
+       (protect & memory::kMemoryProtectWrite) || (protect & memory::kMemoryProtectWriteCombine);
+@@ -1484,7 +1497,9 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
+                           : rex::memory::AllocationType::kReserve;
+     void* result =
+         rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+-                                page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
++                                page_count << page_size_shift_, alloc_type,
++                                HostWindowStaysWritable(heap_type_, heap_base_) ? rex::memory::PageAccess::kReadWrite
++                                                                          : ToPageAccess(protect));  // patch 142
+     if (!result) {
+       REXSYS_ERROR("BaseHeap::AllocFixed failed to alloc range from host");
+       return false;
+@@ -1682,7 +1697,9 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t
+                           : rex::memory::AllocationType::kReserve;
+     void* result =
+         rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+-                                page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
++                                page_count << page_size_shift_, alloc_type,
++                                HostWindowStaysWritable(heap_type_, heap_base_) ? rex::memory::PageAccess::kReadWrite
++                                                                          : ToPageAccess(protect));  // patch 142
+     if (!result) {
+       REXSYS_ERROR("BaseHeap::Alloc failed to alloc range from host");
+       return false;
+@@ -1790,7 +1807,7 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
+     // TODO(benvanik): figure out why games are using memory after releasing
+     // it. It's possible this is some virtual/physical stuff where the GPU
+     // still can access it.
+-    if (REXCVAR_GET(protect_on_release)) {
++    if (REXCVAR_GET(protect_on_release) && !HostWindowStaysWritable(heap_type_, heap_base_)) {  // patch 142
+       if (!rex::memory::Protect(TranslateRelative(base_page_number << page_size_shift_),
+                                 base_page_entry.region_page_count << page_size_shift_,
+                                 rex::memory::PageAccess::kNoAccess, nullptr)) {
+@@ -1921,7 +1938,8 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
+ 
+   // Change host protection directly when guest pages are at least as large as
+   // host pages. Smaller guest pages are reconciled after the page table update.
+-  if (page_size_ >= memory_->system_page_size_) {
++  // patch 142: never on the raw physical view (the guest's protection stays in the page table and the alias views).
++  if (page_size_ >= memory_->system_page_size_ && !HostWindowStaysWritable(heap_type_, heap_base_)) {
+     const uint32_t page_count = end_page_number - start_page_number + 1;
+     memory::PageAccess old_protect_access;
+     if (!rex::memory::Protect(TranslateRelative(start_page_number << page_size_shift_),
+diff --git a/src/system/xnotifylistener.cpp b/src/system/xnotifylistener.cpp
+index 64497d9e..85f522a4 100644
+--- a/src/system/xnotifylistener.cpp
++++ b/src/system/xnotifylistener.cpp
+@@ -15,8 +15,33 @@
+ #include <rex/system/kernel_state.h>
+ #include <rex/system/xnotifylistener.h>
+ 
++#include <mutex>
++#include <unordered_set>
++
+ namespace rex::system {
+ 
++// COGBox patch 142 (0.7.0 review A R4): the top bit of a notification id marks it for system listeners only
++// (XamNotifyCreateListenerInternal with is_system set); a title's own listener never sees one (Xenia Edge, from the
++// console's xam). Which listeners are system ones is kept here, not in the class, so the header (built into the
++// game exes) does not change.
++namespace {
++std::mutex g_system_listeners_mutex;
++std::unordered_set<const XNotifyListener*> g_system_listeners;
++bool IsSystemListener(const XNotifyListener* l) {
++  std::lock_guard<std::mutex> lock(g_system_listeners_mutex);
++  return g_system_listeners.count(l) != 0;
++}
++}  // namespace
++
++void MarkNotifyListenerSystem(XNotifyListener* listener, bool is_system) {
++  std::lock_guard<std::mutex> lock(g_system_listeners_mutex);
++  if (is_system) {
++    g_system_listeners.insert(listener);
++  } else {
++    g_system_listeners.erase(listener);
++  }
++}
++
+ // COGBox patch 132: a listener as the console keeps one (found by Xenia Edge a573178da, from console runs). It holds
+ // one entry per notification (area + number; the version does not count), and a repeat only replaces the data. Reads
+ // go in area / number order, not arrival order. The wait state is auto-reset - a wait that sees it takes it - and a
+@@ -33,7 +58,7 @@ static uint32_t NotificationArea(XNotificationID id) {
+ 
+ XNotifyListener::XNotifyListener(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
+ 
+-XNotifyListener::~XNotifyListener() {}
++XNotifyListener::~XNotifyListener() { MarkNotifyListenerSystem(this, false); }
+ 
+ void XNotifyListener::Initialize(uint64_t mask, uint32_t max_version) {
+   assert_false(wait_handle_);
+@@ -56,6 +81,10 @@ void XNotifyListener::EnqueueNotification(XNotificationID id, uint32_t data) {
+   if (key.version > max_version_) {
+     return;
+   }
++  // patch 142: system-only notifications reach system listeners only
++  if ((uint32_t(id) & 0x80000000u) && !IsSystemListener(this)) {
++    return;
++  }
+   auto global_lock = global_critical_region_.Acquire();
+   StoreNotification(id, data);
+   wait_handle_->Set();

@@ -1040,6 +1040,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     // 0.7.0 step 6: the vertex-shader interpreter, made at start like the built-ins (DXBC back end only).
     cache_->SetVsInterpreter(REXCVAR_GET(gow2_renderer_vs_interpreter));
     vs_interp_ = cache_->VsInterpreter();
+    if (vs_interp_) backend_->SetShaderNotStored(vs_interp_);  // second review N5
     const gpu::ShaderHandle resolve_cs =
         cache_->GetBuiltin("depth_resolve_cs", std::string(rr::builtin::kHlslScaledChunk) + rr::builtin::kDepthResolveCs,
                            gpu::ShaderStage::kCompute);
@@ -10712,7 +10713,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const double wait_budget = async_pso ? (pw < 0.0 ? 1e9 : pw) : 0.0;
     const bool budget_sync = !vs_interp && wait_budget > 0.0 && pipeline_wait_ms_frame_ < wait_budget;
     if (budget_sync) async_pso = false;
-    if (export_wait) async_pso = false;  // patch 0024: exporting draws create their pipeline synchronously
+    // patch 0024: exporting draws create their pipeline synchronously (second review N4: never an interpreter one)
+    if (export_wait && !vs_interp) async_pso = false;
     XENOS_SITE(1);
     // 0.5.1: on a backend that can wait on its workers, a stand-in draw keeps async_pso and waits (bounded) below
     // (review: decided independently of the budget left - the shader waits above can spend it, and the old synchronous
@@ -11279,8 +11281,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       ++stats_.vs_interp_draws;
       ++pending_this_frame_;
       if ((stats_.vs_interp_draws & (stats_.vs_interp_draws - 1)) == 0)
-        REXLOG_INFO("gow2_renderer: {} draw(s) drawn with the vertex-shader interpreter while their shader translated "
-                    "(0.7.0; frame {})", stats_.vs_interp_draws, frame_ + 1);
+        REXLOG_INFO("gow2_renderer: {} draw(s) drawn with the vertex-shader interpreter while their shader translated, "
+                    "{} left out for its pipeline budget (0.7.0; frame {})", stats_.vs_interp_draws,
+                    stats_.vs_interp_budget_skips, frame_ + 1);  // second review N4: the budget skips logged too
     }
     ++drawn_since_copy_;
     if (trace_on_)

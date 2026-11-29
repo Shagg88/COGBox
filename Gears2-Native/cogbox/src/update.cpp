@@ -784,13 +784,18 @@ int update_check_only(const std::string &current, const std::wstring &logPath)
     return rc;
 }
 
-// to-do list 25 Nov (P0): every program file this folder's SHA256SUMS.txt lists is there with that content (the release is
-// whole - an update that finished after all, or a release unpacked over the folder by hand)
+// to-do list 25 Nov (P0): every file this folder's list names is there with that content (the release is whole - an
+// update that finished after all, or a release unpacked over the folder by hand). 0.7.0 (review B N3: SHA256SUMS.txt
+// lists the programs only, so an update cut short after its last program but before a language file, a recipe pack or
+// a font counted as whole): CONTENTS.sha256 - every file of the release, programs and data (0.7.0's packer on) - is
+// read when the folder has one; an older release has only SHA256SUMS.txt.
 static bool release_whole(const std::wstring &dir)
 {
-    HANDLE f = CreateFileW((dir + L"\\SHA256SUMS.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileW((dir + L"\\CONTENTS.sha256").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        f = CreateFileW((dir + L"\\SHA256SUMS.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return false;
-    std::string text(1 << 20, '\0');
+    std::string text(8 << 20, '\0');   // 0.7.0: CONTENTS.sha256 lists every file (data too)
     DWORD got = 0;
     const bool read = ReadFile(f, &text[0], (DWORD)text.size(), &got, NULL) != 0;
     CloseHandle(f);
@@ -810,6 +815,7 @@ static bool release_whole(const std::wstring &dir)
         std::string rel = line.substr(p);
         for (char &c : rel) if (c == '/') c = '\\';
         if (rel.empty() || rel.find("..") != std::string::npos || rel.find(':') != std::string::npos) return false;
+        if (protected_path(rel)) continue;   // 0.7.0: what an update never touches (the player's own) is not checked
         HANDLE h = CreateFileW((dir + L"\\" + wide(rel)).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
         if (h == INVALID_HANDLE_VALUE) { ulog("  update journal: %s missing", rel.c_str()); return false; }
         Hash sha(BCRYPT_SHA256_ALGORITHM, 32);
@@ -949,7 +955,7 @@ int update_tidy()
         ulog("update journal found: an update didn't finish (or couldn't put everything back)");
         if (release_whole(dir)) {
             DeleteFileW(journal_path(dir).c_str());
-            ulog("  every program file matches this folder's SHA256SUMS.txt - the release is whole; the kept copies go");
+            ulog("  every file matches this folder's CONTENTS.sha256 / SHA256SUMS.txt - the release is whole; the kept copies go");
             result = 1;
         } else {
             // 0.7.0 (review A S10): put the release that was here before back, and check it is whole
