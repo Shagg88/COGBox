@@ -363,7 +363,7 @@ struct FrameStats {
            dxbc_mixed = 0,  // DXBC back end: draws pairing a DXBC shader with a DXIL one
            dxil_twins = 0,  // ... drawn with the vertex shader's DXIL twin instead (GetDxilTwin)
            vertex_other_type = 0,  // patch 0049
-           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0, ps_placeholder_draws = 0,
+           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0, ps_placeholder_draws = 0, vs_interp_draws = 0,
            shader_errors = 0, pipeline_failures = 0, other_failures = 0, copies = 0, depth_resolves = 0, colour_resolves = 0,
            vertex_small_skipped_bytes = 0, vertex_small_volatile = 0,  // 19 Nov: --gow2_renderer_vertex_watch_min_bytes
            vertex_bytes = 0, index_bytes = 0, empty = 0, vertex_skipped_bytes = 0, texture_bytes = 0,
@@ -1001,6 +1001,9 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
       const std::vector<uint8_t> gs = xenos::dxbc_gen::RectListGeometryShader();
       rect_gs_dxbc_ = backend_->CreateShader(gpu::ShaderStage::kGeometry, gs.data(), gs.size());
     }
+    // 0.7.0 step 6: the vertex-shader interpreter, made at start like the built-ins (DXBC back end only).
+    cache_->SetVsInterpreter(REXCVAR_GET(gow2_renderer_vs_interpreter));
+    vs_interp_ = cache_->VsInterpreter();
     const gpu::ShaderHandle resolve_cs =
         cache_->GetBuiltin("depth_resolve_cs", std::string(rr::builtin::kHlslScaledChunk) + rr::builtin::kDepthResolveCs,
                            gpu::ShaderStage::kCompute);
@@ -10441,9 +10444,16 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // 0.7.0 (Xenia Edge eec245698): a draw inside an open occlusion query is never left out for a translating vertex
     // shader - a skipped query draw counts nothing and would hide what it tests. Its translation is done here.
     if (vsg.state == rr::ShaderState::kPending && occ_open_.open && occ_open_.handle != 0) cache_->WaitReady(vsg, 50.0);
+    // 0.7.0 step 6 (the idea of Xenia Edge's ucode interpreter, our own form): a still-pending vertex shader that the
+    // interpreter can run (VsInterpFor) is drawn now with the interpreter in its place - the same results as its
+    // translation - and its real pixel shader, or under the placeholder rules below. Others are left out as before.
+    const rr::ShaderCache::VsInterp* vs_interp = nullptr;
     if (vsg.state == rr::ShaderState::kPending) {
-      SkipForShaders(true);
-      return;
+      vs_interp = VsInterpFor(vsg, psg, prim, tess_n, ps.topology);
+      if (!vs_interp) {
+        SkipForShaders(true);
+        return;
+      }
     }
     if (vsg.state == rr::ShaderState::kFailed) {
       SkipForShaders(false);
@@ -10586,7 +10596,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
 
     // Pipeline.
     gpu::GraphicsPipelineDesc d;
-    d.vs = vsg.handle;
+    d.vs = vs_interp ? vs_interp_ : vsg.handle;
     d.ps = needs_ps ? psg->handle : 0;
     if (d.ps && vsg.dxbc != psg->dxbc) ++stats_.dxbc_mixed;
     bool restart = false;
@@ -10725,7 +10735,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // 23 Nov (job 2377q): on Vulkan the translated shaders are SPIR-V (GuestShader::dxbc false), so this never ran and the
     // pixel shaders built ahead as libraries (e208d7cb) all waited; Vulkan's SetWarmTemplate takes no shader from it.
     const bool spirv_il = backend_->GetShaderIL() == gpu::ShaderIL::kSpirv;
-    if (prebuild_on_ && !warm_template_set_ && (vsg.dxbc || spirv_il) && d.ps && (psg->dxbc || spirv_il) && !d.gs && d.color_count &&
+    if (prebuild_on_ && !warm_template_set_ && !vs_interp && (vsg.dxbc || spirv_il) && d.ps && (psg->dxbc || spirv_il) && !d.gs && d.color_count &&
         d.color_formats[0] != gpu::Format::kUnknown && d.topology == gpu::Topology::kTriangleList)
       warm_template_set_ = backend_->SetWarmTemplate(d);
     // 0.7.0 (TODO doc: shaders stuck behind a large one): how long this draw kept the render thread waiting for its
@@ -10937,6 +10947,24 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // the first of them, so a full ring is not submitted in the middle of them (both backends). 8 MB: well above one
     // draw's constants and small ranges; big index / vertex buffers are kept on the GPU, not in the ring.
     if (reserve_upload_) backend_->ReserveUploadSpace(8ull << 20);
+    // 0.7.0 step 6: the interpreted program in the upload ring (once per command list and release epoch, as job 174's
+    // vertex ranges), its byte offset in sys2.z; sys2.w = this upload's float-constant layout and the record count.
+    if (vs_interp) {
+      const uint64_t list = backend_->Stats().submits;
+      if (vs_interp->ring_offset == UINT32_MAX || vs_interp->ring_list != list || vs_interp->ring_epoch != release_epoch_) {
+        vs_interp->ring_offset =
+            backend_->UploadTransient(vs_interp->words.data(), uint32_t(vs_interp->words.size() * sizeof(uint32_t)));
+        vs_interp->ring_list = list;
+        vs_interp->ring_epoch = release_epoch_;
+      }
+      if (vs_interp->ring_offset == UINT32_MAX) {
+        SkipForShaders(true);
+        return;
+      }
+      sc.sys2[2] = vs_interp->ring_offset;
+      sc.sys2[3] = (vsg.compacted() ? vsg.float_constants_low | (vsg.float_constants_high << 9) : 0u) |
+                   (vs_interp->records << 18);
+    }
     // Job 177: system and bool/loop constants are the same for both stages - one compare and upload for both.
     if (d.ps) {
       backend_->SetConstantsBoth(gpu::kCbSystem, &sc, sizeof(sc));
@@ -11155,7 +11183,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       MarkExports(r, vsg, false, export_refused);
       if (needs_ps && psg->memexport) ++stats_.memexport_ps_draws;
     }
-    if (om_on_ && up_active_ && !up_camera_only_ && !up_scene_done_ && !export_shader) {  // #147 / #150
+    if (om_on_ && up_active_ && !up_camera_only_ && !up_scene_done_ && !export_shader && !vs_interp) {  // #147 / #150
       // The same draw call as issue() made (its index source as it left it).
       auto draw_again = [&]() {
         if (indexed && cached_ib_ && static_index_buffers_) {
@@ -11222,8 +11250,15 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                     ds.single_ref, uint32_t(ds.front.func), uint32_t(ds.front.pass_op));
       TraceEvent(*target, own.drawn, b);
     }
-    TraceDraw("DRAWN");  // patch 0016
+    TraceDraw(vs_interp ? "DRAWN (vertex-shader interpreter: shader still translating)" : "DRAWN");  // patch 0016
     ++stats_.drawn;
+    if (vs_interp) {  // 0.7.0 step 6: still pending for the chapter hold
+      ++stats_.vs_interp_draws;
+      ++pending_this_frame_;
+      if ((stats_.vs_interp_draws & (stats_.vs_interp_draws - 1)) == 0)
+        REXLOG_INFO("gow2_renderer: {} draw(s) drawn with the vertex-shader interpreter while their shader translated "
+                    "(0.7.0; frame {})", stats_.vs_interp_draws, frame_ + 1);
+    }
     ++drawn_since_copy_;
     if (trace_on_)
       for (uint32_t i = 0; i < 4; ++i)
@@ -11237,7 +11272,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (draw_colour) ++stats_.colour_drawn;
     // O6: this box's state for the boxes that follow it (BoxFastDraw). Only the plain case: a non-indexed triangle
     // list that tests depth and writes nothing, no colour target, no pixel shader, no textures, no export, no stand-in.
-    if (box_fast_ && query_proxy && !ib && prim == 0x04 && !is_clear && !tess_n && target && target->texture &&
+    if (box_fast_ && query_proxy && !vs_interp && !ib && prim == 0x04 && !is_clear && !tess_n && target && target->texture &&
         !depth_writes && colour_count == 0 && !needs_ps && !d.ps && !d.gs && !(t2d | tcube | t3d) && !stand_ins &&
         !export_shader && !trace_on_ && !log_vs_hash_ && !report_on_ && !ProbeFrame())
       RecordBoxMemo(r, prim, index_count, explicit_major, vs_hash, ps_hash, ps, vsg, *target, pipeline, sc, d.samples);
@@ -13922,6 +13957,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     return nullptr;
   }
 
+  // 0.7.0 step 6: the interpreter's program for this pending vertex shader, or nullptr when the draw keeps the old rule:
+  // the switch off or no interpreter; tessellated; not a triangle list / strip (point, rectangle and quad lists keep
+  // it); a shader with texture fetches or memory export, or that the encoder cannot take (loops, calls, jumps). On
+  // D3D12 a pipeline takes one bytecode kind: the interpreter is DXBC, so the pixel shader must be too.
+  const rr::ShaderCache::VsInterp* VsInterpFor(const rr::GuestShader& vsg, const rr::GuestShader* psg, uint32_t prim,
+                                               uint32_t tess_n, rr::Topology topology) {
+    if (!vs_interp_ || tess_n || vsg.memexport || vsg.texture_slots || prim == 0x01 || prim == 0x08 || prim == 0x0D ||
+        (topology != rr::Topology::TriangleList && topology != rr::Topology::TriangleStrip))
+      return nullptr;
+    if (psg && !psg->dxbc && backend_->GetShaderIL() != gpu::ShaderIL::kSpirv) return nullptr;
+    return cache_->VsInterpProgram(vsg, vs_.dwords, vs_.count);
+  }
+
   // Shader pop-in: let a draw wait for its still-compiling shader, within this frame's budget.
   void WaitForShader(const rr::GuestShader& s) {
     if (s.state == rr::ShaderState::kPending) cache_->Promote(s);  // 0.6.1: a draw needs it - its conversion goes first
@@ -15650,6 +15698,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   double shader_wait_left_ms_ = 0.0;    // what is left of it this frame
   bool draw_colour_ = true;    // --gow2_renderer_colour
   bool ps_placeholder_ = true;  // --gow2_renderer_ps_placeholder (0.7.0)
+  gpu::ShaderHandle vs_interp_ = 0;  // --gow2_renderer_vs_interpreter (0.7.0 step 6): 0 = off / not available
   bool rect_list_depth_clamp_ = true;  // --gow2_renderer_rect_list_depth_clamp (0.7.0)
   bool guard_band_ = true;  // --gow2_renderer_guard_band (0.7.0)
   uint64_t raw_z_clip_draws_ = 0;  // 0.7.0 census

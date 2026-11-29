@@ -51,6 +51,24 @@ std::vector<uint8_t> RectListGeometryShader();
 // SV_Target0 (the pipeline's blend factor turns the 1 into the object's number). Reads no constants or textures.
 std::vector<uint8_t> ObjectIdPixelShader();
 
+// 0.7.0 step 6 (the idea of Xenia Edge's ucode interpreter, our own design): ONE vertex shader that runs any eligible
+// guest vertex shader from a program buffer, so a draw whose own vertex shader is still being translated on the shader
+// workers can be drawn at once. EncodeVsInterpreterProgram turns the decoded program (ucode::Decode, the same decode as
+// the translation) into fixed-size records of kVsInterpRecordDwords dwords - the bits the GPU side needs, laid out for
+// two 16-byte loads - and fails (with the reason) for what the interpreter does not run: loops, calls, returns, jumps,
+// texture fetches, memory export. Records: exec (bool-constant / predicate condition and how many records it skips),
+// ALU slot, vertex fetch, end. The renderer puts a program in the upload ring (t97) and gives the interpreter its byte
+// offset in system constant sys2.z and, in sys2.w, the float-constant layout of the upload (bits 0-8 compaction low,
+// 9-17 high; equal = none) and the record count (bits 18-31).
+// VsInterpreterShader builds the interpreter (DXBC; the same binding contract and outputs as a translated vertex shader,
+// so it pairs with any translated pixel shader; dxbc_spirv converts it for Vulkan). Each opcode case is emitted by the
+// translator's own code for that opcode with the operands in temps, so a supported instruction does the same DXBC
+// operations as its translation - the same SM3 zero rule, max / min rules, 21-bit transcendental rounding, toward-zero
+// rounding - for the options it is built with (the vertex-shader translation options of the session).
+inline constexpr uint32_t kVsInterpRecordDwords = 8;
+bool EncodeVsInterpreterProgram(const ucode::Program& program, std::vector<uint32_t>& out, std::string& why);
+std::vector<uint8_t> VsInterpreterShader(const hlsl::HlslOptions& options);
+
 // Patch 0087: how many shaders (final translations, all threads, since start) each newer Canary rule changed.
 struct RuleHits {
   uint64_t tfetch1d_xy = 0, mulsc_round_toward_zero = 0, memexport_f16_nan_zero = 0;

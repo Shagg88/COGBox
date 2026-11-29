@@ -2799,4 +2799,66 @@ gpu::ShaderHandle ShaderCache::GetBuiltin(const std::string& name, const std::st
   return h;
 }
 
+// 0.7.0 step 6: the vertex-shader interpreter (see the header).
+gpu::ShaderHandle ShaderCache::VsInterpreter() {
+  if (vs_interp_tried_) return vs_interp_;
+  vs_interp_tried_ = true;
+  const gpu::ShaderIL il = backend_.GetShaderIL();
+  if (!vs_interp_on_ || !dxbc_ || (il != gpu::ShaderIL::kDxil && il != gpu::ShaderIL::kSpirv)) return 0;
+  const auto t0 = std::chrono::steady_clock::now();
+  // The vertex-shader translation options of this session, so each opcode does what its translation does.
+  const hlsl::HlslOptions options = TranslateOptions(true, 0, nullptr, 0);
+  std::vector<uint8_t> bytecode = dxbc_gen::VsInterpreterShader(options);
+  const size_t dxbc_bytes = bytecode.size();
+  if (il == gpu::ShaderIL::kSpirv) {  // as TranslateDxbcFor: the store, else converted, optimised and stored
+    const uint64_t key = SpvKey(bytecode.data(), bytecode.size(), options.spirv_precise, g_spv_store.switches);
+    dxbc_spirv::SpirvResult sv;
+    sv.ok = SpvStoreGet(key, sv.words);
+    if (!sv.ok) {
+      sv = dxbc_spirv::ConvertDxbcToSpirv(bytecode.data(), bytecode.size(), options.spirv_precise);
+      if (sv.ok) {
+        OptimiseSpirv(sv.words);
+        SpvStorePut(key, sv.words);
+      }
+    }
+    if (!sv.ok) {
+      REXLOG_WARN("gow2_renderer: vertex-shader interpreter: SPIR-V conversion failed ({}) - pending vertex shaders "
+                  "leave their draws out, as before", sv.error);
+      return 0;
+    }
+    bytecode.resize(sv.words.size() * 4);
+    std::memcpy(bytecode.data(), sv.words.data(), bytecode.size());
+  }
+  vs_interp_ = backend_.CreateShader(gpu::ShaderStage::kVertex, bytecode.data(), bytecode.size());
+  if (vs_interp_)
+    REXLOG_INFO("gow2_renderer: vertex-shader interpreter ready (0.7.0; {} bytes of DXBC{}, {:.1f} ms)", dxbc_bytes,
+                il == gpu::ShaderIL::kSpirv ? " -> " + std::to_string(bytecode.size()) + " of SPIR-V" : std::string(),
+                MsSince(t0));
+  else
+    REXLOG_WARN("gow2_renderer: vertex-shader interpreter: CreateShader failed - pending vertex shaders leave their "
+                "draws out, as before");
+  return vs_interp_;
+}
+
+const ShaderCache::VsInterp* ShaderCache::VsInterpProgram(const GuestShader& s, const uint32_t* dwords,
+                                                          size_t dword_count) {
+  if (!s.is_vertex || !dwords || !dword_count) return nullptr;
+  auto it = vs_interp_programs_.find(s.ucode_hash);
+  if (it != vs_interp_programs_.end()) return it->second.get();
+  const ucode::Program program = ucode::Decode(dwords, dword_count, true, DecodeOptions());
+  auto p = std::make_unique<VsInterp>();
+  std::string why;
+  if (dxbc_gen::EncodeVsInterpreterProgram(program, p->words, why) &&
+      p->words.size() / dxbc_gen::kVsInterpRecordDwords < (1u << 14)) {
+    p->records = uint32_t(p->words.size() / dxbc_gen::kVsInterpRecordDwords);
+  } else {
+    if (why.empty()) why = "program too long";
+    if (++vs_interp_rejected_ <= 8)
+      REXLOG_INFO("gow2_renderer: vertex-shader interpreter: vs-{:016X} not interpretable ({}){}", s.ucode_hash, why,
+                  vs_interp_rejected_ == 8 ? " - no more of these lines" : "");
+    p.reset();
+  }
+  return vs_interp_programs_.emplace(s.ucode_hash, std::move(p)).first->second.get();
+}
+
 }  // namespace xenos::renderer

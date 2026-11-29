@@ -3975,6 +3975,515 @@ void WriteSignature(Blobs& b, const std::vector<SigParam>& params) {
   h.parameter_info_ptr = sizeof(dx::Signature);
 }
 
+// ---- 0.7.0 step 6: the vertex-shader interpreter (see dxbc_gen.h VsInterpreterShader) ----
+// One shader for every eligible guest vertex shader: it walks the records EncodeVsInterpreterProgram made from the
+// decoded program (t97, at the byte offset in system constant sys2.z) and does for each what the translation emits for
+// that instruction. The maths are not written again: each opcode case calls the translator's own EmitVectorOp /
+// EmitScalarOp / Sat / VertexWord / HalfExt with the operands in temps, so a supported instruction runs the same DXBC
+// operations (in the same order) as its translation. What only the interpreter needs is here: operands, swizzles,
+// write masks, export targets, conditions and fetch formats chosen at run time from the record bits.
+struct VsInterpGen : Gen {
+  VsInterpGen(const Program& program, const hlsl::HlslOptions& options) : Gen(program, options, true) {}
+
+  // breakc_nz v.x (the assembler has no helper for it).
+  void BreakIf(const Src& v) {
+    code.push_back(kOpBreakC | (1u << 18) | (uint32_t(1 + v.GetLength(0)) << 24));
+    v.Write(code, true, 0);
+    ++stat.instruction_count;
+  }
+  // d = v swizzled by the 2-bit component numbers in sel (uint4). d and sel may be the same temp; v must not be d.
+  void SwizzleRt(uint32_t d, uint32_t v, uint32_t sel) {
+    Scope sc(*this);
+    const uint32_t e = Push(), r = Push();
+    a.OpIEq(R(e), S(sel), LU(1));
+    a.OpMovC(R(r), S(e), S(v, Src::kYYYY), S(v, Src::kXXXX));
+    a.OpIEq(R(e), S(sel), LU(2));
+    a.OpMovC(R(r), S(e), S(v, Src::kZZZZ), S(r));
+    a.OpIEq(R(e), S(sel), LU(3));
+    a.OpMovC(R(d), S(e), S(v, Src::kWWWW), S(r));
+  }
+  // x0[index] = v in the components of the 4-bit mask (uint4 temp `mask` holds it in every component).
+  void MaskedRegWrite(const Src& index, const Src& v, const Src& mask) {
+    Scope sc(*this);
+    const uint32_t i = Push(), m = Push(), old = Push();
+    a.OpAnd(R(i, kX), index, LU(63));
+    a.OpAnd(R(m), mask, LU4(1, 2, 4, 8));
+    a.OpMov(R(old), Src::X(0, Index(i, 0)));
+    a.OpMovC(R(old), S(m), v, S(old));
+    a.OpMov(Dest::X(0, Index(i, 0)), S(old));
+  }
+  // An operand as ReadOperand / DirectOperand read it (swizzled, then |x| and -x on the bits), from its descriptor in
+  // dsc.x: bit 1 float constant (else register), bit 2 a0-relative, bit 4 negate, bit 5 abs, 6-13 swizzle, 14-21 index.
+  void ReadOperandRt(uint32_t out, uint32_t dsc) {
+    Scope sc(*this);
+    const uint32_t t = Push(), f = Push(), v = Push();
+    const Src D = S1(dsc, 0);
+    a.OpUBFE(R(t, kX), LU(8), LU(14), D);
+    a.OpAnd(R(f, kX), D, LU(2));
+    a.OpIf(true, S1(f, 0));
+    {
+      a.OpAnd(R(f, kY), D, LU(4));
+      a.OpIf(true, S1(f, 1));
+      // xe_c_read(index + a0): 0 outside [0, 256), the index clamped before the read (ReadOperand).
+      a.OpIAdd(R(t, kX), S1(St(), 2), S1(t, 0));
+      a.OpULT(R(f, kZ), S1(t, 0), LU(256));
+      a.OpUMin(R(t, kX), S1(t, 0), LU(255));
+      a.OpMov(R(v), CbRel(kCbFloat, t, 0));
+      a.OpMovC(R(v), S1(f, 2), S(v), LF(0.0f));
+      a.OpElse();
+      // ConstantSlot: the compacted layout c[0, low) c[high, n) of this draw's upload (sys2.w bits 0-8 low, 9-17 high).
+      a.OpUBFE(R(f, kZ | kW), LU(9), LU4(0, 0, 0, 9), Sys(5).Select(3));
+      a.OpULT(R(f, kY), S1(t, 0), S1(f, 2));
+      a.OpIAdd(R(t, kY), S1(t, 0), -S1(f, 3));
+      a.OpIAdd(R(t, kY), S1(t, 1), S1(f, 2));
+      a.OpMovC(R(t, kX), S1(f, 1), S1(t, 0), S1(t, 1));
+      a.OpMov(R(v), CbRel(kCbFloat, t, 0));
+      a.OpEndIf();
+    }
+    a.OpElse();
+    a.OpMov(R(v), Src::X(0, Index(t, 0)));
+    a.OpEndIf();
+    a.OpUBFE(R(t), LU(2), LU4(6, 8, 10, 12), D);
+    SwizzleRt(out, v, t);
+    a.OpAnd(R(f, kXY), D, LU4(32, 16, 0, 0));
+    a.OpMovC(R(f, kX), S1(f, 0), LU(0x7FFFFFFFu), LU(0xFFFFFFFFu));
+    a.OpMovC(R(f, kY), S1(f, 1), LU(0x80000000u), LU(0));
+    a.OpAnd(R(out), S(out), S1(f, 0));
+    a.OpXOr(R(out), S(out), S1(f, 1));
+  }
+  // UnpackPacked / Unpack32 with the sign / normalisation / signed_rf choice from fl.xyz (non-zero = set): every
+  // variant is computed with the translator's own operations and the fetch's one selected (bit-preserving movc).
+  void UnpackPackedRt(uint32_t d, uint32_t c, const Src& w, uint32_t width, uint32_t offset, uint32_t fl) {
+    Scope sc(*this);
+    const uint32_t t = Push(), s = Push(), u = Push();
+    const float z = UnormRecip((1u << width) - 1);
+    a.OpIShL(R(t, kX), w, LU(32 - (width + offset)));
+    IShR(R(t, kX), S1(t, 0), LU(32 - width));
+    a.OpIToF(R(s, kX), S1(t, 0));
+    a.OpMul(R(s, kY), S1(s, 0), LF(2.0f * z));
+    a.OpAdd(R(s, kY), S1(s, 1), LF(z));
+    a.OpMul(R(s, kZ), S1(s, 0), LF(UnormRecip((1u << (width - 1)) - 1)));
+    a.OpLT(R(t, kY), LF(-1.0f), S1(s, 2));
+    a.OpMovC(R(s, kZ), S1(t, 1), S1(s, 2), LF(-1.0f));
+    a.OpMovC(R(s, kY), S1(fl, 2), S1(s, 1), S1(s, 2));
+    a.OpMovC(R(s, kX), S1(fl, 1), S1(s, 1), S1(s, 0));
+    a.OpUBFE(R(t, kX), LU(width), LU(offset), w);
+    a.OpUToF(R(u, kX), S1(t, 0));
+    a.OpMul(R(u, kY), S1(u, 0), LF(z));
+    a.OpMovC(R(u, kX), S1(fl, 1), S1(u, 1), S1(u, 0));
+    a.OpMovC(R(d, 1u << c), S1(fl, 0), S1(s, 0), S1(u, 0));
+  }
+  void Unpack32Rt(uint32_t d, uint32_t c, const Src& w, uint32_t fl) {
+    Scope sc(*this);
+    const uint32_t s = Push(), u = Push();
+    a.OpIToF(R(s, kX), w);
+    a.OpMul(R(s, kY), S1(s, 0), LU(0x30000000u));
+    a.OpAdd(R(s, kZ), S1(s, 1), LU(0x2F800000u));
+    a.OpMovC(R(s, kY), S1(fl, 2), S1(s, 2), S1(s, 1));
+    a.OpMovC(R(s, kX), S1(fl, 1), S1(s, 1), S1(s, 0));
+    a.OpUToF(R(u, kX), w);
+    a.OpMul(R(u, kY), S1(u, 0), LU(0x2F800000u));
+    a.OpMovC(R(u, kX), S1(fl, 1), S1(u, 1), S1(u, 0));
+    a.OpMovC(R(d, 1u << c), S1(fl, 0), S1(s, 0), S1(u, 0));
+  }
+
+  uint32_t rec0 = 0, rec1 = 0;  // the current record (two uint4)
+
+  // ALU record: rec0.x header, rec0.y results, rec0.zw rec1.x vector operands, rec1.yz scalar sources.
+  void EmitAluRt() {
+    Scope sc(*this);
+    const uint32_t s0 = Push(), s1 = Push(), s2 = Push(), sab = Push(), vr = Push(), sr = Push(), h = Push();
+    const Src H = S1(rec0, 0);
+    // Every source first (both operations see the registers as they were before this slot).
+    {
+      Scope ls(*this);
+      const uint32_t j = Push(), e = Push(), dsc = Push(), val = Push();
+      a.OpMov(R(j, kX), LU(0));
+      a.OpLoop();
+      a.OpUGE(R(e, kX), S1(j, 0), LU(5));
+      BreakIf(S1(e, 0));
+      a.OpIEq(R(e), S1(j, 0), LU4(0, 1, 2, 3));
+      a.OpMovC(R(dsc, kX), S1(e, 3), S1(rec1, 1), S1(rec1, 2));
+      a.OpMovC(R(dsc, kX), S1(e, 2), S1(rec1, 0), S1(dsc, 0));
+      a.OpMovC(R(dsc, kX), S1(e, 1), S1(rec0, 3), S1(dsc, 0));
+      a.OpMovC(R(dsc, kX), S1(e, 0), S1(rec0, 2), S1(dsc, 0));
+      a.OpMov(R(val), LU(0));
+      a.OpAnd(R(e, kX), S1(dsc, 0), LU(1));
+      a.OpIf(true, S1(e, 0));
+      ReadOperandRt(val, dsc);
+      a.OpEndIf();
+      a.OpMov(Dest::X(2, Index(j, 0)), S(val));
+      a.OpIAdd(R(j, kX), S1(j, 0), LU(1));
+      a.OpEndLoop();
+    }
+    a.OpMov(R(s0), Src::X(2, 0));
+    a.OpMov(R(s1), Src::X(2, 1));
+    a.OpMov(R(s2), Src::X(2, 2));
+    a.OpMov(R(sab, kX), Src::X(2, 3, Src::kXXXX));
+    a.OpMov(R(sab, kY), Src::X(2, 4, Src::kXXXX));
+    // Vector operation (opcode 30 / 31, and "no vector op", give 0 as the translation's default case does).
+    a.OpUBFE(R(h, kX), LU(5), LU(5), H);
+    a.OpSwitch(S1(h, 0));
+    for (uint32_t op = 0; op < 30; ++op) {
+      Room();
+      a.OpCase(LU(op));
+      Alu al;
+      al.vector_opcode = AluVectorOpcode(op);
+      EmitVectorOp(al, S(s0), S(s1), S(s2), s0, vr, kXYZW);
+      a.OpBreak();
+    }
+    a.OpDefault();
+    {
+      Alu al;
+      al.vector_opcode = AluVectorOpcode(30);
+      EmitVectorOp(al, S(s0), S(s1), S(s2), s0, vr, kXYZW);
+    }
+    a.OpBreak();
+    a.OpEndSwitch();
+    a.OpAnd(R(h, kX), H, LU(1u << 18));
+    a.OpIf(true, S1(h, 0));
+    Sat(vr, S(vr), kXYZW);
+    a.OpEndIf();
+    // Scalar operation.
+    a.OpAnd(R(h, kX), H, LU(1u << 17));
+    a.OpIf(true, S1(h, 0));
+    {
+      a.OpUBFE(R(h, kX), LU(6), LU(11), H);
+      const Src sa = S1(sab, 0), sb = S1(sab, 1);
+      a.OpSwitch(S1(h, 0));
+      for (uint32_t op = 0; op <= 50; ++op) {
+        if (op == 41) continue;
+        Room();
+        a.OpCase(LU(op));
+        Alu al;
+        al.scalar_opcode = AluScalarOpcode(op);
+        EmitScalarOp(al, sa, sb, sr);
+        a.OpBreak();
+      }
+      a.OpDefault();
+      {
+        Alu al;
+        al.scalar_opcode = AluScalarOpcode(41);
+        EmitScalarOp(al, sa, sb, sr);
+      }
+      a.OpBreak();
+      a.OpEndSwitch();
+      a.OpAnd(R(h, kX), H, LU(1u << 19));
+      a.OpIf(true, S1(h, 0));
+      Sat(sr, S1(St(), 0), kX);  // the clamp applies to the written value; ps keeps the unclamped result
+      a.OpEndIf();
+    }
+    a.OpEndIf();
+    // Writes: rec0.y = vector index 0-5, mask 6-9, export constants 10-17 (2 bits: 1 = 0.0, 2 = 1.0), scalar index
+    // 18-23, mask 24-27; header bits 20-21 the target (0 register, 1 interpolator, 2 position, 3 dropped).
+    const Src W = S1(rec0, 1);
+    a.OpUBFE(R(h, kXYZ), LU4(2, 4, 4, 0), LU4(20, 6, 24, 0), Src::R(rec0, Sw(0, 1, 1, 1)));
+    a.OpSwitch(S1(h, 0));
+    a.OpCase(LU(0));
+    {
+      a.OpIf(true, S1(h, 1));
+      MaskedRegWrite(W, S(vr), S1(h, 1));  // W.x: the index is in bits 0-5 (MaskedRegWrite masks it)
+      a.OpEndIf();
+      a.OpIf(true, S1(h, 2));
+      {
+        Scope ws(*this);
+        const uint32_t i = Push();
+        a.OpUBFE(R(i, kX), LU(6), LU(18), W);
+        MaskedRegWrite(S1(i, 0), S1(sr, 0), S1(h, 2));
+      }
+      a.OpEndIf();
+    }
+    a.OpBreak();
+    a.OpCase(LU(1));
+    a.OpCase(LU(2));
+    {
+      Scope ws(*this);
+      const uint32_t c = Push(), val = Push(), mv = Push(), ms = Push(), i = Push(), old = Push();
+      a.OpUBFE(R(c), LU(2), LU4(10, 12, 14, 16), W);
+      a.OpIEq(R(mv), S(c), LU(1));
+      a.OpMovC(R(val), S(mv), LF(0.0f), S(vr));
+      a.OpIEq(R(mv), S(c), LU(2));
+      a.OpMovC(R(val), S(mv), LF(1.0f), S(val));
+      a.OpAnd(R(mv), S1(h, 1), LU4(1, 2, 4, 8));
+      a.OpAnd(R(ms), S1(h, 2), LU4(1, 2, 4, 8));
+      a.OpMovC(R(val), S(mv), S(val), S1(sr, 0));
+      a.OpOr(R(mv), S(mv), S(ms));
+      a.OpIEq(R(c, kX), S1(h, 0), LU(1));
+      a.OpIf(true, S1(c, 0));
+      a.OpAnd(R(i, kX), W, LU(15));
+      a.OpMov(R(old), Src::X(1, Index(i, 0)));
+      a.OpMovC(R(old), S(mv), S(val), S(old));
+      a.OpMov(Dest::X(1, Index(i, 0)), S(old));
+      a.OpElse();
+      a.OpMovC(R(PosOrDepth()), S(mv), S(val), S(PosOrDepth()));
+      a.OpEndIf();
+    }
+    a.OpBreak();
+    a.OpDefault();  // point size / edge flag, unknown export registers: dropped, as the translation's Pts / Oexport
+    a.OpBreak();
+    a.OpEndSwitch();
+  }
+
+  // Vertex fetch record: rec0.x header, rec0.y stride, rec0.z offset (dwords), rec0.w exp_adjust scale (float bits, 0 =
+  // none), rec1.x address operand, rec1.y result (index 0-5, mask 6-9, components 10-21: 3 bits, 4 = 0.0, 5 = 1.0).
+  void EmitFetchRt() {
+    Scope sc(*this);
+    const uint32_t fc = Push(), vv = Push(), vw = Push(), dw = Push(), fl = Push(), t = Push();
+    const Src H = S1(rec0, 0);
+    // The fetch constant's two dwords (xe_fetch_dw(vf * 2), (vf * 2 + 1)): b3[vf >> 1].xy or .zw.
+    a.OpUBFE(R(t, kX), LU(7), LU(19), H);
+    a.OpUShR(R(t, kY), S1(t, 0), LU(1));
+    a.OpAnd(R(t, kZ), S1(t, 0), LU(1));
+    a.OpMov(R(fc), CbRel(kCbFetch, t, 1));
+    a.OpMovC(R(fc, kXY), S1(t, 2), S(fc, Sw(2, 3, 0, 0)), S(fc));
+    a.OpAnd(R(t, kX), H, LU(1u << 5));  // mini: the address of the last full fetch
+    a.OpIf(false, S1(t, 0));
+    {
+      Scope as(*this);
+      const uint32_t idx = Push(), dsc = Push();
+      a.OpMov(R(dsc, kX), S1(rec1, 0));
+      ReadOperandRt(idx, dsc);
+      a.OpAdd(R(t, kX), S1(idx, 0), LF(0.5f));
+      a.OpAnd(R(t, kY), H, LU(1u << 15));
+      a.OpMovC(R(idx, kX), S1(t, 1), S1(t, 0), S1(idx, 0));
+      a.OpRoundNI(R(idx, kX), S1(idx, 0));
+      FtoI(idx, S1(idx, 0), kX);
+      a.OpUShR(R(idx, kY), S1(fc, 0), LU(2));
+      a.OpIMAd(R(Misc(), kY), S1(idx, 0), S1(rec0, 1), S1(idx, 1));
+    }
+    a.OpEndIf();
+    // The words (xe_vf_word each, as the translation's per-word form; its vector form gives the same values).
+    a.OpMov(R(vw), LU(0));
+    a.OpUBFE(R(t, kX), LU(3), LU(16), H);
+    for (uint32_t i = 0; i < 4; ++i) {
+      Scope ws(*this);
+      const uint32_t w = Push(), c = Push();
+      a.OpULT(R(c, kX), LU(i), S1(t, 0));
+      a.OpIf(true, S1(c, 0));
+      a.OpIAdd(R(dw, kX), S1(Misc(), 1), S1(rec0, 2));
+      if (i) a.OpIAdd(R(dw, kX), S1(dw, 0), LU(i));
+      VertexWord(w, dw, fc);
+      a.OpMov(R(vw, 1u << i), S1(w, 0));
+      a.OpEndIf();
+    }
+    a.OpAnd(R(fl, kXYZ), H, LU4(1u << 12, 1u << 13, 1u << 14, 0));  // signed, normalised, signed_rf (no zero)
+    const Src wx = S1(vw, 0), wy = S1(vw, 1), wz = S1(vw, 2), ww = S1(vw, 3);
+    a.OpMov(R(vv), LF(0.0f));
+    a.OpUBFE(R(t, kX), LU(6), LU(6), H);
+    a.OpSwitch(S1(t, 0));
+    Room();
+    a.OpCase(LU(6));
+    for (uint32_t c = 0; c < 4; ++c) UnpackPackedRt(vv, c, wx, 8, 8 * c, fl);
+    a.OpBreak();
+    a.OpCase(LU(7));
+    UnpackPackedRt(vv, 0, wx, 10, 0, fl);
+    UnpackPackedRt(vv, 1, wx, 10, 10, fl);
+    UnpackPackedRt(vv, 2, wx, 10, 20, fl);
+    UnpackPackedRt(vv, 3, wx, 2, 30, fl);
+    a.OpBreak();
+    Room();
+    a.OpCase(LU(16));
+    UnpackPackedRt(vv, 0, wx, 11, 0, fl);
+    UnpackPackedRt(vv, 1, wx, 11, 11, fl);
+    UnpackPackedRt(vv, 2, wx, 10, 22, fl);
+    a.OpBreak();
+    a.OpCase(LU(17));
+    UnpackPackedRt(vv, 0, wx, 10, 0, fl);
+    UnpackPackedRt(vv, 1, wx, 11, 10, fl);
+    UnpackPackedRt(vv, 2, wx, 11, 21, fl);
+    a.OpBreak();
+    Room();
+    a.OpCase(LU(25));
+    UnpackPackedRt(vv, 0, wx, 16, 0, fl);
+    UnpackPackedRt(vv, 1, wx, 16, 16, fl);
+    a.OpBreak();
+    a.OpCase(LU(26));
+    UnpackPackedRt(vv, 0, wx, 16, 0, fl);
+    UnpackPackedRt(vv, 1, wx, 16, 16, fl);
+    UnpackPackedRt(vv, 2, wy, 16, 0, fl);
+    UnpackPackedRt(vv, 3, wy, 16, 16, fl);
+    a.OpBreak();
+    Room();
+    a.OpCase(LU(31));
+    HalfExt(vv, 0, wx, 0);
+    HalfExt(vv, 1, wx, 16);
+    a.OpBreak();
+    a.OpCase(LU(32));
+    HalfExt(vv, 0, wx, 0);
+    HalfExt(vv, 1, wx, 16);
+    HalfExt(vv, 2, wy, 0);
+    HalfExt(vv, 3, wy, 16);
+    a.OpBreak();
+    a.OpCase(LU(33));
+    Unpack32Rt(vv, 0, wx, fl);
+    a.OpBreak();
+    a.OpCase(LU(34));
+    Unpack32Rt(vv, 0, wx, fl);
+    Unpack32Rt(vv, 1, wy, fl);
+    a.OpBreak();
+    a.OpCase(LU(35));
+    Unpack32Rt(vv, 0, wx, fl);
+    Unpack32Rt(vv, 1, wy, fl);
+    Unpack32Rt(vv, 2, wz, fl);
+    Unpack32Rt(vv, 3, ww, fl);
+    a.OpBreak();
+    a.OpCase(LU(36));
+    a.OpMov(R(vv, kX), wx);
+    a.OpBreak();
+    a.OpCase(LU(37));
+    a.OpMov(R(vv, kXY), S(vw));
+    a.OpBreak();
+    a.OpCase(LU(38));
+    a.OpMov(R(vv), S(vw));
+    a.OpBreak();
+    a.OpCase(LU(57));
+    a.OpMov(R(vv, kXYZ), S(vw));
+    a.OpBreak();
+    a.OpDefault();
+    a.OpBreak();
+    a.OpEndSwitch();
+    a.OpIf(true, S1(rec0, 3));
+    a.OpMul(R(vv), S(vv), S1(rec0, 3));
+    a.OpEndIf();
+    // StoreFetch: x y z w, 0 or 1 per component, in the components of the mask.
+    a.OpUBFE(R(t), LU(3), LU4(10, 13, 16, 19), S1(rec1, 1));
+    a.OpAnd(R(dw), S(t), LU(3));
+    SwizzleRt(vw, vv, dw);
+    a.OpIEq(R(dw), S(t), LU(4));
+    a.OpMovC(R(vw), S(dw), LF(0.0f), S(vw));
+    a.OpIEq(R(dw), S(t), LU(5));
+    a.OpMovC(R(vw), S(dw), LF(1.0f), S(vw));
+    a.OpUBFE(R(t, kX), LU(4), LU(6), S1(rec1, 1));
+    MaskedRegWrite(S1(rec1, 1), S(vw), S1(t, 0));
+  }
+
+  void EmitInterpreter() {
+    Room();
+    for (uint32_t i = 0; i < 64; ++i) a.OpMov(Dest::X(0, i), LF(0.0f));
+    for (uint32_t i = 0; i < 16; ++i) a.OpMov(Dest::X(1, i), LF(0.0f));
+    for (uint32_t i = 0; i < kFixedTemps; ++i) a.OpMov(R(base + i), LU(0));
+    const uint32_t pc = Push();
+    rec0 = Push();
+    rec1 = Push();
+    {  // r0.x = the vertex index (EmitMain's prologue; tessellated draws are not interpreted)
+      Scope sc(*this);
+      const uint32_t t = Push();
+      if (opt.vertex_index_clamp) {
+        a.OpIAdd(R(t, kX), Src::V1D(0).Select(0), Sys(0).Select(1));
+        a.OpAnd(R(t, kX), S1(t, 0), LU(0xFFFFFFu));
+        a.OpUMax(R(t, kX), S1(t, 0), Sys(5).Select(0));
+        a.OpUMin(R(t, kX), S1(t, 0), Sys(5).Select(1));
+        a.OpUToF(Dest::X(0, 0, kX), S1(t, 0));
+      } else {
+        a.OpIAdd(R(t, kX), Src::V1D(0).Select(0), Sys(0).Select(1));
+        a.OpIToF(Dest::X(0, 0, kX), S1(t, 0));
+      }
+    }
+    // pc.x record number, pc.y the program's byte offset in t97 (sys2.z), pc.z its record count (sys2.w bits 18-31).
+    a.OpMov(R(pc, kX), LU(0));
+    a.OpMov(R(pc, kY), Sys(5).Select(2));
+    a.OpUShR(R(pc, kZ), Sys(5).Select(3), LU(18));
+    a.OpLoop();
+    {
+      Scope sc(*this);
+      const uint32_t t = Push();
+      a.OpUGE(R(t, kX), S1(pc, 0), S1(pc, 2));
+      BreakIf(S1(t, 0));
+      a.OpIShL(R(t, kX), S1(pc, 0), LU(5));
+      a.OpIAdd(R(t, kX), S1(t, 0), S1(pc, 1));
+      a.OpIAdd(R(t, kY), S1(t, 0), LU(16));
+      a.OpLdRaw(R(rec0), S1(t, 0), Tex(97, SrvBinding::Kind::kRaw));
+      a.OpLdRaw(R(rec1), S1(t, 1), Tex(97, SrvBinding::Kind::kRaw));
+      a.OpIAdd(R(pc, kX), S1(pc, 0), LU(1));
+      {  // t.y = run: not predicated (header bit 3), or p0 is the record's condition (bit 4)
+        Scope cs(*this);
+        const uint32_t u = Push();
+        a.OpAnd(R(u, kXY), S1(rec0, 0), LU4(8, 16, 0, 0));
+        a.OpNot(R(u, kZ), S1(St(), 1));
+        a.OpMovC(R(u, kY), S1(u, 1), S1(St(), 1), S1(u, 2));
+        a.OpIEq(R(u, kX), S1(u, 0), LU(0));
+        a.OpOr(R(t, kY), S1(u, 0), S1(u, 1));
+      }
+      a.OpAnd(R(t, kX), S1(rec0, 0), LU(7));
+      a.OpSwitch(S1(t, 0));
+      a.OpCase(LU(1));
+      {  // exec: x skip count; header bits 5-6 type (1 bool constant, 2 predicate), 7 condition, 8-15 bool constant
+        Scope es(*this);
+        const uint32_t e = Push(), k = Push();
+        a.OpUBFE(R(e, kXY), LU4(2, 8, 0, 0), LU4(5, 8, 0, 0), S1(rec0, 0));
+        a.OpAnd(R(e, kZ), S1(rec0, 0), LU(128));
+        a.OpMov(R(e, kW), LU(~0u));
+        a.OpIEq(R(k, kX), S1(e, 0), LU(1));
+        a.OpIf(true, S1(k, 0));
+        {
+          // CondValue: b2[k >> 7] component (k >> 5) & 3, bit k & 31.
+          a.OpUShR(R(k, kX), S1(e, 1), LU(7));
+          a.OpMov(R(k), CbRel(kCbBoolLoop, k, 0));
+          {
+            Scope bs(*this);
+            const uint32_t q = Push(), m = Push();
+            a.OpUBFE(R(q, kX), LU(2), LU(5), S1(e, 1));
+            a.OpIEq(R(m), S1(q, 0), LU4(0, 1, 2, 3));
+            a.OpAnd(R(k), S(k), S(m));
+            a.OpOr(R(k, kXY), S(k), S(k, Sw(2, 3, 0, 0)));
+            a.OpOr(R(k, kX), S1(k, 0), S1(k, 1));
+            a.OpIShL(R(q, kX), LU(1), S1(e, 1));  // 1 << (k & 31)
+            a.OpAnd(R(k, kX), S1(k, 0), S1(q, 0));
+          }
+          a.OpINE(R(k, kY), S1(k, 0), LU(0));
+          a.OpIEq(R(k, kZ), S1(k, 0), LU(0));
+          a.OpMovC(R(e, kW), S1(e, 2), S1(k, 1), S1(k, 2));
+        }
+        a.OpEndIf();
+        a.OpIEq(R(k, kX), S1(e, 0), LU(2));
+        a.OpIf(true, S1(k, 0));
+        a.OpNot(R(k, kY), S1(St(), 1));
+        a.OpMovC(R(e, kW), S1(e, 2), S1(St(), 1), S1(k, 1));
+        a.OpEndIf();
+        a.OpIf(false, S1(e, 3));
+        a.OpIAdd(R(pc, kX), S1(pc, 0), S1(rec0, 1));
+        a.OpEndIf();
+      }
+      a.OpBreak();
+      a.OpCase(LU(2));
+      a.OpIf(true, S1(t, 1));
+      EmitAluRt();
+      a.OpEndIf();
+      a.OpBreak();
+      a.OpCase(LU(3));
+      a.OpIf(true, S1(t, 1));
+      EmitFetchRt();
+      a.OpEndIf();
+      a.OpBreak();
+      a.OpDefault();
+      a.OpBreak();
+      a.OpEndSwitch();
+      a.OpIEq(R(t, kX), S1(t, 0), LU(0));  // end record
+      BreakIf(S1(t, 0));
+    }
+    a.OpEndLoop();
+    // Position completion (EmitMain's, unchanged), then the interpolators.
+    Scope sc(*this);
+    const uint32_t t = Push(), u = Push();
+    const uint32_t pos = PosOrDepth();
+    a.OpAnd(R(t, kX), Sys(0).Select(0), LU(1));
+    a.OpDiv(R(t, kY), LF(1.0f), S1(pos, 3));
+    a.OpMovC(R(pos, kW), S1(t, 0), S1(pos, 3), S1(t, 1));
+    a.OpAnd(R(t, kX), Sys(0).Select(0), LU(2));
+    a.OpMul(R(u, kXY), S(pos), S(pos, Src::kWWWW));
+    a.OpMovC(R(pos, kXY), S1(t, 0), S(u), S(pos));
+    a.OpAnd(R(t, kX), Sys(0).Select(0), LU(4));
+    a.OpMul(R(u, kZ), S(pos), S(pos, Src::kWWWW));
+    a.OpMovC(R(pos, kZ), S1(t, 0), S(u), S(pos));
+    a.OpMul(R(t, kXYZ), S(pos), Sys(1));
+    a.OpMul(R(u, kXYZ), Sys(2), S(pos, Src::kWWWW));
+    a.OpAdd(R(pos, kXYZ), S(t), S(u));
+    a.OpMov(Dest::O(16), S(pos));
+    for (uint32_t i = 0; i < 16; ++i) a.OpMov(Dest::O(i), Src::X(1, i));
+    a.OpRet();
+  }
+};
+
 }  // namespace
 
 DxbcTranslation TranslateToDxbc(const Program& program, const hlsl::HlslOptions& options) {
@@ -4205,6 +4714,241 @@ RuleHits CanaryRuleHits() {
   h.memexport_f16_nan_zero = g_rule_hits[2].load(std::memory_order_relaxed);
   h.getbcf_shaders = g_rule_hits[3].load(std::memory_order_relaxed);
   return h;
+}
+
+// ---- 0.7.0 step 6: the vertex-shader interpreter ----
+
+namespace {
+// An operand descriptor (VsInterpGen::ReadOperandRt). aL is 0 in an interpreted program (no loops), so an aL-relative
+// register is register index & 63 and an aL-relative constant is the constant itself (a shader with relative reads is
+// never compacted, so its slot is its index either way).
+uint32_t VsiOperand(const Operand& op, int component) {
+  uint32_t sw = 0;
+  if (component < 0) {
+    for (uint32_t i = 0; i < 4; ++i) sw |= (uint32_t(op.components[std::min(i, op.component_count - 1)]) & 3) << (i * 2);
+  } else {
+    sw = (uint32_t(op.components[uint32_t(component)]) & 3) * 0b01010101;
+  }
+  uint32_t d = 1u | (sw << 6) | (op.negate ? 16u : 0u) | (op.absolute ? 32u : 0u);
+  if (op.source == Source::kRegister) return d | ((op.index & 63) << 14);
+  d |= 2u | ((op.index & 255) << 14);
+  if (op.addressing == Addressing::kAddressRegisterRelative) d |= 4u;
+  return d;
+}
+uint32_t VsiFetchWords(uint32_t format) {
+  switch (format) {
+    case 0: return 0;
+    case 26: case 32: case 34: case 37: return 2;
+    case 57: return 3;
+    case 35: case 38: return 4;
+    default: return 1;
+  }
+}
+}  // namespace
+
+bool EncodeVsInterpreterProgram(const Program& program, std::vector<uint32_t>& out, std::string& why) {
+  out.clear();
+  why.clear();
+  if (!program.is_vertex_shader) {
+    why = "not a vertex shader";
+    return false;
+  }
+  for (const ControlFlow& cf : program.control_flow) {
+    switch (cf.opcode) {
+      case CfOpcode::kNop: case CfOpcode::kAlloc: case CfOpcode::kMarkVsFetchDone:
+      case CfOpcode::kExec: case CfOpcode::kExecEnd: case CfOpcode::kCondExec: case CfOpcode::kCondExecEnd:
+      case CfOpcode::kCondExecPred: case CfOpcode::kCondExecPredEnd: case CfOpcode::kCondExecPredClean:
+      case CfOpcode::kCondExecPredCleanEnd:
+        break;
+      default:
+        why = "loop, call, return or jump";
+        return false;
+    }
+  }
+  auto record = [&]() {
+    out.resize(out.size() + kVsInterpRecordDwords, 0u);
+    return out.size() - kVsInterpRecordDwords;
+  };
+  for (const ControlFlow& cf : program.control_flow) {
+    const bool exec = cf.opcode != CfOpcode::kNop && cf.opcode != CfOpcode::kAlloc && cf.opcode != CfOpcode::kMarkVsFetchDone;
+    if (!exec) continue;
+    size_t head = SIZE_MAX;
+    if (cf.exec_type != ControlFlow::ExecType::kUnconditional) {
+      head = record();
+      out[head] = 1u | (cf.exec_type == ControlFlow::ExecType::kConditional ? 1u << 5 : 2u << 5) |
+                  (cf.condition ? 1u << 7 : 0u) | ((cf.bool_constant & 255) << 8);
+    }
+    for (const Instruction& ins : cf.instructions) {
+      if (ins.kind == Instruction::Kind::kTextureFetch) {
+        why = "texture fetch";
+        return false;
+      }
+      if (ins.kind == Instruction::Kind::kVertexFetch) {
+        const VertexFetch& f = ins.vfetch;
+        const size_t r = record();
+        uint32_t* w = &out[r];
+        w[0] = 3u | (f.predicated ? 8u : 0u) | (f.predicate_condition ? 16u : 0u) | (f.mini ? 32u : 0u) |
+               ((f.data_format & 63) << 6) | (f.is_signed ? 1u << 12 : 0u) | (!f.is_integer ? 1u << 13 : 0u) |
+               (f.signed_rf_mode ? 1u << 14 : 0u) | (f.index_rounded ? 1u << 15 : 0u) |
+               (VsiFetchWords(f.data_format) << 16) | ((f.fetch_constant % 96) << 19);
+        w[1] = f.stride;
+        w[2] = uint32_t(f.offset);
+        w[3] = f.data_format && f.exp_adjust ? std::bit_cast<uint32_t>(float(std::ldexp(1.0, f.exp_adjust))) : 0u;
+        w[4] = VsiOperand(f.address, 0);
+        uint32_t comps = 0;
+        for (uint32_t i = 0; i < 4; ++i) {
+          const Swizzle s = f.result.components[i];
+          comps |= (s == Swizzle::k0 ? 4u : s == Swizzle::k1 ? 5u : uint32_t(s) & 3) << (3 * i);
+        }
+        w[5] = (f.result.index & 63) | ((f.result.write_mask & 15) << 6) | (comps << 10);
+        continue;
+      }
+      const Alu& al = ins.alu;
+      const bool vec_writes = al.vector_result.write_mask != 0;
+      const bool do_vector = !al.IsVectorOpDefaultNop() && (vec_writes || Gen::VectorChangesState(al.vector_opcode));
+      const bool do_scalar = al.scalar_opcode != AluScalarOpcode::kRetainPrev || al.scalar_result.write_mask;
+      if (!do_vector && !do_scalar && !vec_writes) continue;  // EmitAlu emits nothing for it
+      const Result& v = al.vector_result;
+      const Result& s = al.scalar_result;
+      uint32_t target = 3;
+      switch (v.target) {
+        case Target::kRegister: target = 0; break;
+        case Target::kInterpolator:
+          if (v.index >= 16) {
+            why = "interpolator export past o15";
+            return false;
+          }
+          target = 1;
+          break;
+        case Target::kPosition: target = 2; break;
+        case Target::kExportAddress: case Target::kExportData:
+          if (v.write_mask || s.write_mask) {
+            why = "memory export";
+            return false;
+          }
+          break;
+        default: break;  // oPts, unknown export registers: dropped (the translation's Pts / Oexport temps)
+      }
+      const size_t r = record();
+      uint32_t* w = &out[r];
+      const uint32_t vop = do_vector ? uint32_t(al.vector_opcode) & 31 : 31u;
+      w[0] = 2u | (al.predicated ? 8u : 0u) | (al.predicate_condition ? 16u : 0u) | (vop << 5) |
+             ((uint32_t(al.scalar_opcode) & 63) << 11) | (do_scalar ? 1u << 17 : 0u) | (v.clamp && do_vector ? 1u << 18 : 0u) |
+             (s.clamp ? 1u << 19 : 0u) | (target << 20);
+      uint32_t consts = 0;
+      if (target != 0)
+        for (uint32_t i = 0; i < 4; ++i)
+          consts |= (v.components[i] == Swizzle::k0 ? 1u : v.components[i] == Swizzle::k1 ? 2u : 0u) << (2 * i);
+      const uint32_t vi = target == 0 ? (v.index & 63) : (v.index & 15);
+      w[1] = vi | ((v.write_mask & 15) << 6) | (consts << 10) | ((s.index & 63) << 18) |
+             ((s.write_mask & 15) << 24);
+      if (do_vector) {
+        static constexpr size_t kSlot[3] = {2, 3, 4};
+        for (uint32_t i = 0; i < al.vector_operand_count && i < 3; ++i) w[kSlot[i]] = VsiOperand(al.vector_operands[i], -1);
+      }
+      if (do_scalar && al.scalar_operand_count == 1) {
+        w[5] = VsiOperand(al.scalar_operands[0], 0);
+        if (al.scalar_operands[0].component_count == 2) w[6] = VsiOperand(al.scalar_operands[0], 1);
+      } else if (do_scalar && al.scalar_operand_count == 2) {
+        w[5] = VsiOperand(al.scalar_operands[0], 0);
+        w[6] = VsiOperand(al.scalar_operands[1], 0);
+      }
+    }
+    if (cf.exec_end) record();  // an END (inside the condition when the exec has one)
+    if (head != SIZE_MAX) out[head + 1] = uint32_t((out.size() - head) / kVsInterpRecordDwords - 1);
+    if (cf.exec_end && head == SIZE_MAX) return true;  // the rest is unreachable (as EmitStraightLine cuts it)
+  }
+  record();
+  return true;
+}
+
+std::vector<uint8_t> VsInterpreterShader(const hlsl::HlslOptions& options_in) {
+  // The translation's options for vertex shaders, minus the post-pass copy coalescing (job 634: same values; it would
+  // also have the scalar result read from ps in place, which a run-time write cannot).
+  hlsl::HlslOptions options = options_in;
+  options.dxbc_coalesce_moves = false;
+  options.dxbc_merge_movs = false;
+  options.dxbc_dead_stores = false;
+  options.tess_quad_segments = 0;
+  options.native_hdr_filter = false;
+  Program program;
+  program.is_vertex_shader = true;
+  VsInterpGen g(program, options);
+  g.dyn = true;
+  g.regs = 64;
+  g.base = 0;
+  g.next_temp = g.max_temp = Gen::kFixedTemps;
+  g.EmitInterpreter();
+  constexpr uint32_t sys_vectors = 6;  // sys2.zw: the program's place
+
+  std::vector<uint32_t> shex;
+  dx::Statistics stat = g.stat;
+  dx::Assembler d(shex, stat);
+  shex.push_back(dx::VersionToken(dx::ProgramType::kVertexShader, 5, 1));
+  shex.push_back(0);
+  d.OpDclGlobalFlags(0);  // precise, as every translated vertex shader
+  d.OpDclConstantBuffer(Src::CB(Src::Dcl, kCbSystem, 0, 0), sys_vectors);
+  d.OpDclConstantBuffer(Src::CB(Src::Dcl, kCbFloat, 1, 1), 256, dx::ConstantBufferAccessPattern::kDynamicIndexed);
+  d.OpDclConstantBuffer(Src::CB(Src::Dcl, kCbBoolLoop, 2, 2), 10, dx::ConstantBufferAccessPattern::kDynamicIndexed);
+  d.OpDclConstantBuffer(Src::CB(Src::Dcl, kCbFetch, 3, 3), 48, dx::ConstantBufferAccessPattern::kDynamicIndexed);
+  for (uint32_t i = 0; i < g.srvs.size(); ++i) d.OpDclResourceRaw(Src::T(Src::Dcl, i, g.srvs[i].reg, g.srvs[i].reg), 0);
+  d.OpDclInputSGV(Dest::V1D(0, kX), dx::Name::kVertexID);
+  for (uint32_t i = 0; i < 16; ++i) d.OpDclOutput(Dest::O(i));
+  d.OpDclOutputSIV(Dest::O(16), dx::Name::kPosition);
+  d.OpDclTemps(g.max_temp);
+  d.OpDclIndexableTemp(0, 64, 4);  // the registers
+  d.OpDclIndexableTemp(1, 16, 4);  // o0-o15
+  d.OpDclIndexableTemp(2, 5, 4);   // an ALU slot's sources
+  shex.insert(shex.end(), g.code.begin(), g.code.end());
+  shex[1] = uint32_t(shex.size());
+
+  using CT = dx::SignatureRegisterComponentType;
+  std::vector<SigParam> isgn, osgn;
+  isgn.push_back({"SV_VertexID", 0, dx::Name::kVertexID, CT::kUInt32, 0, kX, kX});
+  for (uint32_t i = 0; i < 16; ++i) osgn.push_back({"TEXCOORD", i, dx::Name::kUndefined, CT::kFloat32, i, kXYZW, 0});
+  osgn.push_back({"SV_Position", 0, dx::Name::kPosition, CT::kFloat32, 16, kXYZW, 0});
+  Blobs b;
+  constexpr uint32_t kBlobCount = 6;
+  b.obj.resize(sizeof(dx::ContainerHeader) / 4 + kBlobCount);
+  uint32_t blob = 0;
+  auto begin_blob = [&](dx::BlobHeader::FourCC fourcc) {
+    b.obj[sizeof(dx::ContainerHeader) / 4 + blob++] = b.Pos() * 4;
+    const uint32_t pos = b.Reserve<dx::BlobHeader>();
+    b.At<dx::BlobHeader>(pos).fourcc = fourcc;
+    return pos;
+  };
+  auto end_blob = [&](uint32_t pos) { b.At<dx::BlobHeader>(pos).size_bytes = (b.Pos() - pos - 2) * 4; };
+  uint32_t bp = begin_blob(dx::BlobHeader::FourCC::kResourceDefinition);
+  WriteRdef(b, g, true, sys_vectors);
+  end_blob(bp);
+  bp = begin_blob(dx::BlobHeader::FourCC::kInputSignature);
+  WriteSignature(b, isgn);
+  end_blob(bp);
+  bp = begin_blob(dx::BlobHeader::FourCC::kOutputSignature);
+  WriteSignature(b, osgn);
+  end_blob(bp);
+  bp = begin_blob(dx::BlobHeader::FourCC::kShaderEx);
+  b.obj.insert(b.obj.end(), shex.begin(), shex.end());
+  end_blob(bp);
+  bp = begin_blob(dx::BlobHeader::FourCC::kShaderFeatureInfo);
+  dx::ShaderFeatureInfo sfi{};
+  b.obj.resize(b.obj.size() + sizeof(sfi) / 4);
+  std::memcpy(b.obj.data() + b.Pos() - sizeof(sfi) / 4, &sfi, sizeof(sfi));
+  end_blob(bp);
+  bp = begin_blob(dx::BlobHeader::FourCC::kStatistics);
+  stat.temp_register_count = g.max_temp;
+  b.obj.resize(b.obj.size() + sizeof(stat) / 4);
+  std::memcpy(b.obj.data() + b.Pos() - sizeof(stat) / 4, &stat, sizeof(stat));
+  end_blob(bp);
+  const uint32_t size_bytes = b.Pos() * 4;
+  auto& h = b.At<dx::ContainerHeader>(0);
+  h.InitializeIdentification();
+  h.size_bytes = size_bytes;
+  h.blob_count = kBlobCount;
+  DxbcChecksum(reinterpret_cast<const uint8_t*>(b.obj.data()), size_bytes, h.hash);
+  std::vector<uint8_t> out(size_bytes);
+  std::memcpy(out.data(), b.obj.data(), size_bytes);
+  return out;
 }
 
 

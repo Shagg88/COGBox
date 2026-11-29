@@ -319,6 +319,23 @@ class ShaderCache {
   void SetDxbc(bool on) { dxbc_ = on; }
   void SetAsyncPixelShaders(bool on) { async_ps_ = on; }  // 0.7.0: game pixel shaders translated on the workers
   void SetAsyncVertexShaders(bool on) { async_vs_ = on; }  // 0.7.0: and vertex shaders first met by a draw
+  // 0.7.0 step 6 (--gow2_renderer_vs_interpreter, the idea of Xenia Edge's ucode interpreter, our own design): a draw
+  // whose vertex shader is still pending on the workers can be drawn with ONE shared interpreter vertex shader
+  // (xenos::dxbc_gen::VsInterpreterShader) that runs the shader's program from the upload ring. VsInterpreter() makes
+  // it on the first call (DXBC on D3D12; on Vulkan its SPIR-V, through the SPIR-V store like any translated shader) -
+  // 0 when off, without the DXBC back end, or if it failed. VsInterpProgram() is the shader's program
+  // (dxbc_gen::EncodeVsInterpreterProgram from the same decode as the translation), made once per shader; nullptr = not
+  // interpretable (loops, calls, jumps, texture fetches, memory export), remembered. ring_*: the renderer's copy of it
+  // in the upload ring, valid for the command list and release epoch it was made in.
+  struct VsInterp {
+    std::vector<uint32_t> words;
+    uint32_t records = 0;
+    mutable uint64_t ring_list = ~0ull, ring_epoch = ~0ull;
+    mutable uint32_t ring_offset = UINT32_MAX;
+  };
+  void SetVsInterpreter(bool on) { vs_interp_on_ = on; }
+  gpu::ShaderHandle VsInterpreter();
+  const VsInterp* VsInterpProgram(const GuestShader& s, const uint32_t* dwords, size_t dword_count);
   // Patch 0060 (DXBC back end): slim = the exact size cuts (operands in place, no needless one-pass loop, branch-free
   // pixel prologue - the same values); canary_maths = Canary's max / min / clamp rules. Set once, before the first Get.
   void SetDxbcSlim(bool slim, bool canary_maths) {
@@ -376,6 +393,10 @@ class ShaderCache {
   bool async_ps_ = false;  // --gow2_renderer_ps_translate_async (0.7.0)
   bool async_vs_ = false, draw_call_ = false;  // --gow2_renderer_vs_translate_async (0.7.0); inside GetDraw
   bool vs_toward_zero_ = false;  // --gow2_renderer_vs_round_toward_zero (0.7.0)
+  bool vs_interp_on_ = false, vs_interp_tried_ = false;  // 0.7.0 step 6 (caller's thread only)
+  gpu::ShaderHandle vs_interp_ = 0;
+  std::unordered_map<uint64_t, std::unique_ptr<VsInterp>> vs_interp_programs_;  // null = not interpretable
+  uint64_t vs_interp_rejected_ = 0;
   uint64_t async_ps_queued_ = 0, async_ps_done_ = 0, async_ps_fallbacks_ = 0;
   double async_ps_ms_ = 0.0;
   // 0.7.0 publish order (the idea of Xenia Edge 7ac465fd6): background pixel shaders become ready in the order the draws
