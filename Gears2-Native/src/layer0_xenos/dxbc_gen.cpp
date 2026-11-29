@@ -2471,10 +2471,13 @@ struct Gen {
       shift += w[i];
     }
   }
-  // xe_f16x(v) into d.x.
+  // xe_f16x(v) into d.x - the Xenos float16 bits of v, worked out with integer ops. 0.7.0: the host conversion
+  // (f32tof16) truncates and saturates at 0x7BFF on D3D12 and rounds ties to even on some Vulkan drivers, which Xenia
+  // Edge found (355815267); this is our own encoder of the hardware rule: round half away from zero, denormals and the
+  // sign of zero kept, exponent 31 an ordinary finite exponent (up to 131008), anything larger (and Inf / NaN) 0x7FFF.
   void F16x(uint32_t d, const Src& v_in) {
     Scope sc(*this);
-    const uint32_t h = Push(), t = Push();
+    const uint32_t m = Push(), t = Push();
     Src v = v_in;
     if (opt.memexport_f16_nan_zero) {  // patch 0087 (Canary 3ff230d): NaN -> 0 (eq is false only for NaN)
       const uint32_t z = Push();
@@ -2483,15 +2486,28 @@ struct Gen {
       v = S1(z, 0);
       rule_bits |= 4u;
     }
-    a.OpF32ToF16(R(h, kX), v);
-    a.OpMax(R(t, kX), v, LF(-131008.0f));
-    a.OpMin(R(t, kX), S1(t, 0), LF(131008.0f));
-    a.OpMul(R(t, kX), S1(t, 0), LF(0.5f));
-    a.OpF32ToF16(R(t, kX), S1(t, 0));
-    a.OpIAdd(R(t, kX), S1(t, 0), LU(0x0400u));
-    a.OpAnd(R(t, kY), S1(h, 0), LU(0x7C00u));
-    a.OpIEq(R(t, kY), S1(t, 1), LU(0x7C00u));
-    a.OpMovC(R(d, kX), S1(t, 1), S1(t, 0), S1(h, 0));
+    a.OpAnd(R(m, kX), v, LU(0x7FFFFFFFu));              // m.x = magnitude bits
+    // Normal: exponent rebiased 127 -> 15 (- 112 << 23) with half of the 13 dropped bits added (+ 1 << 12), so a
+    // rounding carry runs into the exponent; saturated at 0x7FFF.
+    a.OpIAdd(R(t, kX), S1(m, 0), LU(0xC8001000u));
+    a.OpUShR(R(t, kX), S1(t, 0), LU(13));
+    a.OpUMin(R(t, kX), S1(t, 0), LU(0x7FFFu));
+    // Denormal: the significand with its hidden bit, shifted right by 126 - exponent (at most 31), rounded the same way.
+    a.OpUShR(R(m, kY), S1(m, 0), LU(23));                // m.y = exponent
+    a.OpXOr(R(t, kY), S1(m, 1), LU(0xFFFFFFFFu));
+    a.OpIAdd(R(t, kY), S1(t, 1), LU(127u));              // 126 - exponent
+    a.OpUMin(R(t, kY), S1(t, 1), LU(31u));               // t.y = shift
+    a.OpAnd(R(t, kZ), S1(m, 0), LU(0x7FFFFFu));
+    a.OpOr(R(t, kZ), S1(t, 2), LU(0x800000u));
+    a.OpIAdd(R(m, kZ), S1(t, 1), LU(0xFFFFFFFFu));       // shift - 1
+    a.OpIShL(R(m, kZ), LU(1u), S1(m, 2));
+    a.OpIAdd(R(t, kZ), S1(t, 2), S1(m, 2));
+    a.OpUShR(R(t, kZ), S1(t, 2), S1(t, 1));
+    a.OpUGE(R(m, kW), S1(m, 0), LU(0x38800000u));        // 2^-14 and above: a normal result
+    a.OpMovC(R(t, kX), S1(m, 3), S1(t, 0), S1(t, 2));
+    a.OpUShR(R(t, kY), v, LU(16u));
+    a.OpAnd(R(t, kY), S1(t, 1), LU(0x8000u));
+    a.OpOr(R(d, kX), S1(t, 0), S1(t, 1));
   }
 
   void EmitMemexportFlush() {
