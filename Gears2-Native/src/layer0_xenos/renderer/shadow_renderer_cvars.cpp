@@ -408,9 +408,13 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_tex_sign_swizzle, true, "Gears2",
                     "Patch 0024 (Canary, Gears 3 review 02-a; on by default since 0037, again since 0043): a fetched component's sign / bias / gamma mode is the one "
                     "of the source component the fetch swizzle picked (constant 0/1 components get none), not the one "
                     "of the output position. Changes the generated shaders (new shader-cache entries)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_canary_r21, true, "Gears2",
-                    "Patch 0037/0041 (Canary 3a44f20): exp / log / rcp / rsq / sqrt rounded to 21 mantissa bits. On by "
-                    "default again since 0043 (the Gears 3 black eyes were the emptied shader cache, not 0037). Changes the generated shaders");
+REXCVAR_DEFINE_BOOL(gow2_renderer_canary_r21, false, "Gears2",
+                    "Patch 0037/0041 (Canary 3a44f20): exp / log / rcp / rsq / sqrt rounded to 21 mantissa bits. 0.7.1 OFF "
+                    "by default (r21 audit, 29 Nov): against Edge's bit-exact Xenos model the plain host result matches the "
+                    "hardware more often (rcp 61% vs 25%, rsq 68% vs 25%, sqrt / log ~50% vs 25%) and the rounding biases "
+                    "results up; Edge removed it (b13a0478d); it cost +4.7% vertex-shader DXBC; no Gears fix depends on it "
+                    "(Canary added it for Ace Combat 6). true = Canary's rounding in vertex shaders (and pixel shaders with "
+                    "--gow2_renderer_ps_r21). Changes the generated shaders");
 REXCVAR_DEFINE_BOOL(gow2_renderer_mulsc_round_toward_zero, false, "Gears2",
                     "Patch 0087 (Canary 3390fc2, its mulsc_round_toward_zero - off by default there too; unconfirmed on "
                     "hardware): mulsc products rounded toward zero instead of to nearest (DXBC back end). Changes the "
