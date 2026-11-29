@@ -269,6 +269,11 @@ void env_refresh(App &a, int g)
     if (ids && mon >= 1 && mon <= n) use = ids[mon - 1];
     const SDL_DisplayMode *dm = use ? SDL_GetDesktopDisplayMode(use) : nullptr;
     e.refresh_hz = dm && dm->refresh_rate > 0 ? (int)lroundf(dm->refresh_rate) : 0;
+    // 0.7.0 frame pacing: the exact rate (SDL gives 59.94 as 60000 / 1001); the game paces caps near it at that rate
+    e.refresh_exact = !dm ? 0.0
+        : dm->refresh_rate_numerator > 0 && dm->refresh_rate_denominator > 0
+            ? double(dm->refresh_rate_numerator) / double(dm->refresh_rate_denominator)
+            : (dm->refresh_rate > 0 ? double(dm->refresh_rate) : 0.0);
     e.monitor_w = dm ? dm->w : 0;   // 0.4.9: Aspect ratio Auto
     e.monitor_h = dm ? dm->h : 0;
     const char *dn = use ? SDL_GetDisplayName(use) : nullptr;

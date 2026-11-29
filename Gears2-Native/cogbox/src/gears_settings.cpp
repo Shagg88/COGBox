@@ -3146,6 +3146,14 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         notes.push_back("launcher: frame pacing selected_cap=" + std::to_string(selected_cap) + " launch_engine_cap=" +
                         std::to_string(cap) + " refresh_hz=" + std::to_string(env.refresh_hz) + " vsync=" + (vsync ? "1" : "0") +
                         " framegen_multiplier=" + std::to_string(fgOn ? fgFactor : 1));
+        // 0.7.0 frame pacing (Shagg 29 Nov): the option still reads "60"; the game is told the screen's exact rate and
+        // paces a cap near it (or near a half / double of it) at that rate - 59.94 on a 59.94 Hz screen
+        if (cap > 0 && env.refresh_exact > 1.0 && cap_exe(env, "gow2_frame_cap_exact_hz")) {
+            char hz[32];
+            std::snprintf(hz, sizeof(hz), "%.4f", env.refresh_exact);
+            a.push_back(std::string("--gow2_frame_cap_exact_hz=") + hz);
+            notes.push_back(std::string("launcher: frame pacing at the screen's exact rate ") + hz + " Hz");
+        }
         if (vsync) {
             a.push_back("--d3d12_present_vsync=true");
             // 0.3.0 (Shagg 14:09, Gears 1 on Vulkan ran past its cap): the SDK's Vulkan presenter picks IMMEDIATE (no vsync)

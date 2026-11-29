@@ -85,6 +85,7 @@ struct Environment {
     // PS1 947-948: the screen the game uses - Monitor 1..N if within screen_count, else the main screen - its refresh
     // rate now (0 = unknown) and its device name (only for the note).
     int refresh_hz = 0;
+    double refresh_exact = 0.0;   // 0.7.0 frame pacing: the same screen's refresh rate unrounded (59.94), 0 = unknown
     std::string monitor_device;
     // 0.4.9 (4:3): that screen's desktop size in pixels (0 = unknown) - Aspect ratio Auto picks 4:3 from it
     int monitor_w = 0, monitor_h = 0;

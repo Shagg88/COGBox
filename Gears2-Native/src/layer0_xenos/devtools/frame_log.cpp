@@ -62,6 +62,13 @@ REXCVAR_DEFINE_INT32(gow2_frame_limiter_spin_us, 1000, "Gears2",
                      "Frame cap: microseconds before each frame's deadline the limiter stops sleeping and spins (0-4000; "
                      "1000 = as 0.4.8; smaller saves CPU, needs the high-resolution timer, else 1000 is kept; 0 = no spin at all: "
                      "timed waits to the deadline - for battery tests, may wake late)");
+// 0.7.0 frame pacing (Shagg 29 Nov: "the 60 option clocked at exactly 59.94, still listed as 60"; reviewer A's model:
+// a timer at exactly 60 against a 59.94 Hz screen repeats / drops frames in bursts of seconds while the counter reads 60).
+// The launcher sends the screen's real refresh rate; a cap within 0.6 fps of it, or of 1/4, 1/3, 1/2 or 2x it, runs at
+// that exact rate (60 -> 59.94, 30 -> 29.97, 120 -> 119.88 on a 59.94 Hz screen). 0 = whole-number caps as before.
+REXCVAR_DEFINE_DOUBLE(gow2_frame_cap_exact_hz, 0.0, "Gears2",
+                      "Frame cap: the screen's real refresh rate (e.g. 59.94). A cap within 0.6 fps of it, or of 1/4, 1/3, "
+                      "1/2 or 2x it, paces at that exact rate instead (60 -> 59.94). 0 = off (caps as whole numbers)");
 REXCVAR_DEFINE_DOUBLE(gow2_frame_log_spike_ms, 0.0, "Gears2",
                       "Frame log: a frame longer than this is a spike (0 = automatic: over 1.5x the running average "
                       "frame time and at least 4 ms over it)");

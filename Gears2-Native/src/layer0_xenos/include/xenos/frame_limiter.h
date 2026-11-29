@@ -24,6 +24,8 @@
 
 // perf049: how long before the deadline the limiter stops sleeping and spins (frame_log.cpp; default 1000 = as 0.4.8).
 REXCVAR_DECLARE(int32_t, gow2_frame_limiter_spin_us);
+// 0.7.0: the screen's real refresh rate; caps near it (or a simple fraction / multiple of it) pace at it exactly
+REXCVAR_DECLARE(double, gow2_frame_cap_exact_hz);
 
 namespace xenos {
 
@@ -34,6 +36,7 @@ class FrameLimiter {
   double Wait(double fps) {
     using clock = std::chrono::steady_clock;
     if (!(fps > 0.0)) { next_ = {}; return 0.0; }
+    fps = SnapToRefresh(fps, REXCVAR_GET(gow2_frame_cap_exact_hz));
     const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / fps));
     auto now = clock::now();
     if (fps != fps_ || next_.time_since_epoch().count() == 0 || now - next_ > period) next_ = now;  // first / changed / late
@@ -58,6 +61,18 @@ class FrameLimiter {
     }
     next_ += period;
     return waited_ms;
+  }
+
+  // 0.7.0 frame pacing: a cap within 0.6 fps of the screen's real rate hz (or of hz/4, hz/3, hz/2, 2*hz) is that rate
+  // exactly - 60 on a 59.94 Hz screen runs at 59.94, so the game's frames line up with the screen's instead of drifting
+  // through it (a repeated and a dropped frame in bursts). Anything else, or hz <= 0, is left as asked.
+  static double SnapToRefresh(double fps, double hz) {
+    if (!(hz > 0.0) || !(fps > 0.0)) return fps;
+    for (const double m : {1.0, 0.5, 2.0, 1.0 / 3.0, 0.25}) {
+      const double target = hz * m;
+      if (fps > target - 0.6 && fps < target + 0.6) return target;
+    }
+    return fps;
   }
 
   // The same high-resolution timed wait for other pacing threads (gpu_system.cpp's vblank thread).
