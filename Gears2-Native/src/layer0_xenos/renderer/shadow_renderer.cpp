@@ -586,7 +586,20 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     cache_->SetPsNoAlphaWarm(REXCVAR_GET(gow2_renderer_ps_no_alpha_variant));  // review 19 Nov #11
     cache_->SetCanaryDecode(REXCVAR_GET(gow2_renderer_canary_decode));  // patch 0041
     cache_->SetMulscTowardZero(REXCVAR_GET(gow2_renderer_mulsc_round_toward_zero));      // patch 0087
-    cache_->SetVsTowardZero(REXCVAR_GET(gow2_renderer_vs_round_toward_zero));            // 0.7.0
+    {  // 0.7.0 / 0.7.1: vertex-shader rounding toward zero - in hardware on a Vulkan device that has the mode (the SPIR-V
+       // conversion adds it, the DXBC then has none), else in software on the marked results only
+      const bool on = REXCVAR_GET(gow2_renderer_vs_round_toward_zero);
+      const bool vk = backend_->GetShaderIL() == gpu::ShaderIL::kSpirv;
+      vs_rtz_hw_ = on && vk && REXCVAR_GET(gow2_renderer_vs_round_toward_zero_hardware) && backend_->SupportsRoundTowardZero();
+      const bool all = on && !vs_rtz_hw_ && REXCVAR_GET(gow2_renderer_vs_round_toward_zero_everywhere);
+      cache_->SetVsTowardZero(on, vs_rtz_hw_, all);
+      xenos::dxbc_spirv::SetVertexRoundTowardZero(vs_rtz_hw_);
+      REXLOG_INFO("gow2_renderer: vertex shaders round toward zero: {}",
+                  !on ? "off" : vs_rtz_hw_ ? "in hardware (Vulkan RoundingModeRTZ)"
+                        : all ? "in software, every add / mul / mad / dot (measurement)"
+                              : vk ? "in software, results reaching position Z / W (this device has no RoundingModeRTZ)"
+                                   : "in software, results reaching position Z / W");
+    }
     cache_->SetMemexportF16NanZero(REXCVAR_GET(gow2_renderer_memexport_f16_nan_zero));  // patch 0087
     cache_->SetSpirvPrecise(REXCVAR_GET(gow2_renderer_vulkan_precise));                 // patch 0088
     cache_->SetPsRefactoring(REXCVAR_GET(gow2_renderer_ps_refactoring));                // patch 0095
@@ -598,7 +611,8 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
       // the store's key carries every switch that changes the converted words
       const uint32_t sw = (have && want ? 1u : 0u) | (REXCVAR_GET(gow2_renderer_vulkan_discard_terminates) ? 2u : 0u) |
                           (REXCVAR_GET(gow2_renderer_vulkan_float_controls) ? 4u : 0u) |
-                          (REXCVAR_GET(gow2_renderer_vulkan_spirv_lean) ? 8u : 0u);  // perf 23 Nov
+                          (REXCVAR_GET(gow2_renderer_vulkan_spirv_lean) ? 8u : 0u) |  // perf 23 Nov
+                          (vs_rtz_hw_ ? 16u : 0u);  // 0.7.1: vertex modules with RoundingModeRTZ
       const bool vk = backend_ && backend_->GetShaderIL() == gpu::ShaderIL::kSpirv;
       xenos::renderer::ShaderCache::SetSpirvStore(vk && REXCVAR_GET(gow2_renderer_vulkan_spirv_store) ? cache_->Dir() : std::filesystem::path(), sw);
       xenos::renderer::ShaderCache::SetDxbcStore(REXCVAR_GET(gow2_renderer_dxbc_store) ? cache_->Dir() : std::filesystem::path());  // 0.6.5
@@ -15709,6 +15723,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   gpu::ShaderHandle msaa_up_transfer_ps_ = 0;  // Gears 3: 1x -> 4x MSAA colour transfer
   std::unordered_map<uint64_t, gpu::PipelineHandle> msaa_up_pipelines_;
   bool dxil_twin_on_ = false;  // --gow2_dxil_vs_twin (set with the shader back end)
+  bool vs_rtz_hw_ = false;  // 0.7.1: vertex shaders round toward zero in hardware (Vulkan RoundingModeRTZ)
   std::unordered_set<uint64_t> msaa_twin_logged_;  // gow2_renderer_clear_msaa_twins: logged once per target
   bool msaa_up_logged_ = false;
   std::unordered_set<uint64_t> msaa_resolve_logged_;

@@ -27,6 +27,9 @@ static std::atomic<uint64_t> g_ps{0}, g_discards{0}, g_terminated{0};
 void SetDiscardTerminates(bool on) { g_terminate.store(on); }
 static std::atomic<bool> g_float_controls{true};  // patch 0103
 void SetFloatControls(bool on) { g_float_controls.store(on); }
+// 0.7.1 (the hardware tier of Xenia Edge 043a7cb40): vertex modules round every 32-bit float operation toward zero.
+static std::atomic<bool> g_vs_rtz{false};
+void SetVertexRoundTowardZero(bool on) { g_vs_rtz.store(on); }
 static std::atomic<bool> g_lean{false};  // perf 23 Nov: r# kept as values within a block
 void SetLean(bool on) { g_lean.store(on); }
 void DiscardCounts(uint64_t& pixel_shaders, uint64_t& discards, uint64_t& terminated) {
@@ -1457,6 +1460,9 @@ SpirvResult Converter::Run(const uint32_t* shex, size_t n) {
   cap(50);    // ImageQuery
   const bool fc = g_float_controls.load(std::memory_order_relaxed);  // patch 0103
   if (fc) cap(4466);  // SignedZeroInfNanPreserve (the HLSL path's -Gis)
+  // 0.7.1: RoundingModeRTZ (core in SPIR-V 1.4; we write 1.6, no SPV_KHR_float_controls extension needed)
+  const bool rtz = !pixel_ && g_vs_rtz.load(std::memory_order_relaxed);
+  if (rtz) cap(4468);
   if (pixel_) cap(5379);  // DemoteToHelperInvocation
   {
     const char name[] = "GLSL.std.450";
@@ -1476,6 +1482,7 @@ SpirvResult Converter::Run(const uint32_t* shex, size_t n) {
   if (depth_out_) Module::Put(w, kOpExecutionMode, {main_, 12});  // DepthReplacing
   if (pixel_) g_ps.fetch_add(1, std::memory_order_relaxed);  // patch 0102
   if (fc) Module::Put(w, kOpExecutionMode, {main_, 4461, 32});  // SignedZeroInfNanPreserve 32
+  if (rtz) Module::Put(w, kOpExecutionMode, {main_, 4463, 32});  // RoundingModeRTZ 32 (0.7.1)
   w.insert(w.end(), m_.annot.begin(), m_.annot.end());
   w.insert(w.end(), m_.types.begin(), m_.types.end());
   w.insert(w.end(), m_.globals.begin(), m_.globals.end());
