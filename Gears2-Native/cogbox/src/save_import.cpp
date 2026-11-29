@@ -201,7 +201,22 @@ void take_package(Work &w, const fs::path &file) {
         std::find(w.from_titles.begin(), w.from_titles.end(), info.title_id) != w.from_titles.end();
     const bool profile = info.content_type == 0x00010000u;  // a profile: its <TITLE>.gpd is what we want
     if (!save && !profile) return;
-    if (w.dry && !save) return;   // every console profile has a profile package - only its saves list it
+    if (w.dry && !save) {
+        // 0.7.0 review S8: every console profile has a profile package, so it lists the profile only when the package
+        // holds this game's <TITLE>.gpd (its progress) - read from the package's file list, nothing unpacked or written.
+        // Before, a profile with progress and no saves was never listed, so no choice was offered and the unfiltered
+        // import could pair one profile's saves with another's progress.
+        std::vector<x360fs::Entry> list;
+        if (!x360fs::list_stfs(file, list, err)) return;
+        for (const x360fs::Entry &e : list) {
+            const size_t slash = e.path.find_last_of('/');
+            if (!e.is_dir && is_from_gpd(w, slash == std::string::npos ? e.path : e.path.substr(slash + 1))) {
+                wanted(w, file, false, std::string());   // notes the profile's progress
+                return;
+            }
+        }
+        return;
+    }
     if (!wanted(w, file, false, save ? name_of(file) : std::string())) return;   // to-do list 25 Nov (dry scan / one profile)
     if (save) {
         if (save_taken(w, name_of(file))) return;
