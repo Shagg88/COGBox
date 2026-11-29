@@ -586,7 +586,8 @@ pauses the game, and after a driver update the area you are playing is built fir
 - **Judgment: the loading screen after Monroe Commons no longer hangs above 30 fps** (GitHub #318, also #54 / #38 /
   #77 - not confirmed yet): COGBox now asks the game itself whether its loading screen is still up, and keeps the
   frame rate at 30 for exactly that long (before, it guessed from the files being read and could let go after
-  5 seconds). Your own frame-rate limit comes back as soon as the loading screen ends.
+  5 seconds). Your own frame-rate limit comes back as soon as the loading screen ends. (Correction: this did not
+  cure the hang for everyone - see 0.6.7 and GitHub #405.)
 - **The mouse cursor now hides when you play with a controller** (all four games, GitHub #320): the GitHub #143 fix most likely never hid it. While the cursor is over the game window, it now hides as soon as you use the controller (otherwise after 3 seconds without mouse movement), and COGBox checks that Windows really hid it and tries again if not. Tiny mouse movements of 1-2 pixels no longer bring it back - a real movement or a click does. It is left alone while the in-game menu is open or mouse look has the mouse. (Not yet confirmed by the reporter.)
 - **No more stutter with DLSS, FSR or XeSS when Gears 2 changes how wide it draws** (GitHub #323): in heavy views (for
   example in Nexus right after the "Reinforced" cutscene) the game narrows its picture by itself, many times a second,
