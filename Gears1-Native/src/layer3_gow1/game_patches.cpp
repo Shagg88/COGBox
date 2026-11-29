@@ -1052,3 +1052,43 @@ extern "C" void sub_8233A268(PPCContext& __restrict ctx, uint8_t* base) {  // FC
   }
   __imp__sub_8233A268(ctx, base);
 }
+
+// ---- 0.7.0 (Shagg 29 Nov: "we need to fix gears 1 idle thread issue as well") - Gears 2 / 3 / Judgment parity -------
+// Gears 2 / 3 / Judgment have one engine loop that polls its queue and calls Sleep(0) when it is empty (a yield, so it
+// spins a whole core); --gow2/gow3/gowj_idle_worker_sleep make that one call sleep 1 ms. Gears 1's 2006 engine has no
+// such polling loop (PC's TU5 generated code, 29 Nov: none of its Sleep(0) callers has the queue / lwsync shape);
+// its Sleep(0) loops each wait for a condition - an async file read (sub_82440390 / sub_8243FED0), a counter or a
+// fence (sub_82458F38, sub_82498098), a virtual "done?" call (sub_8246C318, sub_822BA498) - and any of them that waits
+// long spins a core the same way. Every one goes through the title's Sleep, sub_829F4538 (li r4,0; b SleepEx
+// sub_829F5420, the one caller of KeDelayExecutionThread), so the fix is there: a thread that keeps calling Sleep(0)
+// back to back (each call within 100 us of its last) for longer than --gow1_idle_sleep_after_us (2000) sleeps 1 ms per
+// call instead, until it stops (a gap ends the run). Short waits - the usual frame-to-frame handovers - are untouched;
+// a wait that has already lasted 2 ms gives its core back. Other Sleep values are never changed.
+REXCVAR_DEFINE_BOOL(gow1_idle_sleep, true, "Gears 1",
+                    "A thread that keeps yielding (Sleep(0) back to back) for longer than gow1_idle_sleep_after_us "
+                    "sleeps 1 ms per call instead, so a long wait doesn't keep a whole CPU core busy (Gears 2 / 3 / "
+                    "Judgment have the same for their work-queue thread). false = the game's own Sleep(0)");
+REXCVAR_DEFINE_INT32(gow1_idle_sleep_after_us, 2000, "Gears 1",
+                     "With --gow1_idle_sleep: microseconds of back-to-back Sleep(0) before a thread starts sleeping "
+                     "1 ms per call (200-100000)");
+extern "C" void __imp__sub_829F4538(PPCContext& ctx, uint8_t* base);
+extern "C" void sub_829F4538(PPCContext& ctx, uint8_t* base) {   // Sleep(ms): li r4,0; b SleepEx
+  if (ctx.r3.u32 == 0 && REXCVAR_GET(gow1_idle_sleep)) {
+    thread_local int64_t run_start = 0, last_call = 0;
+    const int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (last_call == 0 || now - last_call > 100) run_start = now;   // a gap: a new run of yields
+    last_call = now;
+    const int64_t after = std::clamp<int64_t>(REXCVAR_GET(gow1_idle_sleep_after_us), 200, 100000);
+    if (now - run_start > after) {
+      static std::atomic<bool> said{false};
+      if (!said.exchange(true)) REXLOG_INFO("gow1_idle_sleep: a thread yielded for over {} us - long waits now sleep 1 ms", after);
+      ctx.r3.u64 = 1;   // Sleep(1) through the title's own path (SleepEx -> KeDelayExecutionThread)
+      __imp__sub_829F4538(ctx, base);
+      last_call = std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch()).count();   // the sleep itself is not a gap
+      return;
+    }
+  }
+  __imp__sub_829F4538(ctx, base);
+}
