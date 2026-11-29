@@ -363,7 +363,7 @@ struct FrameStats {
            dxbc_mixed = 0,  // DXBC back end: draws pairing a DXBC shader with a DXIL one
            dxil_twins = 0,  // ... drawn with the vertex shader's DXIL twin instead (GetDxilTwin)
            vertex_other_type = 0,  // patch 0049
-           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0,
+           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0, ps_placeholder_draws = 0,
            shader_errors = 0, pipeline_failures = 0, other_failures = 0, copies = 0, depth_resolves = 0, colour_resolves = 0,
            vertex_small_skipped_bytes = 0, vertex_small_volatile = 0,  // 19 Nov: --gow2_renderer_vertex_watch_min_bytes
            vertex_bytes = 0, index_bytes = 0, empty = 0, vertex_skipped_bytes = 0, texture_bytes = 0,
@@ -979,6 +979,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     transfer_mixed_bpp_ = REXCVAR_GET(gow2_renderer_transfer_mixed_bpp);
     if (transfer_mixed_bpp_) REXLOG_INFO("gow2_renderer: EDRAM transfers between 32bpp and 64bpp targets on (patch 0005)");
     draw_colour_ = REXCVAR_GET(gow2_renderer_colour);
+    ps_placeholder_ = REXCVAR_GET(gow2_renderer_ps_placeholder);  // 0.7.0
     clamp_next_base_ = REXCVAR_GET(gow2_renderer_clamp_next_base);
     {
       const std::string alt = REXCVAR_GET(gow2_renderer_alt_rule);
@@ -10441,6 +10442,27 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       SkipForShaders(false);
       return;
     }
+    // 0.7.0 placeholder (the idea of Xenia Edge 113c76219 / de8e60601, our own form): a draw whose pixel shader is still
+    // being translated, when that shader cannot change what the draw does to depth / stencil - no kill, no depth
+    // output, no export, no alpha test or alpha-to-coverage - is drawn now WITHOUT a pixel shader and without colour.
+    // Its depth, stencil and occlusion-query samples are then exactly the real draw's; only its colour is missing for
+    // the frame or two the shader takes, instead of the whole draw. Counted as pending (the chapter hold still waits).
+    if (ps_placeholder_ && psg && edram_mode == 4 && psg->state == rr::ShaderState::kPending && !psg->kills &&
+        !psg->writes_depth && !psg->memexport && ps.alpha_test.func == rr::CompareFunc::Always &&
+        !ps.alpha_test.alpha_to_mask_enable && (depth_writes || (occ_open_.open && occ_open_.handle != 0))) {
+      WaitForShader(*psg);  // the usual budget (none by default)
+      if (psg->state == rr::ShaderState::kPending) {
+        psg = nullptr;
+        draw_colour = false;
+        for (uint32_t i = 0; i < 4; ++i) colour_rt[i] = nullptr;
+        ++stats_.ps_placeholder_draws;
+        ++pending_this_frame_;
+        if ((stats_.ps_placeholder_draws & (stats_.ps_placeholder_draws - 1)) == 0)
+          REXLOG_INFO("gow2_renderer: {} draw(s) so far drawn without their pixel shader while it translated (0.7.0 "
+                      "placeholder; frame {})", stats_.ps_placeholder_draws, frame_ + 1);
+        TraceDraw("drawn without its pixel shader (0.7.0 placeholder: shader still translating)");
+      }
+    }
     const bool needs_ps = edram_mode == 4 && psg &&
                           (draw_colour || psg->kills || psg->writes_depth || ps.alpha_test.func != rr::CompareFunc::Always ||
                            ps.alpha_test.alpha_to_mask_enable);
@@ -15579,6 +15601,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> standin_target_frames_;
   double shader_wait_left_ms_ = 0.0;    // what is left of it this frame
   bool draw_colour_ = true;    // --gow2_renderer_colour
+  bool ps_placeholder_ = true;  // --gow2_renderer_ps_placeholder (0.7.0)
   bool clamp_next_base_ = true;  // --gow2_renderer_clamp_next_base
   int alt_mode_ = 0;           // --gow2_renderer_alt_rule: 0 off, 2 always
   bool alt_active_ = false;

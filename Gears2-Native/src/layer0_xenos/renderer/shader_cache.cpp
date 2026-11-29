@@ -692,50 +692,77 @@ void ShaderCache::NoteLiveWait(const Job& job) {
 
 static void ApplyMeta(GuestShader& s, const hlsl::Translation& tr);  // (defined with the DXBC back end below)
 
+void ShaderCache::PublishDxbc(std::unique_ptr<Job> job) {  // 0.7.0: AdoptDxbc's steps on the pending entry
+  GuestShader& s = *job->shader;
+  const bool spirv = backend_.GetShaderIL() == gpu::ShaderIL::kSpirv;
+  ++async_ps_done_;
+  async_ps_ms_ += job->ms;  // background time (not the renderer's own translate_ms)
+  if ((async_ps_done_ & (async_ps_done_ - 1)) == 0)
+    REXLOG_INFO("gow2_renderer: pixel shaders translated in the background (0.7.0, Xenia Edge's rule): {} done of {} "
+                "queued, {:.0f} ms on the workers, {} went to the HLSL path", async_ps_done_, async_ps_queued_,
+                async_ps_ms_, async_ps_fallbacks_);
+  if (job->ok) {
+    ApplyMeta(s, job->dxbc_meta);
+    s.precise_positions = false;
+    s.depth_remap_ready = true;
+    s.uses_textures = s.texture_slots != 0;
+    s.simplifications = uint32_t(job->dxbc_meta.simplifications.size());
+    s.dxbc = !spirv;
+    ++stats_.dxbc;
+    ++stats_.translated;
+    NoteSlowTranslate(s.ucode_hash, false, job->ms, job->dxbc_dwords.size(), "game (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
+    if (job->dxbc_spv_pending) {  // as AdoptDxbc: the module comes from SpvWorker
+      s.state = ShaderState::kPending;
+      QueueSpirv(s, job->bytecode, job->dxbc_options.spirv_precise, false);
+      return;
+    }
+    s.handle = backend_.CreateShader(gpu::ShaderStage::kPixel, job->bytecode.data(), job->bytecode.size());
+    s.state = s.handle ? ShaderState::kReady : ShaderState::kFailed;
+    if (!s.handle) {
+      ++stats_.errors;
+      s.error = spirv ? "CreateShader failed for the converted SPIR-V" : "CreateShader failed for the DXBC";
+      REXLOG_WARN("gow2_renderer: SHADER-FAIL ps-{:016X} ({}): {}", s.ucode_hash, spirv ? "DXBC -> SPIR-V" : "DXBC", s.error);
+    }
+    return;
+  }
+  ++stats_.dxbc_fallbacks;
+  ++async_ps_fallbacks_;
+  REXLOG_WARN("gow2_renderer: DXBC back end: ps-{:016X} goes through the HLSL path ({})", s.ucode_hash, job->messages);
+  s.dxbc = false;
+  const ucode::Program program = ucode::Decode(job->dxbc_dwords.data(), job->dxbc_dwords.size(), false, job->dxbc_decode);
+  HlslTail(s, program, job->dxbc_options, std::string(), false, job->dxbc_tess, false, std::chrono::steady_clock::now(),
+           job->dxbc_dwords.size());
+  return;
+}
+
 void ShaderCache::FinishJob(std::unique_ptr<Job> job) {
   ++finished_jobs_;  // r070 (review): a pending shader became ready / failed (the recipe idle poll looks again)
   --in_flight_;
   NoteLiveWait(*job);
-  if (job->dxbc_job) {  // 0.7.0: a game pixel shader translated on a worker - AdoptDxbc's steps on the same entry
-    GuestShader& s = *job->shader;
-    const bool spirv = backend_.GetShaderIL() == gpu::ShaderIL::kSpirv;
-    ++async_ps_done_;
-    async_ps_ms_ += job->ms;  // background time (not the renderer's own translate_ms)
-    if ((async_ps_done_ & (async_ps_done_ - 1)) == 0)
-      REXLOG_INFO("gow2_renderer: pixel shaders translated in the background (0.7.0, Xenia Edge's rule): {} done of {} "
-                  "queued, {:.0f} ms on the workers, {} went to the HLSL path", async_ps_done_, async_ps_queued_,
-                  async_ps_ms_, async_ps_fallbacks_);
-    if (job->ok) {
-      ApplyMeta(s, job->dxbc_meta);
-      s.precise_positions = false;
-      s.depth_remap_ready = true;
-      s.uses_textures = s.texture_slots != 0;
-      s.simplifications = uint32_t(job->dxbc_meta.simplifications.size());
-      s.dxbc = !spirv;
-      ++stats_.dxbc;
-      ++stats_.translated;
-      NoteSlowTranslate(s.ucode_hash, false, job->ms, job->dxbc_dwords.size(), "game (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
-      if (job->dxbc_spv_pending) {  // as AdoptDxbc: the module comes from SpvWorker
-        s.state = ShaderState::kPending;
-        QueueSpirv(s, job->bytecode, job->dxbc_options.spirv_precise, false);
-        return;
-      }
-      s.handle = backend_.CreateShader(gpu::ShaderStage::kPixel, job->bytecode.data(), job->bytecode.size());
-      s.state = s.handle ? ShaderState::kReady : ShaderState::kFailed;
-      if (!s.handle) {
-        ++stats_.errors;
-        s.error = spirv ? "CreateShader failed for the converted SPIR-V" : "CreateShader failed for the DXBC";
-        REXLOG_WARN("gow2_renderer: SHADER-FAIL ps-{:016X} ({}): {}", s.ucode_hash, spirv ? "DXBC -> SPIR-V" : "DXBC", s.error);
-      }
-      return;
+  if (job->dxbc_job) {  // 0.7.0: a background pixel shader, in publish order (see the header); a waited-for one at once
+    const uint64_t seq = job->dxbc_seq;
+    if (seq == dxbc_next_publish_) {
+      ++dxbc_next_publish_;
+      PublishDxbc(std::move(job));
+    } else if (job->expedited) {
+      dxbc_published_early_.insert(seq);
+      PublishDxbc(std::move(job));
+    } else {
+      ++async_ps_parked_;
+      dxbc_parked_.emplace(seq, std::move(job));
     }
-    ++stats_.dxbc_fallbacks;
-    ++async_ps_fallbacks_;
-    REXLOG_WARN("gow2_renderer: DXBC back end: ps-{:016X} goes through the HLSL path ({})", s.ucode_hash, job->messages);
-    s.dxbc = false;
-    const ucode::Program program = ucode::Decode(job->dxbc_dwords.data(), job->dxbc_dwords.size(), false, job->dxbc_decode);
-    HlslTail(s, program, job->dxbc_options, std::string(), false, job->dxbc_tess, false, std::chrono::steady_clock::now(),
-             job->dxbc_dwords.size());
+    for (;;) {
+      if (dxbc_published_early_.erase(dxbc_next_publish_)) {
+        ++dxbc_next_publish_;
+        continue;
+      }
+      auto it = dxbc_parked_.find(dxbc_next_publish_);
+      if (it == dxbc_parked_.end()) break;
+      std::unique_ptr<Job> next = std::move(it->second);
+      dxbc_parked_.erase(it);
+      ++dxbc_next_publish_;
+      PublishDxbc(std::move(next));
+    }
     return;
   }
   if(job->overlay_job && job->ok && backend_.GetShaderIL()==gpu::ShaderIL::kSpirv) {
@@ -776,6 +803,14 @@ void ShaderCache::FinishJob(std::unique_ptr<Job> job) {
 bool ShaderCache::WaitReady(const GuestShader& s, double budget_ms) {
   if (s.state != ShaderState::kPending) return true;
   if (budget_ms <= 0.0) return false;
+  for (auto it = dxbc_parked_.begin(); it != dxbc_parked_.end(); ++it)  // 0.7.0: done, only waiting for its turn
+    if (it->second->shader == &s) {
+      std::unique_ptr<Job> job = std::move(it->second);
+      dxbc_parked_.erase(it);
+      dxbc_published_early_.insert(job->dxbc_seq);
+      PublishDxbc(std::move(job));
+      return s.state != ShaderState::kPending;
+    }
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(budget_ms);
   // Still queued: compile it here (the caller's own compiler) instead of waiting for a free worker.
   std::unique_ptr<Job> mine;
@@ -812,6 +847,7 @@ bool ShaderCache::WaitReady(const GuestShader& s, double budget_ms) {
     const auto t0 = std::chrono::steady_clock::now();
     RunDxbcJob(*mine);
     mine->ms = MsSince(t0);
+    mine->expedited = true;
     FinishJob(std::move(mine));
     return s.state != ShaderState::kPending;
   }
@@ -849,7 +885,10 @@ bool ShaderCache::WaitReady(const GuestShader& s, double budget_ms) {
           break;
         }
     }
-    if (own) FinishJob(std::move(own));
+    if (own) {
+      own->expedited = true;  // 0.7.0: a draw waited for it - not held for its publish turn
+      FinishJob(std::move(own));
+    }
   }
   Poll();
   return s.state != ShaderState::kPending;
@@ -2588,6 +2627,7 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     job->dxbc_key = DxbcStoreKey(dwords, dword_count, is_vertex, decode_options, options);
     job->dxbc_tess = tess_quad_segments;
     job->dxbc_spirv = spirv;
+    job->dxbc_seq = dxbc_next_seq_++;
     s->dxbc = !spirv;
     s->state = ShaderState::kPending;
     GuestShader& ref = *s;

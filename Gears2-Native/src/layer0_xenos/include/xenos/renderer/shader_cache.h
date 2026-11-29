@@ -353,6 +353,8 @@ class ShaderCache {
     uint32_t dxbc_tess = 0;
     bool dxbc_spirv = false, dxbc_spv_pending = false;
     hlsl::Translation dxbc_meta;
+    uint64_t dxbc_seq = 0;   // order the draws first asked for it (publish order)
+    bool expedited = false;  // a draw waited for it: published at once, ahead of its turn
   };
   void RunDxbcJob(Job& job);  // the worker's half of a dxbc_job (also WaitReady, inline)
   // GetImpl's HLSL path for one shader (also a background DXBC translation that the DXBC back end could not take).
@@ -362,6 +364,13 @@ class ShaderCache {
   bool async_ps_ = false;  // --gow2_renderer_ps_translate_async (0.7.0)
   uint64_t async_ps_queued_ = 0, async_ps_done_ = 0, async_ps_fallbacks_ = 0;
   double async_ps_ms_ = 0.0;
+  // 0.7.0 publish order (the idea of Xenia Edge 7ac465fd6): background pixel shaders become ready in the order the draws
+  // first asked for them, so an effect never shows before the passes it builds on have theirs; one a draw waits for
+  // goes ahead of its turn (its turn later passes without a publish). Caller's thread only.
+  void PublishDxbc(std::unique_ptr<Job> job);
+  uint64_t dxbc_next_seq_ = 1, dxbc_next_publish_ = 1, async_ps_parked_ = 0;
+  std::unordered_map<uint64_t, std::unique_ptr<Job>> dxbc_parked_;
+  std::unordered_set<uint64_t> dxbc_published_early_;
   std::vector<float> live_waits_;   // 0.7.0: ms, FinishJob (the caller's thread)
   void NoteLiveWait(const Job& job);
   void SpvWorker();
