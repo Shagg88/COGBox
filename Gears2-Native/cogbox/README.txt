@@ -22,7 +22,8 @@ only support games started from COGBox.
 What you need
 -------------
 - Windows 10 or 11, 64-bit - or Linux / Steam Deck through Proton (see below, experimental).
-- A CPU with AVX2 (Intel Haswell / AMD Ryzen or newer, about 2013 on).
+- A 64-bit CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer or newer, about 2009 on). Since 0.7.0
+  no AVX2 is needed.
 - A graphics card with DirectX 12 (Shader Model 6.5 or newer) or Vulkan.
 - Your own copy of the game, in one of these forms:
     * a disc image (.iso) of the US disc (the Japanese Gears of War 2 and Judgment discs work too),

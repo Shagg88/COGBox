@@ -42,7 +42,7 @@ std::string exe_needle(const std::string& alias, int g) {
     if (alias == "al2") return "gow2_antilag2";
     if (alias == "aspect") return "gow3_aspect";
     if (alias == "edits") return "'file|section|~=old>new'";
-    if (alias == "avx") return "gn_cpu_level=x86-64-v";
+    if (alias == "avx") return "gn_cpu_level=x86-64-v2";
     if (alias == "chx") return "GitHub #342: the HUD hidden whenever a player exists";   // console.cpp's --ue3_cheat_* (#342)
     if (alias == "chk") return "GitHub #264 / #342: the developers' cheat keys";            // the keys' new description
     if (alias == "adt") return g == 0 ? "Gears 2 weapon feel for DualSense pads" : "Gears 3 weapon feel for DualSense pads";   // GitHub #245

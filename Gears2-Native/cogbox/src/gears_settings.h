@@ -90,6 +90,7 @@ struct Environment {
     // 0.4.9 (4:3): that screen's desktop size in pixels (0 = unknown) - Aspect ratio Auto picks 4:3 from it
     int monitor_w = 0, monitor_h = 0;
     bool has_avx2 = true;           // PS1 207-210 GearsCpu.HasAvx2
+    bool has_v2 = true;             // 0.7.0: x86-64-v2 (SSE4.2), the level the games are built for
     bool wine = false;              // job 523: Wine / Proton (Linux, Steam Deck)
     bool mac = false;               // job 643: Wine on a Mac (CrossOver) - DirectX 12 (D3DMetal) by default
     // proton049: a Steam Deck under Proton (proton.h) and its LCD model (no HDR screen). Both false on Windows.

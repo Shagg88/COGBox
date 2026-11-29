@@ -206,6 +206,22 @@ bool cpu_has_avx2()
 #endif
 }
 
+// 0.7.0 (one download for every CPU, x86-64-v2): SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, CMPXCHG16B (leaf 1 ECX) and
+// LAHF/SAHF in 64-bit mode (leaf 0x80000001 ECX bit 0) - the same bits the game's own cpu_check.cpp HasV2 reads.
+bool cpu_has_v2()
+{
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return false;
+    const unsigned need = (1u << 0) | (1u << 9) | (1u << 13) | (1u << 19) | (1u << 20) | (1u << 23);
+    if ((c & need) != need) return false;
+    if (!__get_cpuid(0x80000001u, &a, &b, &c, &d)) return false;
+    return (c & 1u) != 0;
+#else
+    return true;
+#endif
+}
+
 std::string report_system_text(const std::string &displays)
 {
     std::string s;
@@ -214,7 +230,8 @@ std::string report_system_text(const std::string &displays)
     SYSTEM_INFO si;
     GetNativeSystemInfo(&si);
     char b[160];
-    snprintf(b, sizeof b, " (%lu threads, %s, AVX2 %s)\r\n", si.dwNumberOfProcessors, machine_text().c_str(), cpu_has_avx2() ? "yes" : "no");
+    snprintf(b, sizeof b, " (%lu threads, %s, AVX2 %s, SSE4.2 %s)\r\n", si.dwNumberOfProcessors, machine_text().c_str(),
+             cpu_has_avx2() ? "yes" : "no", cpu_has_v2() ? "yes" : "no");
     s += b;
     MEMORYSTATUSEX m = {};
     m.dwLength = sizeof m;

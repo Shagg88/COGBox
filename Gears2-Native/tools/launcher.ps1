@@ -965,7 +965,7 @@ $play.Add_Click({
   foreach ($n in $notes) { Add-Content (Join-Path $logDir 'args.txt') $n }
   # Patch 0134: an exe built for AVX2 CPUs (its 'gn_cpu_level=x86-64-v3' text) on a CPU without AVX2 would die at once
   # with 0xC000001D; say so in plain English instead and do not start it. PF_AVX2_INSTRUCTIONS_AVAILABLE = 40.
-  if ((Exe-Has $exe 'gn_cpu_level=x86-64-v') -and -not [GearsCpu]::HasAvx2()) {
+  if (((Exe-Has $exe 'gn_cpu_level=x86-64-v3') -or (Exe-Has $exe 'gn_cpu_level=x86-64-v4')) -and -not [GearsCpu]::HasAvx2()) {   # 0.7.0: v2 builds run on every CPU since ~2009
     [void][Windows.Forms.MessageBox]::Show("This build of $($gameNames[$g]) needs a CPU with AVX2 (Intel Haswell / AMD Ryzen, about 2013 and newer), and this PC's CPU does not report it.`r`n`r`nIf this is a virtual machine, turn on passing the host CPU's features through to it.", 'CPU too old for this build', 'OK', 'Error')
     Add-Content (Join-Path $logDir 'args.txt') 'launcher: not started - the exe needs AVX2 and this CPU does not report it'
     return

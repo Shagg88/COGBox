@@ -71,11 +71,11 @@ foreach ($p in $ports) {
   if (-not (Test-Path (Join-Path $p.from $p.exe))) { $problems += "missing port: $($p.from)\$($p.exe)" }
   else {
     # the exe's own CPU level text (cpu_check.cpp "gn_cpu_level=" GN_CPU_LEVEL; the launcher's blocked_by_cpu reads it):
-    # the normal archive takes AVX2 (x86-64-v3) exes only, the noavx2 one baseline exes only - an x86-64-v2 / v3 exe would be
-    # refused by the launcher on exactly the CPUs that download it
+    # 0.7.0 (Shagg 29 Nov: one download for every CPU): the archive takes x86-64-v2 (SSE4.2) exes only - an AVX2 (v3) exe
+    # would be refused by the launcher on a CPU without AVX2; -Variant noavx2 (unused since) takes baseline exes
     $txt = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Join-Path $p.from $p.exe)))
     $lv = @([regex]::Matches($txt, 'gn_cpu_level=([0-9A-Za-z-]+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
-    $wantLv = if ($Variant -eq 'noavx2') { 'x86-64' } else { 'x86-64-v3' }
+    $wantLv = if ($Variant -eq 'noavx2') { 'x86-64' } else { 'x86-64-v2' }
     if ($lv.Count -ne 1 -or $lv[0] -ne $wantLv) { $problems += "$($p.from)\$($p.exe) is built for CPU level '$($lv -join ', ')' - this archive needs '$wantLv'" }
   }
   if (-not (Test-Path (Join-Path $p.from 'D3D12\D3D12Core.dll'))) { $problems += "no D3D12\D3D12Core.dll beside $($p.from)\$($p.exe) (Agility SDK, 0.2.0)" }

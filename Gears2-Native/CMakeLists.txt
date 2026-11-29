@@ -235,12 +235,14 @@ rexglue_setup_target(gow2 GPU_PLUGINS xenos)
 option(GN_RECOMP_NO_PERF_COUNTERS "Recompiled code: no SDK perf counter on every indirect call" ON)
 # 0.6.4 (Shagg: "I want to move to the AVX2 only"): x86-64-v3 (AVX2 / FMA / BMI2) is the default for all four games;
 # an empty value (an older build folder's cache) means the default too. x86-64 = the old baseline build.
-set(GN_CPU_ARCH "x86-64-v3" CACHE STRING "CPU level for our code and the recompiled code: x86-64-v3 (default, AVX2) or x86-64 (baseline)")
+# 0.7.0 (Shagg 29 Nov: "build the non-AVX2 compatibility within our current 0.7.0 ... one download"): x86-64-v2 (SSE4.2 / POPCNT,
+# every x64 CPU since about 2009) is the default for all four games; b2397r measured v2 within 3% of v3 in all four.
+set(GN_CPU_ARCH "x86-64-v2" CACHE STRING "CPU level for our code and the recompiled code: x86-64-v2 (default, SSE4.2), x86-64-v3 (AVX2) or x86-64 (baseline)")
 if(DEFINED ENV{GN_CPU_ARCH})  # a queue job's choice
     set(GN_CPU_ARCH "$ENV{GN_CPU_ARCH}")
 endif()
 if(GN_CPU_ARCH STREQUAL "")
-    set(GN_CPU_ARCH "x86-64-v3")
+    set(GN_CPU_ARCH "x86-64-v2")
 endif()
 message(STATUS "Gears2-Native: CPU level '${GN_CPU_ARCH}', perf counters off: ${GN_RECOMP_NO_PERF_COUNTERS}")
 if(TARGET gow2_recomp AND GN_RECOMP_NO_PERF_COUNTERS)

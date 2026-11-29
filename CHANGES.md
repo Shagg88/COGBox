@@ -5,6 +5,9 @@
 No more white textures, new shader recipes for every game, true DLSS / FSR upscaling at every output, an 800p mode for
 the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia Canary.
 
+- **No AVX2 needed any more** (all four games, one download for every CPU): the games are built for x86-64-v2 (SSE4.2,
+  Intel Core i 1st generation / AMD Bulldozer, about 2009 and newer) instead of AVX2 (2013 and newer). Measured before
+  (b2397r): within 3% of the AVX2 build in all four games. A CPU older than that is told so in plain words.
 - **White / grey textures after a load fixed** (#481): new textures are no longer held back by the 4 ms texture-load
   budget, a texture the driver refuses is retried, and texture-pack files are read on background threads.
 - **New chapter recipe packs** (recipes-2397x, 27 Nov): a fresh sweep of all four campaigns, records written with zeroed

@@ -21,6 +21,7 @@ std::string report_graphics_fingerprint();
 struct GpuCard { std::string name; unsigned mb = 0; };
 std::vector<GpuCard> report_gpu_cards();
 bool cpu_has_avx2();
+bool cpu_has_v2();   // 0.7.0: SSE4.2 / POPCNT / CMPXCHG16B / LAHF (x86-64-v2, what the games are built for)
 // The Windows user folder, user name and PC name replaced in text
 std::string report_anonymise(const std::string &text);
 // Writes the zip: "report.txt" with 'system', then the files that exist.

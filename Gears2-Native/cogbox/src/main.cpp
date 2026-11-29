@@ -41,8 +41,8 @@ void set_message(App &a, const std::string &m, bool bad)
     a.messageAt = ImGui::GetTime();
 }
 
-// Shagg 28 Nov 19:07: no separate download for CPUs without AVX2 - 0.7.0 is AVX2 only, as 0.6.9; the updater runs
-// everywhere again (a game on a CPU without AVX2 says why it can't start, gears_settings.cpp blocked_by_cpu).
+// Shagg 29 Nov: one 0.7.0 download for every CPU - the games are built for x86-64-v2 (SSE4.2, about 2009 on), no AVX2
+// needed; the updater runs everywhere (a game on a CPU too old for its build says why, gears_settings.cpp blocked_by_cpu).
 static void start_updates(App &a)
 {
     (void)a;
@@ -961,6 +961,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     audio_devices_refresh(a, true);   // GitHub #425 (again when the AUDIO tab opens and at Play)
     a.proton = proton::detect_here(a.gpus);   // proton049: Proton version, SteamOS, Steam Deck model (empty on Windows)
     a.hasAvx2 = cpu_has_avx2();
+    a.hasV2 = cpu_has_v2();
     refresh_games(a, true);
     {
         std::string text;

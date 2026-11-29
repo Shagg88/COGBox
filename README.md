@@ -91,7 +91,7 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
 
 - **Windows 10 or 11, 64-bit** (or Linux / Steam Deck through Proton, or a Mac with Apple Silicon through CrossOver -
   both experimental).
-- **A CPU with AVX2** (roughly 2013 or newer) and **a DirectX 12 graphics card** (under Proton: a graphics driver with
+- **A 64-bit CPU with SSE4.2** (roughly 2009 or newer; since 0.7.0 no AVX2 needed) and **a DirectX 12 graphics card** (under Proton: a graphics driver with
   Vulkan 1.3, such as a recent Mesa or NVIDIA driver).
 - **Your own copy of each game** - a disc image (.iso), a Games on Demand copy or the disc's extracted files - and its
   **title update**, copied from your console's `Content\0000000000000000\<title ID>\000B0000\` folder
@@ -173,7 +173,7 @@ your settings and your PC's specs (no saves or game files, and your Windows user
 itself: open a [ticket on GitHub](https://github.com/Shagg88/COGBox/issues), say what you were doing and attach the
 zip.
 
-Common causes: a CPU without AVX2, an old graphics driver, or a different release of the game than the port is made for
+Common causes: a CPU older than about 2009 (no SSE4.2), an old graphics driver, or a different release of the game than the port is made for
 (COGBox warns you when you add it).
 
 **A game says its program is missing** (for example "gow2.exe is missing"): the game's program file is gone from its

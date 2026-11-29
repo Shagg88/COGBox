@@ -24,7 +24,7 @@ static const char *exit_meaning(DWORD code)
     case 0xC0000005: return "it crashed (a memory access error, 0xC0000005)";
     case 0xC0000409: return "it stopped itself after a fatal error (0xC0000409)";
     case 0xC0000374: return "its memory got corrupted (0xC0000374)";
-    case 0xC000001D: return "this CPU lacks an instruction the build needs (0xC000001D) - the ports are built for CPUs with AVX2 (2013 and newer)";
+    case 0xC000001D: return "this CPU lacks an instruction the build needs (0xC000001D) - the ports are built for CPUs with SSE4.2 (about 2009 and newer)";
     case 0xC0000135: return "a file it needs next to it is missing (0xC0000135) - unzip the COGBox release again, keeping every file";
     case 0xC0000139: return "the game's exe and a DLL next to it are from different COGBox versions (0xC0000139) - unzip the COGBox release again over the old files, keeping every file";   // GitHub #382
     case 0xC0000142: return "a DLL it needs failed to start (0xC0000142)";

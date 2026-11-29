@@ -280,6 +280,7 @@ void env_refresh(App &a, int g)
     e.monitor_device = dn ? dn : "";
     if (ids) SDL_free(ids);
     e.has_avx2 = a.hasAvx2;
+    e.has_v2 = a.hasV2;
     e.wine = a.wine;   // job 523
     e.mac = a.mac;     // job 643
     e.steam_deck = a.proton.steamDeck;   // proton049

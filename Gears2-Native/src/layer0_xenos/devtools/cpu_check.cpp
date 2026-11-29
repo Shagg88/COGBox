@@ -1,6 +1,7 @@
 // Layer 0 (game-free), patch 0134: a plain-English message instead of a silent crash on a CPU too old for the build.
-// When GN_CPU_ARCH is x86-64-v3 the recompiled code uses AVX2 / FMA / BMI2, and an older CPU (or a VM that hides those
-// features) dies with 0xC000001D, "illegal instruction", before anything is logged. This file is always compiled for the
+// When GN_CPU_ARCH is x86-64-v3 the recompiled code uses AVX2 / FMA / BMI2 (x86-64-v2: SSE3 / SSSE3 / SSE4.1 / SSE4.2 /
+// POPCNT / CMPXCHG16B, the 0.7.0 default), and an older CPU (or a VM that hides those features) dies with 0xC000001D,
+// "illegal instruction", before anything is logged. This file is always compiled for the
 // plain x86-64 baseline (CMakeLists sets that per file), and its check runs among the compiler's own start-up work
 // (init_seg(compiler)), before our other start-up code. It only reads the CPU's feature bits; nothing is changed.
 // GN_CPU_LEVEL is the level the build asked for; with the baseline (empty) the check does nothing.
@@ -45,14 +46,36 @@ bool HasV3() {
   return bmi1 && avx2 && bmi2 && lzcnt;
 }
 
+bool HasV2() {
+  int r[4] = {};
+  __cpuid(r, 0);
+  if (r[0] < 1) return false;
+  __cpuid(r, 1);
+  const unsigned ecx1 = static_cast<unsigned>(r[2]);
+  const bool sse3 = ecx1 & (1u << 0), ssse3 = ecx1 & (1u << 9), cx16 = ecx1 & (1u << 13), sse41 = ecx1 & (1u << 19),
+             sse42 = ecx1 & (1u << 20), popcnt = ecx1 & (1u << 23);
+  __cpuid(r, static_cast<int>(0x80000000u));
+  bool lahf = false;
+  if (static_cast<unsigned>(r[0]) >= 0x80000001u) {
+    __cpuid(r, static_cast<int>(0x80000001u));
+    lahf = static_cast<unsigned>(r[2]) & 1u;
+  }
+  return sse3 && ssse3 && cx16 && sse41 && sse42 && popcnt && lahf;
+}
+
 struct CpuCheck {
   CpuCheck() {
-    if (std::strcmp(GN_CPU_LEVEL, "x86-64-v3") != 0 && std::strcmp(GN_CPU_LEVEL, "x86-64-v4") != 0) return;
-    if (HasV3()) return;
+    const bool v3 = std::strcmp(GN_CPU_LEVEL, "x86-64-v3") == 0 || std::strcmp(GN_CPU_LEVEL, "x86-64-v4") == 0;
+    const bool v2 = std::strcmp(GN_CPU_LEVEL, "x86-64-v2") == 0;
+    if (!v3 && !v2) return;
+    if (v3 ? HasV3() : HasV2()) return;
     MessageBoxW(nullptr,
-                L"This build needs a CPU with AVX2 (Intel Haswell / AMD Excavator or Ryzen, about 2013 and newer).\r\n\r\n"
-                L"This CPU does not report AVX2, FMA and BMI2, so the game would crash at once. If this is a virtual "
-                L"machine, turn on passing the host CPU's features through to it.",
+                v3 ? L"This build needs a CPU with AVX2 (Intel Haswell / AMD Excavator or Ryzen, about 2013 and newer).\r\n\r\n"
+                     L"This CPU does not report AVX2, FMA and BMI2, so the game would crash at once. If this is a virtual "
+                     L"machine, turn on passing the host CPU's features through to it."
+                   : L"This build needs a CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer, about 2009 and newer).\r\n\r\n"
+                     L"This CPU does not report SSE4.2 and POPCNT, so the game would crash at once. If this is a virtual "
+                     L"machine, turn on passing the host CPU's features through to it.",
                 L"CPU too old for this build", MB_OK | MB_ICONERROR);
     ExitProcess(0xC000001Du);  // the same code an illegal instruction gives, so the launcher's message matches
   }

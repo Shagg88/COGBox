@@ -113,6 +113,7 @@ struct App {
     std::vector<GpuCard> gpuCards;    // 0.6.2 (#304): the cards the Graphics card option offers (name + video memory)
     std::vector<std::string> audioDevices;   // GitHub #425: the sound output devices the Output device option offers
     bool hasAvx2 = true;
+    bool hasV2 = true;                // 0.7.0: x86-64-v2 (SSE4.2)
     bool padConnected = false;
     bool lastPad = true;              // 0.2.0: the last input came from a controller (hints follow it), else keyboard / mouse
     std::string joinLobby[G_COUNT];   // social step 3: the next start of this game joins that room code (Join friend)
