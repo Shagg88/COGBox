@@ -1742,7 +1742,6 @@ Light bounced from nearby lit surfaces: walls, floors and lamps brighten what is
 Experimental: about 1 ms a frame at 4K on an RTX 5090 in our tests, more on slower cards. = Kísérleti: a tesztjeink során 4K-ban, RTX 5090-en képkockánként kb. 1 ms, lassabb kártyákon több.
 Gears 3 draws its scene in low dynamic range, so the bounce from bright lights is gentler than in the other games. = A Gears 3 alacsony dinamikatartományban (low dynamic range) rajzolja ki a jelenetet, így az erős fények visszaverődése kíméletesebb, mint a többi játékban.
 Not needed: 1080p is drawn by the game itself. = Nem szükséges: az 1080p-t maga a játék rajzolja ki.
-1080p renderelési felbontásnál: a felskálázott kép élesítése. Automatikus: bekapcsolva, kivéve Steam Decken / Linuxon (Wine / Proton), ahol a szöveg és egyes textúrák rosszul nézhetnek ki tőle. = Nem szükséges: az 1080p-t maga a játék rajzolja ki. 1080p renderelési felbontásnál: a felskálázott kép élesítése. Automatikus: bekapcsolva, kivéve Steam Decken / Linuxon (Wine / Proton), ahol a szöveg és egyes textúrák rosszul nézhetnek ki tőle.
 How much detail the game draws: = Mennyi részletet rajzol ki a játék:
 1x: 1280x720 as on the console, = 1x: 1280x720, mint a konzolon,
 2x: 2560x1440, = 2x: 2560x1440,
