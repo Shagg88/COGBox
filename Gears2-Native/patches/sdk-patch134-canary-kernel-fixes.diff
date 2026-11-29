@@ -1,0 +1,463 @@
+diff --git a/include/rex/system/xmemory.h b/include/rex/system/xmemory.h
+index 45e4c1dc..c4281f26 100644
+--- a/include/rex/system/xmemory.h
++++ b/include/rex/system/xmemory.h
+@@ -211,6 +211,11 @@ class BaseHeap {
+   // Partial overlapping pages will also be released.
+   virtual bool Release(uint32_t address, uint32_t* out_region_size = nullptr);
+ 
++  // COGBox patch 134: frees the whole pages [address, address + size) out of the one reservation that holds them;
++  // what is left of it before and after stays reserved as two smaller regions. Not virtual (class layout unchanged).
++  // Guest virtual heaps only.
++  bool ReleasePartOfRegion(uint32_t address, uint32_t size);
++
+   // Modifies the protection mode of pages within the given range.
+   virtual bool Protect(uint32_t address, uint32_t size, uint32_t protect,
+                        uint32_t* old_protect = nullptr);
+diff --git a/include/rex/system/xtypes.h b/include/rex/system/xtypes.h
+index e97b178f..42f2a223 100644
+--- a/include/rex/system/xtypes.h
++++ b/include/rex/system/xtypes.h
+@@ -47,6 +47,8 @@ typedef uint32_t X_STATUS;
+ #define X_STATUS_NO_SUCH_FILE ((X_STATUS)0xC000000FL)
+ #define X_STATUS_END_OF_FILE ((X_STATUS)0xC0000011L)
+ #define X_STATUS_NO_MEMORY ((X_STATUS)0xC0000017L)
++#define X_STATUS_CONFLICTING_ADDRESSES ((X_STATUS)0xC0000018L)  // COGBox patch 134
++#define X_STATUS_UNABLE_TO_FREE_VM ((X_STATUS)0xC000001AL)  // COGBox patch 134
+ #define X_STATUS_ALREADY_COMMITTED ((X_STATUS)0xC0000021L)
+ #define X_STATUS_ACCESS_DENIED ((X_STATUS)0xC0000022L)
+ #define X_STATUS_BUFFER_TOO_SMALL ((X_STATUS)0xC0000023L)
+@@ -61,6 +63,7 @@ typedef uint32_t X_STATUS;
+ #define X_STATUS_THREAD_IS_TERMINATING ((X_STATUS)0xC000004BL)
+ #define X_STATUS_PROCEDURE_NOT_FOUND ((X_STATUS)0xC000007AL)
+ #define X_STATUS_INSUFFICIENT_RESOURCES ((X_STATUS)0xC000009AL)
++#define X_STATUS_FREE_VM_NOT_AT_BASE ((X_STATUS)0xC000009FL)  // COGBox patch 134
+ #define X_STATUS_MEMORY_NOT_ALLOCATED ((X_STATUS)0xC00000A0L)
+ #define X_STATUS_FILE_IS_A_DIRECTORY ((X_STATUS)0xC00000BAL)
+ #define X_STATUS_NOT_SUPPORTED ((X_STATUS)0xC00000BBL)
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_debug.cpp b/src/kernel/xboxkrnl/xboxkrnl_debug.cpp
+index 670c446d..bfa16b0f 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_debug.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_debug.cpp
+@@ -42,8 +42,12 @@ void HandleSetThreadName(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
+   // SetThreadName. FFS.
+   // https://msdn.microsoft.com/en-us/library/xcb2z8hs.aspx
+ 
+-  // TODO(benvanik): check record->number_parameters to make sure it's a
+-  // correct size.
++  // COGBox patch 134: the record has to carry at least type, name and thread id (3 words; flags is never read) - a
++  // shorter raise had its name and id read from whatever followed (Canary 59496965b).
++  if (uint32_t(record->number_parameters) < 3) {
++    REXKRNL_WARN("SetThreadName raise with only {} parameters, ignored", uint32_t(record->number_parameters));
++    return;
++  }
+   auto thread_info = reinterpret_cast<X_THREADNAME_INFO*>(&record->exception_information[0]);
+ 
+   assert_true(thread_info->type == 0x1000);
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+index 85445abe..ce7e4fb6 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+@@ -91,6 +91,33 @@ static std::vector<GuestRun> UncommittedPieces(memory::BaseHeap* heap, uint32_t
+   return pieces;
+ }
+ 
++// COGBox patch 134: the part of the guest virtual space a title's NtAllocateVirtualMemory / NtFreeVirtualMemory may
++// name - 4 KB pages from 0x00010000, 64 KB pages from 0x40000000, each up to 0x00010000 short of the 256 MB below
++// the stack / system areas (0x30000000 and 0x70000000). A length of 0 counts as one byte (Canary 3c54b53fd).
++constexpr uint32_t kTitleSmallPagesBegin = 0x00010000;
++constexpr uint32_t kTitleSmallPagesEnd = 0x2FFF0000;
++constexpr uint32_t kTitleLargePagesBegin = 0x40000000;
++constexpr uint32_t kTitleLargePagesEnd = 0x6FFF0000;
++static bool InTitleVirtualSpace(uint32_t address, uint32_t length) {
++  const uint64_t past = uint64_t(address) + std::max<uint32_t>(length, 1);
++  return (address >= kTitleSmallPagesBegin && past <= kTitleSmallPagesEnd) ||
++         (address >= kTitleLargePagesBegin && past <= kTitleLargePagesEnd);
++}
++
++// patch 134: whether every region of [start, end) satisfies `accept` (walks the heap's region runs).
++template <typename Accept>
++static bool EveryRegionIn(memory::BaseHeap* heap, uint32_t start, uint64_t end, Accept accept) {
++  uint64_t at = start;
++  while (at < end) {
++    memory::HeapAllocationInfo info = {};
++    if (!heap->QueryRegionInfo(uint32_t(at), &info) || !accept(info)) {
++      return false;
++    }
++    at += std::max<uint64_t>(info.region_size, heap->page_size());
++  }
++  return true;
++}
++
+ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_ptr,
+                                   u32 alloc_type, u32 protect_bits, u32 debug_memory) {
+   uint32_t input_base = base_addr_ptr ? static_cast<uint32_t>(*base_addr_ptr) : 0;
+@@ -125,6 +152,14 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+   if (!base_addr_ptr || !region_size_ptr || !*region_size_ptr) {
+     return X_STATUS_INVALID_PARAMETER;
+   }
++  // COGBox patch 134: a negative size fails (it was negated and allocated), and so does a base whose range leaves the
++  // title's address space - e.g. one inside the thread stacks at 0x70000000 (Canary 3c54b53fd / 92bed6463).
++  if (int32_t(uint32_t(*region_size_ptr)) < 0) {
++    return X_STATUS_INVALID_PARAMETER;
++  }
++  if (*base_addr_ptr && !InTitleVirtualSpace(*base_addr_ptr, *region_size_ptr)) {
++    return X_STATUS_INVALID_PARAMETER;
++  }
+   // Check allocation type.
+   if (!(alloc_type & (X_MEM_COMMIT | X_MEM_RESET | X_MEM_RESERVE))) {
+     return X_STATUS_INVALID_PARAMETER;
+@@ -157,9 +192,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+ 
+   // Round the base address down to the nearest page boundary.
+   uint32_t adjusted_base = *base_addr_ptr - (*base_addr_ptr % page_size);
+-  // For some reason, some games pass in negative sizes.
+-  uint32_t adjusted_size =
+-      int32_t(*region_size_ptr) < 0 ? -int32_t(region_size_ptr.value()) : region_size_ptr.value();
++  uint32_t adjusted_size = region_size_ptr.value();  // patch 134: no longer negated (refused above)
+   // COGBox patch 132: sized to the page size also without a base - the region is placed on a 64 KB boundary (below),
+   // but a reservation of three 4 KB pages covers and reports 0x3000 bytes (was 0x10000; found by Xenia Edge
+   // 5fbcaaf4f).
+@@ -176,6 +209,15 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+     }
+     adjusted_size = uint32_t(end - adjusted_base);
+   }
++  // COGBox patch 134: a reservation at a base begins on the 64 KB boundary at or below the base and ends with the page
++  // the range ends in. It began at the base's own page and was sized without the base's offset in it, so an
++  // unaligned range lost its last page (Canary 92bed6463).
++  if (adjusted_base && (alloc_type & X_MEM_RESERVE)) {
++    const uint32_t start = uint32_t(*base_addr_ptr) & ~uint32_t(0xFFFF);
++    const uint64_t end = rex::round_up(uint64_t(*base_addr_ptr) + requested_size, uint64_t(page_size));
++    adjusted_base = start;
++    adjusted_size = uint32_t(end - start);  // the range is inside the title space (checked above)
++  }
+ 
+   // Allocate.
+   uint32_t allocation_type = 0;
+@@ -186,10 +228,28 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+     allocation_type |= memory::kMemoryAllocationCommit;
+   }
+   if (alloc_type & X_MEM_RESET) {
+-    // COGBox patch 132: MEM_RESET (only ever alone, checked above) leaves the pages, and the base and size, as they
+-    // are - it only says their data may be dropped. It went on into AllocFixed with no allocation type (found by
++    // COGBox patch 132: MEM_RESET (only ever alone, checked above) leaves the pages as they are - it only says their
++    // data may be dropped. It went on into AllocFixed with no allocation type (found by
+     // Xenia Edge 9a2b8c349, the MEM_RESET part).
+-    return adjusted_base ? X_STATUS_SUCCESS : X_STATUS_INVALID_PARAMETER;
++    if (!adjusted_base) {
++      return X_STATUS_INVALID_PARAMETER;
++    }
++    // COGBox patch 134: only committed memory can be reset - the pages that start inside the range (at least the one
++    // at its rounded-up start) must all be committed, else CONFLICTING_ADDRESSES - and the base and size written back
++    // are those pages (Canary 92bed6463).
++    auto reset_heap = REX_KERNEL_MEMORY()->LookupHeap(adjusted_base);
++    const uint64_t first = rex::round_up(uint64_t(*base_addr_ptr), uint64_t(page_size));
++    const uint64_t end = rex::round_up(uint64_t(*base_addr_ptr) + requested_size, uint64_t(page_size));
++    const bool committed = reset_heap && EveryRegionIn(reset_heap, uint32_t(first), std::max(end, first + page_size),
++                                                       [](const memory::HeapAllocationInfo& info) {
++                                                         return (info.state & memory::kMemoryAllocationCommit) != 0;
++                                                       });
++    if (!committed) {
++      return X_STATUS_CONFLICTING_ADDRESSES;
++    }
++    *base_addr_ptr = uint32_t(first);
++    *region_size_ptr = end > first ? uint32_t(end - first) : 0;
++    return X_STATUS_SUCCESS;
+   }
+   uint32_t protect = FromXdkProtectFlags(protect_bits);
+   uint32_t address = 0;
+@@ -208,6 +268,13 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+       // Specified the wrong page size for the wrong heap.
+       return X_STATUS_ACCESS_DENIED;
+     }
++    // patch 134: a reservation over pages already in use is CONFLICTING_ADDRESSES (AllocFixed refused it, which
++    // came back as NO_MEMORY; Canary 92bed6463).
++    if ((alloc_type & X_MEM_RESERVE) &&
++        !EveryRegionIn(heap, adjusted_base, uint64_t(adjusted_base) + adjusted_size,
++                       [](const memory::HeapAllocationInfo& info) { return info.state == 0; })) {
++      return X_STATUS_CONFLICTING_ADDRESSES;
++    }
+     if (zero_new_pages) {
+       zero_pieces = UncommittedPieces(heap, adjusted_base, adjusted_size);  // before AllocFixed marks them
+     }
+@@ -311,36 +378,63 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
+   // Set to TRUE when freeing external devkit memory.
+   assert_true(debug_memory == 0);
+ 
+-  if (!base_addr_value) {
+-    return X_STATUS_MEMORY_NOT_ALLOCATED;
++  // COGBox patch 134: a base outside the title's address space (0 included), a negative size or a free type other
++  // than exactly DECOMMIT or RELEASE is INVALID_PARAMETER (Canary 3c54b53fd / 38dcf31ff).
++  if (!InTitleVirtualSpace(base_addr_value, 1) || int32_t(region_size_value) < 0 ||
++      (free_type != X_MEM_DECOMMIT && free_type != X_MEM_RELEASE)) {
++    return X_STATUS_INVALID_PARAMETER;
+   }
+ 
+   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_addr_value);
+-  if (heap->heap_type() != memory::HeapType::kGuestVirtual) {
++  if (!heap || heap->heap_type() != memory::HeapType::kGuestVirtual) {
+     return X_STATUS_INVALID_PARAMETER;
+   }
+-  bool result = false;
+-  if (free_type == X_MEM_DECOMMIT) {
+-    // If zero, we may need to query size (free whole region).
+-    assert_not_zero(region_size_value);
+ 
+-    // COGBox patch 132: the pages that start inside the range, as on the console - the page an unaligned base sits
+-    // in (shared with the block before) stays, the one the end runs into goes (it was the other way round; found by
+-    // Xenia Edge 523c47f8a).
++  if (free_type == X_MEM_RELEASE && !region_size_value) {
++    // patch 134: releasing a whole allocation names its base; another address inside it is FREE_VM_NOT_AT_BASE,
++    // a free one MEMORY_NOT_ALLOCATED (both came back as UNSUCCESSFUL; Canary 38dcf31ff).
++    memory::HeapAllocationInfo info = {};
++    if (!heap->QueryRegionInfo(base_addr_value, &info) || !info.state) {
++      return X_STATUS_MEMORY_NOT_ALLOCATED;
++    }
++    if (info.allocation_base != base_addr_value) {
++      return X_STATUS_FREE_VM_NOT_AT_BASE;
++    }
++    if (!heap->Release(base_addr_value, &region_size_value)) {
++      return X_STATUS_UNSUCCESSFUL;
++    }
++  } else {
++    if (!InTitleVirtualSpace(base_addr_value, region_size_value)) {
++      return X_STATUS_INVALID_PARAMETER;
++    }
++    // COGBox patch 132 (Edge 523c47f8a) for DECOMMIT, patch 134 also for RELEASE (Canary 38dcf31ff): the pages that
++    // START inside the range. They must all belong to the one allocation the first of them is in
++    // (UNABLE_TO_FREE_VM otherwise, MEMORY_NOT_ALLOCATED when that page is free). A RELEASE with a size frees just
++    // those pages - it freed the whole allocation, whatever the size.
+     const uint64_t page = heap->page_size();
+     const uint64_t first = rex::round_up(uint64_t(base_addr_value), page, false);
+-    const uint64_t end = rex::round_up(uint64_t(base_addr_value) + region_size_value, page, false);
+-    if (end > 0xFFFFFFFFull) {
+-      return X_STATUS_INVALID_PARAMETER;
++    const uint64_t end =
++        region_size_value ? rex::round_up(uint64_t(base_addr_value) + region_size_value, page, false) : first;
++    memory::HeapAllocationInfo head = {};
++    if (!heap->QueryRegionInfo(uint32_t(first), &head) || !head.state) {
++      return X_STATUS_MEMORY_NOT_ALLOCATED;
++    }
++    const uint32_t owner = head.allocation_base;
++    if (!EveryRegionIn(heap, uint32_t(first), end, [owner](const memory::HeapAllocationInfo& info) {
++          return info.state && info.allocation_base == owner;
++        })) {
++      return X_STATUS_UNABLE_TO_FREE_VM;
+     }
+     base_addr_value = uint32_t(first);
+     region_size_value = end > first ? uint32_t(end - first) : 0;
+-    result = !region_size_value || heap->Decommit(base_addr_value, region_size_value);
+-  } else {
+-    result = heap->Release(base_addr_value, &region_size_value);
+-  }
+-  if (!result) {
+-    return X_STATUS_UNSUCCESSFUL;
++    bool result = true;
++    if (region_size_value) {
++      result = free_type == X_MEM_DECOMMIT ? heap->Decommit(base_addr_value, region_size_value)
++                                           : heap->ReleasePartOfRegion(base_addr_value, region_size_value);
++    }
++    if (!result) {
++      return X_STATUS_UNSUCCESSFUL;
++    }
+   }
+ 
+   *base_addr_ptr = base_addr_value;
+@@ -556,7 +650,7 @@ u32 MmQueryStatistics_entry(ppc_ptr_t<X_MM_QUERY_STATISTICS_RESULT> stats_ptr) {
+   const uint32_t size = sizeof(X_MM_QUERY_STATISTICS_RESULT);
+ 
+   if (stats_ptr->size != size) {
+-    return X_STATUS_BUFFER_TOO_SMALL;
++    return X_STATUS_INVALID_PARAMETER;  // COGBox patch 134: any other size, larger too (Canary 2f5ecff55)
+   }
+ 
+   // Zero out the struct.
+@@ -642,7 +736,7 @@ u32 MmMapIoSpace_entry(u32 unk0, mapped_void src_address, u32 size, u32 flags) {
+ 
+ struct X_POOL_ALLOC_HEADER {
+   uint8_t unk_0;
+-  uint8_t unk_1;
++  uint8_t block_units;  // COGBox patch 134: header + data in 16-byte units, rounded up (was left 0; Canary 5f67cb96a)
+   uint8_t unk_2;
+   uint8_t unk_3;
+   rex::be<uint32_t> tag;
+@@ -656,6 +750,7 @@ u32 ExAllocatePoolTypeWithTag_entry(u32 size, u32 tag, u32 zero) {
+     if (!addr)
+       return 0;
+     auto header = REX_KERNEL_MEMORY()->TranslateVirtual<X_POOL_ALLOC_HEADER*>(addr);
++    header->block_units = uint8_t((adjusted_size + 15) / 16);  // <= 0xFE for size <= 0xFD8
+     header->unk_2 = 170;  // magic marker
+     header->tag = (uint32_t)tag;
+     return addr + sizeof(X_POOL_ALLOC_HEADER);
+@@ -737,25 +832,45 @@ u32 MmIsAddressValid_entry(u32 address) {
+   return heap->QueryRangeAccess(address, address) != rex::memory::PageAccess::kNoAccess;
+ }
+ 
+-u32 NtAllocateEncryptedMemory_entry(u32 unk, u32 region_size, mapped_u32 base_addr_ptr) {
+-  if (!region_size) {
+-    return X_STATUS_INVALID_PARAMETER;
++u32 KeGetCurrentProcessType_entry();  // xboxkrnl_threading.cpp
++
++// COGBox patch 134: encrypted memory is handed out from the 64 KB-page XEX range, the first 16 MB (0x8C000000) for
++// the system and the next 48 MB (0x8D000000) for the title; region type 0 means the caller's own process type.
++// NtFreeEncryptedMemory takes the BASE ADDRESS by value - it was read as a pointer to a page number and the result
++// handed to the system heap allocator (Canary e8f4be2c8).
++struct EncryptedRange {
++  uint32_t begin;
++  uint32_t size;
++  bool Holds(uint32_t address) const { return address >= begin && address - begin < size; }
++};
++static bool PickEncryptedRange(uint32_t region_type, EncryptedRange* out) {
++  if (region_type > X_PROCTYPE_SYSTEM) {
++    return false;
+   }
++  const uint32_t type = region_type ? region_type : uint32_t(KeGetCurrentProcessType_entry());
++  *out = type == X_PROCTYPE_USER ? EncryptedRange{0x8D000000, 0x03000000} : EncryptedRange{0x8C000000, 0x01000000};
++  return true;
++}
+ 
+-  const uint32_t region_size_adjusted = rex::round_up(uint32_t(region_size), 64 * 1024);
+-  if (region_size_adjusted > 16 * 1024 * 1024) {
++u32 NtAllocateEncryptedMemory_entry(u32 region_type, u32 region_size, mapped_u32 base_addr_ptr) {
++  EncryptedRange range;
++  if (!PickEncryptedRange(region_type, &range) || !base_addr_ptr) {
+     return X_STATUS_INVALID_PARAMETER;
+   }
+-
+-  uint32_t out_address = 0;
+-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(0x8C000000);
++  auto heap = REX_KERNEL_MEMORY()->LookupHeap(range.begin);
+   if (!heap) {
+     return X_STATUS_UNSUCCESSFUL;
+   }
+-  if (!heap->AllocRange(
+-          0x8C000000, 0x8FFFFFFF, region_size_adjusted, 64 * 1024, memory::kMemoryAllocationCommit,
+-          memory::kMemoryProtectRead | memory::kMemoryProtectWrite, false, &out_address)) {
+-    return X_STATUS_UNSUCCESSFUL;
++  const uint64_t size = rex::round_up(uint64_t(uint32_t(region_size)), uint64_t(heap->page_size()), false);
++  if (!size || size > range.size) {
++    return X_STATUS_INVALID_PARAMETER;
++  }
++
++  uint32_t out_address = 0;
++  if (!heap->AllocRange(range.begin, range.begin + range.size - 1, uint32_t(size), heap->page_size(),
++                        memory::kMemoryAllocationCommit, memory::kMemoryProtectRead | memory::kMemoryProtectWrite,
++                        false, &out_address)) {
++    return X_STATUS_NO_MEMORY;
+   }
+ 
+   REXKRNL_IMPORT_RESULT("NtAllocateEncryptedMemory", "addr={:#x}", out_address);
+@@ -763,24 +878,26 @@ u32 NtAllocateEncryptedMemory_entry(u32 unk, u32 region_size, mapped_u32 base_ad
+   return X_STATUS_SUCCESS;
+ }
+ 
+-u32 NtFreeEncryptedMemory_entry(u32 region_type, mapped_u32 base_address_ptr) {
+-  if (!base_address_ptr) {
++u32 NtFreeEncryptedMemory_entry(u32 region_type, u32 base_address) {
++  EncryptedRange range;
++  if (!PickEncryptedRange(region_type, &range) || !range.Holds(base_address)) {
+     return X_STATUS_INVALID_PARAMETER;
+   }
+-
+-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(0x80000000);
++  auto heap = REX_KERNEL_MEMORY()->LookupHeap(range.begin);
+   if (!heap) {
+     return X_STATUS_INVALID_PARAMETER;
+   }
+-  const uint32_t encrypt_address = heap->heap_base() + heap->page_size() * (*base_address_ptr);
+-
+-  auto encrypt_heap = REX_KERNEL_MEMORY()->LookupHeap(encrypt_address);
+-  if (!encrypt_heap || encrypt_heap->heap_type() != memory::HeapType::kGuestXex) {
++  // The page the address rounds up to has to begin an allocation; the address itself has to be that page.
++  const uint64_t page = rex::round_up(uint64_t(uint32_t(base_address)), uint64_t(heap->page_size()), false);
++  memory::HeapAllocationInfo info = {};
++  if (page > 0xFFFFFFFFull || !range.Holds(uint32_t(page)) || !heap->QueryRegionInfo(uint32_t(page), &info) ||
++      !info.state || info.allocation_base != uint32_t(page)) {
+     return X_STATUS_INVALID_PARAMETER;
+   }
+-
+-  REX_KERNEL_MEMORY()->SystemHeapFree(encrypt_address);
+-  return X_STATUS_SUCCESS;
++  if (uint32_t(base_address) != uint32_t(page)) {
++    return X_STATUS_FREE_VM_NOT_AT_BASE;
++  }
++  return heap->Release(uint32_t(page)) ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
+ }
+ 
+ }  // namespace rex::kernel::xboxkrnl
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+index 75ab5ba6..7c549b95 100644
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -1815,6 +1815,71 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
+   return true;
+ }
+ 
++// COGBox patch 134: NtFreeVirtualMemory(MEM_RELEASE) with a size frees only the pages inside that size, so a title
++// can hand back the tail (or a middle piece) of a reservation and keep the rest. Release() above always freed the
++// whole region, pulling memory away from under the part the title still uses (Canary 38dcf31ff).
++bool BaseHeap::ReleasePartOfRegion(uint32_t address, uint32_t size) {
++  if (!size || address < heap_base_ || (address - heap_base_) % page_size_ || size % page_size_) {
++    return false;
++  }
++  const uint32_t first = (address - heap_base_) >> page_size_shift_;
++  const uint64_t past = uint64_t(first) + (size >> page_size_shift_);
++  if (past > page_table_.size()) {
++    return false;
++  }
++  const uint32_t last = uint32_t(past - 1);
++
++  auto global_lock = AcquireHostPageReconcileLock();
++  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
++
++  const auto owner = page_table_[first];
++  if (!owner.state) {
++    return false;
++  }
++  const uint32_t region_first = owner.base_address;
++  const uint32_t region_past = region_first + owner.region_page_count;
++  if (past > region_past) {
++    return false;
++  }
++  for (uint32_t n = first; n <= last; ++n) {
++    if (!page_table_[n].state || page_table_[n].base_address != region_first) {
++      return false;
++    }
++  }
++  if (heap_base_ == 0x00000000 && first == 0) {
++    return false;  // page 0 is the null guard
++  }
++
++  // The kept head is the region it was, only shorter; the kept tail becomes a region of its own.
++  for (uint32_t n = region_first; n < first; ++n) {
++    page_table_[n].region_page_count = first - region_first;
++  }
++  for (uint32_t n = last + 1; n < region_past; ++n) {
++    page_table_[n].base_address = last + 1;
++    page_table_[n].region_page_count = region_past - (last + 1);
++  }
++  for (uint32_t n = first; n <= last; ++n) {
++    page_table_[n].qword = 0;
++    unreserved_page_count_++;
++  }
++  if (AllocHints* hints = FindAllocHints(this)) {
++    hints->low = std::min(hints->low, first);
++    hints->high = hints->high == UINT32_MAX ? last : std::max(hints->high, last);
++  }
++
++  const uint32_t host_page = uint32_t(rex::memory::page_size());
++  const uint32_t byte_offset = first << page_size_shift_;
++  const uint32_t byte_size = (last - first + 1) << page_size_shift_;
++  if (REXCVAR_GET(protect_on_release) && byte_offset % host_page == 0 && byte_size % host_page == 0) {
++    if (!rex::memory::Protect(TranslateRelative(byte_offset), byte_size, rex::memory::PageAccess::kNoAccess,
++                              nullptr)) {
++      REXSYS_WARN("BaseHeap::ReleasePartOfRegion: host protect failed");
++    }
++  }
++
++  return SyncHostPageAccess(first, last);
++}
++
+ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32_t* old_protect) {
+   if (!size) {
+     REXSYS_ERROR("BaseHeap::Protect failed due to zero size");

@@ -334,6 +334,17 @@ Gears 3 and Judgment use the same runtime.
   XamContentGetThumbnail size only for a size query (989756282), XamContentGetCreator clears the flag first
   (35c0b7c4e). Syntax-checked on Linux clang (0 new errors / warnings); not built or run on Windows yet. Apply it in
   the SDK root (`git apply`) after 131. Report: agentK/REPORT.md.
+- `sdk-patch134-canary-kernel-fixes.diff` (0.7.0, after 133; the runtime = runtime 078; NOT BUILT yet): kernel memory fixes found by
+  Xenia Canary, rewritten for this SDK (each with its Canary hash in a `COGBox patch 134` comment). NtAllocateVirtualMemory /
+  NtFreeVirtualMemory refuse a negative size (it was negated and allocated) and a base outside the title's 4 KB / 64 KB ranges (3c54b53fd);
+  a reservation at a base starts on the 64 KB boundary below it and covers the page its end runs into, an overlap is
+  CONFLICTING_ADDRESSES, MEM_RESET needs committed pages (92bed6463; a commit over unreserved memory stays lenient); NtFreeVirtualMemory
+  takes exact free types, a RELEASE of size 0 needs the allocation base, a RELEASE with a size frees only the pages inside it (new
+  BaseHeap::ReleasePartOfRegion - it freed the whole allocation), a range across allocations is UNABLE_TO_FREE_VM (38dcf31ff);
+  NtFreeEncryptedMemory takes its base by value and both encrypted calls use the title / system range by type (e8f4be2c8);
+  MmQueryStatistics with a wrong size is INVALID_PARAMETER (2f5ecff55); pool headers carry their size (5f67cb96a); a SetThreadName raise
+  with too few parameters is ignored (59496965b). Left: 4 KB stack placement (6610380ee), guest exception dispatch (f21fc2dc4).
+  Apply in the SDK root (`git apply`) after 133.
 - `sdk-patch133-edge-gpu-fixes.diff` (0.7.0, after 132; NOT BUILT yet): presenter / CPU-semantics fixes found by Xenia
   Edge, rewritten for this SDK (each with its Edge hash in a `COGBox patch 133` comment). Vulkan presenter: the final
   present pipeline now records the swap-chain format it was built for - it never did, so every paint waited for the
