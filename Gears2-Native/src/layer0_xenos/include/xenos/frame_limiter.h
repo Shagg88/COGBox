@@ -60,6 +60,9 @@ class FrameLimiter {
     return waited_ms;
   }
 
+  // The same high-resolution timed wait for other pacing threads (gpu_system.cpp's vblank thread).
+  static void SleepPrecise(std::chrono::steady_clock::duration d) { SleepFor(d); }
+
  private:
 #ifdef _WIN32
   // to-do list 25 Nov (maintenance): the thread's timer is closed when the thread ends (0.6.9 kept one handle per thread

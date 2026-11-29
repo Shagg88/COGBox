@@ -10,6 +10,7 @@
 #include "xenos/display_size.h"
 
 #include <xenos/dev_tools.h>
+#include <xenos/frame_limiter.h>
 
 #include <rex/cvar.h>
 #include <rex/chrono/clock.h>
@@ -77,6 +78,12 @@ REXCVAR_DEFINE_BOOL(gow2_high_resolution_timer, true, "Gears2",
 REXCVAR_DEFINE_BOOL(gow2_gpu_vsync, true, "Gears2",
                     "Stage 6, --gow2_gpu=ours: vblank at the video mode's refresh rate (as the SDK's --vsync); off: "
                     "1000 Hz, and WAIT_REG_MEM yields instead of sleeping");
+REXCVAR_DEFINE_BOOL(gow2_gpu_vblank_deadline, true, "Gears2",
+                    "0.7.0 (frame pacing; found by Xenia Edge 7b38c4b73 / 19a9d5b27 / aa3339970): the vblank thread "
+                    "sleeps on the high-resolution timer up to each vblank's due time (the last millisecond spun at the "
+                    "video mode's rate) and, more than two periods late, starts again from now instead of firing a "
+                    "burst. false = as before: a flat 1 ms sleep between checks (vblanks up to ~2 ms late, the 1000 Hz "
+                    "mode ~600 Hz on Windows)");
 
 namespace {
 
@@ -673,14 +680,39 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
     const uint64_t freq = rex::chrono::Clock::guest_tick_frequency();
     const uint64_t interval = vsync_ ? std::max<uint64_t>(1, uint64_t(double(freq) / hz)) : std::max<uint64_t>(1, freq / 1000);
     uint64_t last = rex::chrono::Clock::QueryGuestTickCount();
+    if (!REXCVAR_GET(gow2_gpu_vblank_deadline)) {
+      while (vsync_running_) {
+        const uint64_t now = rex::chrono::Clock::QueryGuestTickCount();
+        while (now - last >= interval) {
+          ++counter_;
+          DispatchInterrupt(0, 2);
+          last += interval;
+        }
+        rex::thread::Sleep(std::chrono::milliseconds(1));
+      }
+      return;
+    }
+    // Edge 7b38c4b73 / 19a9d5b27 / aa3339970 (the finding): sleep to the due time, not a flat 1 ms. At the video mode's
+    // rate the timed wait ends 1 ms early and the rest is a yield spin (a high-resolution wait can still end ~0.8 ms
+    // late); at 1000 Hz a period is too short for that and a late wake only shortens the next wait.
+    using host_clock = std::chrono::steady_clock;
+    const auto spin_tail = vsync_ ? std::chrono::microseconds(1000) : std::chrono::microseconds(0);
     while (vsync_running_) {
       const uint64_t now = rex::chrono::Clock::QueryGuestTickCount();
-      while (now - last >= interval) {
+      const uint64_t elapsed = now - last;
+      if (elapsed >= interval) {
+        last = elapsed > 2 * interval ? now : last + interval;  // a stall: one vblank now, then the rhythm from here
         ++counter_;
         DispatchInterrupt(0, 2);
-        last += interval;
+        continue;
       }
-      rex::thread::Sleep(std::chrono::milliseconds(1));
+      // guest ticks left -> host time (the guest clock runs guest_time_scalar times as fast as the host's)
+      const double scalar = std::max(1e-3, rex::chrono::Clock::guest_time_scalar());
+      const auto left = std::chrono::duration_cast<host_clock::duration>(
+          std::chrono::duration<double>(double(interval - elapsed) / (double(freq) * scalar)));
+      const auto due = host_clock::now() + left;
+      if (left > spin_tail) xenos::FrameLimiter::SleepPrecise(left - spin_tail);
+      while (vsync_ && vsync_running_ && host_clock::now() < due) std::this_thread::yield();
     }
   }
 
