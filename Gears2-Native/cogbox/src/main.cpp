@@ -293,7 +293,7 @@ static void answered(App &a)
     else if (m.tag == "replace" && m.answer == 0) install_confirmed(a);
     else if (m.tag == "dlsscustom" && m.answer == 0) dlss_custom_answer(a, m.game, m.data);   // 0.4.9
     else if (m.tag == "autoset" && m.answer == 0) auto_settings_apply(a, m.game);   // Shagg 29 Oct
-    else if (m.tag == "protonrec" || m.tag == "protonfound") linux_answer(a, m);   // proton049
+    else if (m.tag == "protonfound") linux_answer(a, m);   // proton049
     else if (m.tag == "tumismatch" && m.answer == 0) { a.tuMismatchOk[m.game] = true; play_start(a, m.game); }
     else if (m.tag == "coldprep") {   // 0.6.5: the cold-start question (play.cpp); closing it starts nothing
         if (m.answer == 0) { a.prepThenPlay[m.game] = true; play_start(a, m.game, true); }
@@ -971,7 +971,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         for (int g = 0; g < G_COUNT; g++) anyReady |= a.st[g].ready == R_READY;
         // 0.4.6 (Shagg 4 Nov): no "Welcome!" toast over the first-start dialogs - the empty library screen says it
         (void)had; (void)anyReady;
-        linux_start(a, had);   // proton049: Proton / Steam Deck first start (never over the player's own settings)
     }
     a.front = std::max(0, std::min(G_ALL - 1, a.ini.geti("Front", "Box", 0)));
     // the first game the player has, if the remembered one isn't ready

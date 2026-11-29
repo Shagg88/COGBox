@@ -90,6 +90,8 @@ New in 0.7.0
 - No more white or grey textures after a load (#481). New shader recipes for every game (fewer stutters on a first play).
 - DLSS and FSR draw at a true lower resolution at every output. Sharpening (AMD CAS) at any resolution (#496, #498).
 - 800p (Steam Deck) render resolution: the whole 1280 x 800 screen in its 16:10 shape.
+- Steam Deck: COGBox no longer changes settings by itself on its first start; the recommended settings are listed in
+  this README (Linux and Steam Deck section).
 - Judgment with DLSS no longer freezes for about 5 seconds at the first menu.
 - Dynamic shadows on / off (Gears 2, Gears 3, Judgment). Camera shake (walking) option (#474, #487).
 - Button prompts follow your controller's layout (#500); "Original" prompt style (#492); Steam Deck pictures (#464, #482).
@@ -576,6 +578,17 @@ the Steam Deck); if DirectX 12 can't start, COGBox switches that game to Vulkan 
 by itself. Choose either with "Graphics API on Proton / Wine" on the Graphics tab. Steam Input should present the controller as a standard gamepad (not
 yet confirmed on a Steam Deck - reports welcome). Problem reports from Linux
 help a lot: "Make a problem report" saves them in COGBox's reports folder (and opens it).
+
+Recommended settings for Steam Deck (0.7.0: COGBox no longer sets them by itself - set them once):
+- Graphics API on Proton / Wine: Automatic (DirectX 12).
+- Display mode: Borderless fullscreen.
+- Render resolution: 800p (Steam Deck), Aspect ratio Auto (the whole 1280 x 800 screen in 16:10).
+- Anti-aliasing: SMAA (or FSR). Frame generation: Off.
+- Shadow detail: Performance (Gears 2, Gears 3, Judgment).
+- Frame rate limit: 60, or 40 with the screen's refresh rate at 40 Hz in Steam's Performance menu
+  (leave Steam's own frame limiter off).
+- Button prompt style: Steam Deck / Steam Controller. Keyboard and mouse (Gears layout): Off.
+- For longer battery life: 720p instead of 800p, 40 fps, Dynamic shadows off.
 
 One Steam entry per game (Windows or Linux): add CogBox.exe again for each game and set its
 Launch Options to --play gears1, --play gears2, --play gears3 or --play judgment - COGBox then

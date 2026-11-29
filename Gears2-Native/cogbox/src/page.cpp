@@ -1922,15 +1922,12 @@ static void about_tab(App &a, int g)
     if (small_button("Discord community")) shell_open("https://discord.gg/Y6qGbzBKQZ");
     ui_tip("The COGBox Discord: people to play with, help and news. Opens in your web browser.");
 
-    // ---- proton049: LINUX / STEAM DECK - what COGBox found, and the recommended settings
+    // ---- proton049: LINUX / STEAM DECK - what COGBox found
     if (a.wine) {
         ui_section(a.proton.steamDeck ? "STEAM DECK" : a.mac ? "MAC (CROSSOVER)" : "LINUX");   // 0.6.2 review: not "LINUX" on a Mac
         lamp_line(a.proton.proton || a.mac ? 1 : 2, std::string(tr("Running through")) + " " + proton::summary(a.proton),
                   a.proton.proton || a.mac ? "" : "plain Wine: COGBox is tested with Steam's Proton (see the README's Linux and Steam Deck section)");
-        if (!a.mac) {
-            if (small_button("Use recommended Steam Deck / Proton settings")) linux_recommended_ask(a, g);
-            ui_tip("Vulkan, FSR and no frame generation; on a Steam Deck also borderless on its 1280x800 screen, 60 fps, Steam Deck button prompts and the controller. You see the list before anything changes.");
-        }
+        // 0.7.0 (Shagg): the "Use recommended Steam Deck / Proton settings" button is gone - the README lists them
     }
 
     // ---- YOUR COPY: game files, title update, port (the folders are in the tooltips)

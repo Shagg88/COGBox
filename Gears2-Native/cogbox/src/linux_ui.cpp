@@ -1,7 +1,7 @@
 // COGBox - Linux and Steam Deck through Proton / Wine, the launcher's side (proton049, 0.4.9): the recommended settings
 // (first start, or the About tab's button), and adding a copy without drag and drop (the Steam Deck's Game Mode has no
 // file manager to drag from): a folder picker, a pasted Linux path, and a search of the usual Linux folders through
-// Wine's Z: drive. Detection and path conversion are in proton.cpp. 0.6.1: the add buttons (linux_copy_buttons) are for
+// Wine's Z: drive. Detection and path conversion are in proton.cpp. (The recommended settings went in 0.7.0: README.) 0.6.1: the add buttons (linux_copy_buttons) are for
 // every player now; the rest still runs only under Proton / Wine.
 #include "app.h"
 #include "i18n.h"
@@ -24,62 +24,8 @@ void open_folder(App &a, const std::string &dir)
     if (a.wine) set_message(a, "Folder: " + shown_path(a, dir), false);
 }
 
-// ---- the recommended settings -----------------------------------------------------------------------------------------
-static std::string value_text(const gs::Option &o, double v)
-{
-    if (o.kind == gs::Kind::Choice) {
-        const int k = (int)v;
-        return k >= 0 && k < (int)o.choices.size() ? o.choices[(size_t)k] : std::to_string(k);
-    }
-    if (o.kind == gs::Kind::Bool) return v != 0 ? "on" : "off";
-    char b[32];
-    snprintf(b, sizeof b, "%g", v);
-    return b;
-}
-
-static std::string recommended_text(App &a, int g)
-{
-    std::string t = std::string(tr(a.proton.steamDeck ? "These settings work best on the Steam Deck:" : "These settings work best under Proton / Wine:")) + "\n\n";
-    for (const auto &kv : gs::proton_recommended((gs::Game)g, a.env[g])) {
-        const gs::Option *o = gs::find_option((gs::Game)g, kv.first);
-        if (!o || kv.first == "WineApi" || kv.first == "SceneMode") continue;   // (the details behind Vulkan / FSR)
-        t += std::string(tr(o->label)) + ": " + tr(value_text(*o, kv.second)) + "\n";
-    }
-    if (a.proton.steamDeck) t += "\n" + std::string(tr("For 40 fps: set the frame rate limit to 40 and the screen's refresh rate to 40 Hz in Steam's Performance menu."));
-    t += "\n\n" + std::string(tr("For every game. Nothing else is changed. Apply?"));
-    return t;
-}
-
-static void recommended_apply(App &a)
-{
-    for (int g = 0; g < G_COUNT; g++) {
-        for (const auto &kv : gs::proton_recommended((gs::Game)g, a.env[g]))
-            if (gs::find_option((gs::Game)g, kv.first)) gs::set_value((gs::Game)g, a.cur[g], kv.first, kv.second);
-        a.dirty[g] = true;
-    }
-    settings_save(a);
-}
-
-void linux_recommended_ask(App &a, int g)
-{
-    ask(a, "protonrec", g, a.proton.steamDeck ? "Recommended Steam Deck settings" : "Recommended Proton settings", recommended_text(a, g), { "Apply", "Cancel" });
-}
-
-void linux_start(App &a, bool hadSettings)
-{
-    if (!a.wine || a.mac) return;
-    if (!a.proton.proton && !a.proton.steamDeck) return;   // plain Wine on a desktop: left as it is
-    if (a.ini.geti("Linux", "RecommendedDone", 0)) return;
-    a.ini.seti("Linux", "RecommendedDone", 1);
-    a.ini.save();
-    if (hadSettings) {   // the player's own settings (from Windows, or an earlier COGBox): never changed silently
-        set_message(a, "Running under Proton. Recommended settings: About tab, \"Use recommended Steam Deck / Proton settings\".", false);
-        return;
-    }
-    recommended_apply(a);
-    set_message(a, a.proton.steamDeck ? "First start on the Steam Deck: the recommended settings are on. Change any of them as you like."
-                                      : "First start under Proton: the recommended settings are on. Change any of them as you like.", false);
-}
+// ---- the recommended settings: removed in 0.7.0 (Shagg 29 Nov: "Let's remove the preset and just put in the next release
+// notes recommended settings for Steam Deck, and in the readme as well") - README "Recommended settings for Steam Deck".
 
 // ---- adding a copy without drag and drop ------------------------------------------------------------------------------
 static std::atomic<int> g_scan{0};   // 0 idle, 1 searching, 2 done
@@ -137,10 +83,7 @@ static void add_path(App &a, const std::string &winPath)
 
 void linux_answer(App &a, const Modal &m)
 {
-    if (m.tag == "protonrec" && m.answer == 0) {
-        recommended_apply(a);
-        set_message(a, "Recommended settings applied to every game. Change any of them as you like.", false);
-    } else if (m.tag == "protonfound" && m.answer == 0) {
+    if (m.tag == "protonfound" && m.answer == 0) {
         std::vector<std::string> paths;
         size_t at = 0, nl;
         while ((nl = m.data.find('\n', at)) != std::string::npos) { paths.push_back(m.data.substr(at, nl - at)); at = nl + 1; }

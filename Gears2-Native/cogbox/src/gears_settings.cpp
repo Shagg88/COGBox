@@ -1646,33 +1646,6 @@ Availability wine_choice_available(const Option& o, int index, const Environment
     return a;
 }
 
-std::vector<std::pair<std::string, double>> proton_recommended(Game g, const Environment& env) {
-    std::vector<std::pair<std::string, double>> v;
-    if (!env.wine) return v;
-    (void)g;
-    // 0.6.8 (GitHub #443, Shagg 24 Nov): Automatic = DirectX 12 through vkd3d-proton (smoother on the Deck, every fix first);
-    // the launcher moves a game to Vulkan by itself if DirectX 12 can't start there (play.cpp autoWineDx)
-    v.push_back({ "Api", 0 });
-    v.push_back({ "WineApi", 0 });
-    if (fsr_vulkan(env)) { v.push_back({ "AAMode", 2 }); v.push_back({ "FsrVulkan", 1 }); }
-    else v.push_back({ "AAMode", 1 });   // FSR on Vulkan needs a newer build: SMAA, as the launcher would use anyway
-    v.push_back({ "SceneMode", 0 });
-    v.push_back({ "FrameGen", 0 });
-    if (env.steam_deck) {
-        v.push_back({ "Fullscreen", 1 });   // borderless: the Deck's own 1280x800 screen
-        // 0.7.0 (Shagg 29 Nov: "get it up to date with 0.7.0"): the Deck's own 800 lines (true 1280x800, the 16:10 picture
-        // from Aspect ratio Auto) instead of 720p stretched; about a quarter more GPU work, which Shadow detail
-        // Performance (fewer, smaller shadow maps) wins back in shadow-heavy scenes
-        v.push_back({ "Resolution", 8 });   // 800p (Steam Deck)
-        v.push_back({ "AspectRatio", 0 });  // Auto = 16:10 on the Deck's screen
-        v.push_back({ "ShadowDetail", 2 }); // Performance (Gears 2 / 3 / Judgment; Gears 1 has no shadow-size setting)
-        v.push_back({ "FrameCap", 3 });     // 60 (40 with a 40 Hz screen: the row's tooltip)
-        v.push_back({ "PromptStyle", 4 });  // Steam Deck buttons
-        v.push_back({ "Mnk", 0 });          // the controller, not keyboard and mouse
-    }
-    return v;
-}
-
 Version effective_version(Game g, const Settings& s, const Environment& env) {   // PS1 459
     if (g == Game::Judgment || g == Game::Gears1) return Version::TitleUpdate;   // one build (disc + its title update)
     if (!env.update_ready) return Version::Disc;

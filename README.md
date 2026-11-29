@@ -136,13 +136,31 @@ settings are kept.
 1. Unpack the COGBox `.7z` into your home folder (on a Steam Deck, in Desktop Mode).
 2. In Steam: **Games > Add a Non-Steam Game**, set the file type to **All Files**, and pick `CogBox.exe`.
 3. In its **Properties > Compatibility**, force **Proton Experimental** (or a recent Proton such as 11.0, or GE-Proton).
-4. Start COGBox. On its first start under Proton it applies recommended settings (60 fps on the Steam Deck); if you
-   brought settings from Windows, it offers them on the About tab instead. It greys out what can't work under Proton,
-   with the reason.
+4. Start COGBox. It greys out what can't work under Proton, with the reason. On a Steam Deck, see
+   **Recommended settings for Steam Deck** below.
    **Renderer:** since 0.6.8 the games run **DirectX 12** under Proton by default (through vkd3d-proton - smoother on
    the Steam Deck, and it gets every fix first). If DirectX 12 can't start on your PC, COGBox switches that game to
    Vulkan and starts it again by itself. You can choose either under **Graphics > Graphics API on Proton / Wine**.
 5. Add your games with **Look for my games** or **Choose a folder...** (your Linux files are under `Z:`).
+
+### Recommended settings for Steam Deck
+
+COGBox no longer changes settings by itself on a Steam Deck (0.7.0). These are the settings we recommend; set them once
+on the Graphics and Display tabs (they are kept for every game):
+
+| Setting | Recommended | Why |
+|---|---|---|
+| Graphics API on Proton / Wine | Automatic (DirectX 12) | smoother on the Deck; COGBox moves a game to Vulkan by itself if DirectX 12 can't start |
+| Display mode | Borderless fullscreen | the Deck's own 1280x800 screen |
+| Render resolution | 800p (Steam Deck) | the whole 1280x800 screen in its 16:10 shape (Aspect ratio: Auto) |
+| Anti-aliasing | SMAA (or FSR) | |
+| Frame generation | Off | |
+| Shadow detail | Performance | wins back the extra work of 800p in busy scenes (Gears 2, Gears 3, Judgment) |
+| Frame rate limit | 60 (or 40) | for 40: also set the screen's refresh rate to 40 Hz in Steam's Performance menu, and leave Steam's own frame limiter off |
+| Button prompt style | Steam Deck / Steam Controller | |
+| Keyboard and mouse (Gears layout) | Off | play with the Deck's controls |
+
+For longer battery life: 720p instead of 800p, 40 fps, and Dynamic shadows off.
 
 The first minutes of each game can stutter while shaders are built; **Prepare all shaders now** on the Graphics tab
 does it in one go.

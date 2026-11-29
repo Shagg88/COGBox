@@ -84,9 +84,11 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   system-only notifications reach only system listeners; a host error while checking a mod file no longer ends the game;
   the host's window on guest physical memory stays writable when the game protects an alias page
   (`--cogbox_raw_physical_writable=false` = as before).
-- **Recommended Steam Deck settings brought up to date**: 800p (the Deck's own 1280x800, with the 16:10 picture) and
-  Shadow detail Performance, on top of DirectX 12, borderless, 60 fps, Deck button prompts and the controller. Applied on a
-  first start on the Deck, or with the About tab's button.
+- **Recommended settings for Steam Deck** (now in the README, no longer applied by COGBox): Graphics API Automatic
+  (DirectX 12), Borderless fullscreen, 800p with Aspect ratio Auto, SMAA (or FSR), frame generation off, Shadow detail
+  Performance, 60 fps (or 40 with the screen at 40 Hz in Steam's Performance menu), Steam Deck button prompts, Keyboard
+  and mouse (Gears layout) off. For longer battery life: 720p, 40 fps, Dynamic shadows off. The launcher's first-start Steam Deck / Proton
+  settings and the About tab's "Use recommended Steam Deck / Proton settings" button are gone.
 - **Character detail (LOD) is back, one step only** (Gears 2, Gears 3, Judgment; experimental, off by default, GitHub
   #113): "Higher (one step)" keeps characters' detailed models one step further away. 0.5's "Highest" (three steps)
   halved Gears 3's frame rate and stays gone.

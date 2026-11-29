@@ -247,7 +247,6 @@ std::string wine_note(const Option& o, const Environment& env);
 // proton049: the recommended Steam Deck / Proton settings for a game, as (option id, value) - empty on Windows. Vulkan,
 // FSR (with "FSR on Vulkan" when this build has it, else SMAA), frame generation off; on a Steam Deck also borderless,
 // 1x render resolution (the Deck's 1280x800 screen), a 60 fps limit, Steam Deck button prompts and no keyboard / mouse.
-std::vector<std::pair<std::string, double>> proton_recommended(Game g, const Environment& env);
 // The tooltip to show: the reason in front of the description (PS1 412-416, 476-477), the GPU line for AA (PS1 345).
 std::string tooltip_for(const Option& o, Game g, const Availability& a, const Environment& env);
 

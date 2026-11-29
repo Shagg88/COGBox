@@ -275,22 +275,6 @@ int main()
         CHECK(gs::wine_note(*aa, nv).find("PROTON_ENABLE_NVAPI=1 %command%") != std::string::npos);
         CHECK(!gs::wine_note(*gs::find_option(gs::Game::Gears2, "FrameCap"), deck).empty() && gs::wine_note(*gs::find_option(gs::Game::Gears2, "FrameCap"), nv).empty());
 
-        CHECK(gs::proton_recommended(gs::Game::Gears2, win).empty());
-        for (int g = 0; g < gs::kGameCount; g++) {
-            const auto r = gs::proton_recommended((gs::Game)g, deck);
-            std::map<std::string, double> m(r.begin(), r.end());
-            CHECK(m["Api"] == 0 && m["WineApi"] == 0 && m["Fullscreen"] == 1 && m["FrameCap"] == 3 && m["PromptStyle"] == 4 && m.count("Mnk") && m["Mnk"] == 0);
-            CHECK(m["AAMode"] == 1);   // no FSR-on-Vulkan files in this environment -> SMAA
-            CHECK(m["Resolution"] == 8 && m["AspectRatio"] == 0 && m["ShadowDetail"] == 2);   // 0.7.0: 800p, 16:10, Performance shadows
-            for (const auto &kv : r) {
-                const gs::Option *o = gs::find_option((gs::Game)g, kv.first);
-                CHECK(o != nullptr);   // every id is a real option in every game
-                if (o && o->kind == gs::Kind::Choice) CHECK(kv.second >= 0 && kv.second < (double)o->choices.size());
-            }
-            const auto rn = gs::proton_recommended((gs::Game)g, nv);   // a Linux PC: no Deck display / controls changes
-            std::map<std::string, double> mn(rn.begin(), rn.end());
-            CHECK(mn.count("Api") && !mn.count("Fullscreen") && !mn.count("PromptStyle") && !mn.count("FrameCap"));
-        }
         // the choices' texts the code relies on
         const gs::Option *ps = gs::find_option(gs::Game::Gears2, "PromptStyle");
         const gs::Option *cap = gs::find_option(gs::Game::Gears2, "FrameCap");
