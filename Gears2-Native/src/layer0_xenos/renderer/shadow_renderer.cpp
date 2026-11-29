@@ -6841,7 +6841,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     backend_->SetScissor({int32_t(ps.scissor.x), int32_t(ps.scissor.y), int32_t(ps.scissor.x + ps.scissor.width),
                           int32_t(ps.scissor.y + ps.scissor.height)});
     draw_again();
-    backend_->SetBlendConstant(ps.blend.constant);  // the game's, as its draw left it
+    float blend_constant[4];
+    rr::HostBlendConstant(ps.blend, blend_constant);
+    backend_->SetBlendConstant(blend_constant);  // the game's, as its draw left it
     ++om_drawn_;
   }
   // Whether an entry moved by itself: its last-frame matrix against the camera's reprojection c (this frame's clip ->
@@ -10884,6 +10886,17 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: raw-Z clip census: draw with clipping on and a {} position (frame {} draw {} vs {:016X} "
                   "ps {:016X}; {} so far)", v.z_divided_by_w ? "Z/W" : "1/W", frame_ + 1, draw_index_, vs_hash, ps_hash,
                   raw_z_clip_draws_);
+    // 0.7.0 census (found by Xenia Canary f13ee6ec3 / cba315cf3): user clip planes (PA_CL_CLIP_CNTL.ucp_ena_0-5) and
+    // alpha to coverage (RB_COLORCONTROL.alpha_to_mask_enable) are not done by our renderer. Logged, not changed: the
+    // clip distances / host alpha-to-coverage get built only if a game draws with them.
+    if (const uint32_t ucp = r[rr::reg::PA_CL_CLIP_CNTL] & 0x3Fu; ucp && !v.clip_disabled && ++user_clip_draws_ <= 4)
+      REXLOG_INFO("gow2_renderer: user clip plane census: draw with planes 0x{:02X} enabled, not applied (frame {} draw "
+                  "{} vs {:016X} ps {:016X}; {} so far)", ucp, frame_ + 1, draw_index_, vs_hash, ps_hash,
+                  user_clip_draws_);
+    if (ps.alpha_test.alpha_to_mask_enable && ++alpha_to_mask_draws_ <= 4)
+      REXLOG_INFO("gow2_renderer: alpha-to-coverage census: draw with alpha to mask on, drawn without it (frame {} "
+                  "draw {} vs {:016X} ps {:016X}; {} so far)", frame_ + 1, draw_index_, vs_hash, ps_hash,
+                  alpha_to_mask_draws_);
     SystemConstants sc{};
     sc.sys0[0] = (v.w_not_reciprocal ? 1u : 0u) | (v.xy_divided_by_w ? 2u : 0u) | (v.z_divided_by_w ? 4u : 0u) |
                  (ps.raster.primitive_polygonal ? 8u : 0u) |
@@ -11085,7 +11098,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     textures_part.Switch(kPartRecord);
     backend_->SetPipeline(pipeline);
     backend_->SetStencilRef(ds.single_ref);
-    if (draw_colour) backend_->SetBlendConstant(ps.blend.constant);
+    if (draw_colour) {
+      float blend_constant[4];
+      rr::HostBlendConstant(ps.blend, blend_constant);  // 0.7.0 (Canary 4cc584f47): constant-alpha colour factors
+      backend_->SetBlendConstant(blend_constant);
+    }
     XENOS_SITE(1);
     // depth: the depth target to bind (null: none); repeats of a clear onto aliases pass their own target.
     auto issue = [&](rr::RenderTarget* depth, int32_t dy, gpu::TextureHandle hdr_target = 0, gpu::TextureHandle hdr_second = 0,bool original_written=false) {
@@ -15703,6 +15720,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   bool rect_list_depth_clamp_ = true;  // --gow2_renderer_rect_list_depth_clamp (0.7.0)
   bool guard_band_ = true;  // --gow2_renderer_guard_band (0.7.0)
   uint64_t raw_z_clip_draws_ = 0;  // 0.7.0 census
+  uint64_t user_clip_draws_ = 0, alpha_to_mask_draws_ = 0;  // 0.7.0 census (Canary f13ee6ec3 / cba315cf3)
   bool clamp_next_base_ = true;  // --gow2_renderer_clamp_next_base
   int alt_mode_ = 0;           // --gow2_renderer_alt_rule: 0 off, 2 always
   bool alt_active_ = false;

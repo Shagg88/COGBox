@@ -263,6 +263,26 @@ struct BlendState {
   float constant[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // RB_BLEND_RED, GREEN, BLUE, ALPHA
 };
 
+// 0.7.0 (found by Xenia Canary 4cc584f47): the host has one four-component blend constant, and our colour factors
+// AlphaFactor / InvAlphaFactor go to it as the constant COLOUR (shadow_renderer HostBlend). So a draw blending its
+// colour by "constant alpha" was weighted by RB_BLEND_RED / GREEN / BLUE instead. The value for the host: when the
+// colour factors of the targets that blend RGB use the constant alpha and none uses the constant colour, RGB = the
+// guest's alpha. A draw using both keeps the constant colour (one constant cannot hold both). Alpha factors read .a,
+// which never changes.
+inline void HostBlendConstant(const BlendState& b, float out[4]) {
+  bool uses_alpha = false, uses_colour = false;
+  for (const RenderTargetBlend& rt : b.rt) {
+    if (!rt.blend_enable || !(rt.write_mask & 0x7)) continue;
+    for (BlendFactor f : {rt.src_color, rt.dst_color}) {
+      uses_alpha |= f == BlendFactor::AlphaFactor || f == BlendFactor::InvAlphaFactor;
+      uses_colour |= f == BlendFactor::BlendFactor || f == BlendFactor::InvBlendFactor;
+    }
+  }
+  const bool replicate = uses_alpha && !uses_colour;
+  for (uint32_t i = 0; i < 3; ++i) out[i] = replicate ? b.constant[3] : b.constant[i];
+  out[3] = b.constant[3];
+}
+
 // The host has no alpha test: pass func + ref to the pixel shader as system constants (Canary
 // kSysFlag_AlphaPassIfLess_Shift = func bits, alpha_test_reference = ref).
 struct AlphaTestState {

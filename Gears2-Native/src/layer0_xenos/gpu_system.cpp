@@ -75,6 +75,11 @@ REXCVAR_DEFINE_BOOL(gow2_high_resolution_timer, true, "Gears2",
                     "Patch 0087 (frame pacing; Canary main_win.cc win32_high_resolution_timer, on by default there): ask "
                     "Windows for its finest timer resolution (about 0.5 ms instead of 15.6 ms) at start, so short sleeps "
                     "- the game's frame-rate limiter, our 1 ms GPU-wait sleeps - end on time. false = Windows' default");
+REXCVAR_DEFINE_BOOL(gow2_gpu_register_reset_defaults, true, "Gears2",
+                    "0.7.0 (found by Xenia Canary e20f26963): --gow2_gpu=ours starts the GPU registers that are not "
+                    "zero on a powered-up console (scissor 8192 x 8192, index limits 0xFFFF, guard band 2.0 / 1.0, all "
+                    "samples, back stencil masks ...) at those values, for a title that uses one before writing it. "
+                    "false = every register starts at 0, as before");
 REXCVAR_DEFINE_BOOL(gow2_gpu_vsync, true, "Gears2",
                     "Stage 6, --gow2_gpu=ours: vblank at the video mode's refresh rate (as the SDK's --vsync); off: "
                     "1000 Hz, and WAIT_REG_MEM yields instead of sleeping");
@@ -472,6 +477,7 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
     memory_ = function_dispatcher->memory();
     if (!CreateProvider()) return X_STATUS_UNSUCCESSFUL;
     vsync_ = REXCVAR_GET(gow2_gpu_vsync);
+    if (REXCVAR_GET(gow2_gpu_register_reset_defaults)) SeedResetDefaults();  // before the ring worker reads any
     // The services our PM4 processor (Pm4Execute) uses - what SDK patches 21-23 gave it.
     services_.write_register = [this](uint32_t i, uint32_t v) { WriteRegister(i, v); };
     services_.read_register = [this](uint32_t i) { return ReadRegisterValue(i); };
@@ -534,6 +540,40 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
 
  private:
   RegisterFile& Regs() { return *reinterpret_cast<RegisterFile*>(regs_storage_); }
+  // 0.7.0 (found by Xenia Canary e20f26963): the console's GPU does not power up with every register at zero. A
+  // register the title reads (or a draw uses) before the title writes it should hold the power-up value, not 0. Only
+  // registers still at 0 are set, so nothing the title has already written is touched. The tessellation levels are
+  // left alone: our tessellation adds 1 to the register itself.
+  void SeedResetDefaults() {
+    struct Seed {
+      uint32_t index, value;
+    };
+    static constexpr Seed kSeeds[] = {
+        {0x200F, 0x20002000u},  // PA_SC_SCREEN_SCISSOR_BR: 8192 x 8192
+        {0x2100, 0x0000FFFFu},  // VGT_MAX_VTX_INDX
+        {0x2103, 0x0000FFFFu},  // VGT_MULTI_PRIM_IB_RESET_INDX
+        {0x210C, 0x00FFFF00u},  // RB_STENCILREFMASK_BF: both masks all ones, reference 0
+        {0x2280, 0x00080008u},  // PA_SU_POINT_SIZE
+        {0x2281, 0x04000010u},  // PA_SU_POINT_MINMAX
+        {0x2282, 0x00000008u},  // PA_SU_LINE_CNTL
+        {0x2288, 0x0000000Eu},  // VGT_HOS_REUSE_DEPTH
+        {0x2300, 0x00000400u},  // PA_SC_LINE_CNTL
+        {0x2303, 0x40000000u},  // PA_CL_GB_VERT_CLIP_ADJ = 2.0
+        {0x2304, 0x3F800000u},  // PA_CL_GB_VERT_DISC_ADJ = 1.0
+        {0x2305, 0x40000000u},  // PA_CL_GB_HORZ_CLIP_ADJ = 2.0
+        {0x2306, 0x3F800000u},  // PA_CL_GB_HORZ_DISC_ADJ = 1.0
+        {0x2312, 0x0000FFFFu},  // PA_SC_AA_MASK: every sample
+        {0x2316, 0x0000000Eu},  // VGT_VERTEX_REUSE_BLOCK_CNTL
+        {0x2317, 0x00000010u},  // VGT_OUT_DEALLOC_CNTL
+    };
+    uint32_t seeded = 0;
+    for (const Seed& s : kSeeds) {
+      if (s.index >= RegisterFile::kRegisterCount || Regs().values[s.index]) continue;
+      Regs().values[s.index] = s.value;
+      ++seeded;
+    }
+    REXLOG_INFO("gow2_gpu: {} GPU registers set to their power-up values", seeded);
+  }
 
   void Shutdown() override {
     worker_running_ = false;

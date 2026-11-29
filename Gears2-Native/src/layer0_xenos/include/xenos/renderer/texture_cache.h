@@ -68,6 +68,9 @@ struct TextureCacheStats {
   // Patch 0087: loads whose packed mip tail (level 0 packed, mip address 0) was read from the base address (Canary
   // 344fca7), and loads whose fetch constant has a per-axis gradient exponent bias (dword 4 bits 22-31; not applied).
   uint64_t packed_tail_at_base = 0, grad_exp_bias_loads = 0;
+  // 0.7.0 (Canary ec5e0f40e): 2D fetches of a header with no address whose swizzle is only constant 0s / 1s, bound
+  // to the 1x1 constant texture with that swizzle (they used to read the white stand-in).
+  uint64_t constant_header_binds = 0;
   uint64_t gpu_volume_loads = 0;  // patch 0026  // loads done by the GPU untile (guest bytes copied to the GPU)
   uint64_t host_bytes = 0;                      // all live host textures
   // upl-n108: re-checks whose written pages all hashed the same as before (no reload), pages hashed for them, and
@@ -261,6 +264,11 @@ class TextureCache {
   static uint64_t OverlayGeneration() { return ::xenos::renderer::OverlayGeneration(); }
 
  private:
+  // 0.7.0 (Canary ec5e0f40e): a 1x1 white RGBA8 texture, made on first use, viewed through the swizzle of a header
+  // that has no data and asks only for constant components.
+  gpu::TextureHandle ConstantTexture();
+  gpu::TextureHandle constant_texture_ = 0;
+  bool constant_texture_failed_ = false;
   struct OverlayVariant {
     gpu::TextureHandle texture = 0;
     uint32_t ov_scale = 1;

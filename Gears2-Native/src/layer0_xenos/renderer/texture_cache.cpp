@@ -724,6 +724,31 @@ void TextureCache::ResetCounters() {
   stats_.scaled_bytes = scaled_bytes;
 }
 
+// Each 3-bit component selector of the fetch constant's swizzle is 4 (constant 0) or 5 (constant 1).
+static bool ConstantSwizzleOnly(uint32_t swz) {
+  for (uint32_t i = 0; i < 4; ++i) {
+    const uint32_t s = (swz >> (3 * i)) & 7u;
+    if (s != 4 && s != 5) return false;
+  }
+  return true;
+}
+
+gpu::TextureHandle TextureCache::ConstantTexture() {
+  if (constant_texture_ || constant_texture_failed_) return constant_texture_;
+  gpu::TextureDesc td;
+  td.format = gpu::Format::kR8G8B8A8Unorm;
+  td.usage = gpu::kUsageSampled;
+  td.debug_name = "gow2 constant-swizzle texture";
+  constant_texture_ = backend_.CreateTexture(td);
+  if (!constant_texture_) {
+    constant_texture_failed_ = true;  // stand-ins as before
+    return 0;
+  }
+  const uint32_t white = 0xFFFFFFFFu;
+  backend_.UploadTexture(constant_texture_, 0, 0, &white, 4, 1, 1);
+  return constant_texture_;
+}
+
 void TextureCache::StandIn(const std::string& why) {
   ++stats_.stand_ins;
   ++stats_.stand_in_reasons[why];
@@ -943,6 +968,21 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
         StandIn("fetch constant is not a texture");
         ++stand_ins;
         continue;
+      }
+      // 0.7.0 (found by Xenia Canary ec5e0f40e): a header with neither a base nor a mip address, whose four
+      // components are all the constants 0 / 1, is still a texture to the console - the fetch returns those constants
+      // (a title can bind one as a dummy plane). Our stand-in is white whatever the swizzle, so a 2D fetch of such a
+      // header gets the 1x1 constant texture viewed through that swizzle instead. Cube / 3D fetches: stand-in as
+      // before.
+      if (kind == 0 && Bits(tf[1], 12, 20) == 0 && Bits(tf[5], 12, 20) == 0 && ConstantSwizzleOnly(swz)) {
+        if (const gpu::TextureHandle ct = ConstantTexture()) {
+          v.texture = ct;
+          for (uint32_t i = 0; i < 4; ++i) v.components[i] = comp[i];
+          v.signed_view = false;
+          ++stats_.bound;
+          ++stats_.constant_header_binds;
+          continue;
+        }
       }
       // Stage 7: a 2D texture our scaled resolves hold is taken at the resolution scale.
       if (kind == 0 && scale_ > 1 && scaled_lookup_ && scaled_load_) {
