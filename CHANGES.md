@@ -44,6 +44,13 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   - **Off by default after the cold A/B (b2400j)**: vertex-shader round-toward-zero
     (`--gow2_renderer_vs_round_toward_zero`; our version doubled shader size and slowed pipeline creation, being redone
     the way Edge does it) and the vertex-shader interpreter (`--gow2_renderer_vs_interpreter`).
+- **Alt+Tab no longer freezes the picture** (#509, all four games, Vulkan): after Alt+Tab out of exclusive full screen the
+  Vulkan swap chain went out of date while the window was minimized, and nothing reconnected it when the window came back
+  (the game kept running behind a frozen picture). The window coming back, regaining focus or being redrawn now reconnects
+  it (SDK patch 139, runtime 081). The log's present line now counts frames that reached the screen and dropped ones.
+- **Game events keep their own signal state** (SDK patch 138, runtime 081): setting or resetting an event no longer asks
+  Windows for its previous state first - one system call less each time, which the games do many times a frame (Xenia
+  Edge's way; most noticeable under Proton). `--cogbox_event_state_shadow=false` restores 0.7.0's way.
 - **Idle work-queue thread** (Gears 2, Gears 3, Judgment): sleeps 1 ms when its queue is empty instead of yielding in a loop
   that kept a CPU core busy.
 - **Real occlusion (strict queries) under Wine / Proton**, the same queries as on Windows, with answers polled every

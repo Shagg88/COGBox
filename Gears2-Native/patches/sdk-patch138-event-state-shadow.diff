@@ -38,7 +38,7 @@ index e81df523..cfb69ea6 100644
  
  }  // namespace rex::system
 diff --git a/src/system/xevent.cpp b/src/system/xevent.cpp
-index 66ea707f..e0417c1a 100644
+index 66ea707f..d98025ba 100644
 --- a/src/system/xevent.cpp
 +++ b/src/system/xevent.cpp
 @@ -11,8 +11,16 @@
@@ -49,8 +49,8 @@ index 66ea707f..e0417c1a 100644
  #include <rex/system/xevent.h>
  
 +// COGBox patch 138 (how-audit): the previous state from the shadow state (no host call), or as patch 132 did.
-+REXCVAR_DEFINE_BOOL(cogbox_event_state_shadow, false, "Kernel",
-+                    "COGBox patch 138 (A/B): KeSetEvent / KeResetEvent / NtSetEvent return the previous signal state "
++REXCVAR_DEFINE_BOOL(cogbox_event_state_shadow, true, "Kernel",
++                    "COGBox patch 138 (on by default, runtime 081): KeSetEvent / KeResetEvent / NtSetEvent return the previous signal state "
 +                    "from a state the event keeps (as Xenia Edge does) instead of a zero-timeout wait on the host event "
 +                    "before every Set / Reset (patch 132: one more kernel call each; a wineserver round trip under Wine "
 +                    "without fsync / esync). false = as patch 132");
