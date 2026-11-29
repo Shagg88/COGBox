@@ -1,0 +1,228 @@
+diff --git a/src/kernel/xam/xam_party.cpp b/src/kernel/xam/xam_party.cpp
+index 116d0e23..606884cf 100644
+--- a/src/kernel/xam/xam_party.cpp
++++ b/src/kernel/xam/xam_party.cpp
+@@ -25,11 +25,12 @@ namespace kernel {
+ namespace xam {
+ 
+ u32 XamPartyGetUserList_entry(u32 player_count, mapped_u32 party_list) {
+-  // COGBox patch 132: titles read the user count from the list without checking the result, so it is an empty list
+-  // (an XPARTY_USER_LIST: a count padded to 8 bytes and 32 users of 0x78 bytes), not whatever the buffer held (found
+-  // by Xenia Edge 61dc2608a).
++  // COGBox patch 132: titles read the user count from the list without checking the result, so it reads as an empty
++  // list (found by Xenia Edge 61dc2608a). Patch 137 (review): only the count and its padding (the first 8 bytes) are
++  // cleared - a 0 count means the users are never read, and clearing the whole 32-user list (0xF08 bytes) wrote past
++  // the end of a smaller buffer.
+   if (party_list) {
+-    std::memset(static_cast<rex::be<uint32_t>*>(party_list), 0, 0xF08);
++    std::memset(static_cast<rex::be<uint32_t>*>(party_list), 0, 8);
+   }
+   // 5345085D wants specifically this code to skip loading party data.
+   // This code is not documented in NT_STATUS code list
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+index ce7e4fb6..5c2fab06 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+@@ -286,7 +286,15 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+     bool top_down = !!(alloc_type & X_MEM_TOP_DOWN);
+     heap = REX_KERNEL_MEMORY()->LookupHeapByType(false, page_size);
+     // patch 132 (5fbcaaf4f): a region starts on a 64 KB boundary whatever its page size.
+-    heap->Alloc(adjusted_size, 64 * 1024, allocation_type, protect, top_down, &address);
++    // COGBox patch 137 (review of 134): the region is placed inside the same title window that patch 134 makes
++    // NtAllocateVirtualMemory / NtFreeVirtualMemory accept for a given base. A plain Alloc could hand out the last
++    // 64 KB below 0x30000000 / 0x70000000 (top-down reserves land there first); the title's later commit or free of
++    // that block named a base outside the window and failed, so the block could never be committed or freed.
++    const bool large = page_size != 4 * 1024;
++    const uint32_t window_low = large ? kTitleLargePagesBegin : kTitleSmallPagesBegin;
++    const uint32_t window_past = large ? kTitleLargePagesEnd : kTitleSmallPagesEnd;
++    heap->AllocRange(window_low, window_past - 1, adjusted_size, 64 * 1024, allocation_type, protect, top_down,
++                     &address);
+     if (zero_new_pages && address) {
+       zero_pieces.push_back({address, adjusted_size});
+     }
+@@ -360,6 +368,41 @@ u32 NtProtectVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_siz
+   return X_STATUS_SUCCESS;
+ }
+ 
++// COGBox patch 132 (DECOMMIT; behaviour found by Edge 523c47f8a) and 134 (RELEASE with a size; Canary 38dcf31ff),
++// written as one helper in patch 137: frees the pages whose START lies in [base, base + size) - with size 0, just the
++// page the base rounds up to is checked and nothing is freed. Every such page has to belong to the block that holds
++// the first one (MEMORY_NOT_ALLOCATED when that page is free, UNABLE_TO_FREE_VM when the span runs into another
++// block). On success base / size become the freed span.
++static X_STATUS FreeStartedPages(memory::BaseHeap* heap, bool release, uint32_t* base, uint32_t* size) {
++  const uint32_t shift = rex::log2_floor(heap->page_size());
++  const uint64_t first_page = (uint64_t(*base) + heap->page_size() - 1) >> shift;
++  const uint64_t end_page = *size ? (uint64_t(*base) + *size + heap->page_size() - 1) >> shift : first_page;
++  const uint32_t span_begin = uint32_t(first_page << shift);
++  const uint64_t span_end = end_page << shift;
++
++  memory::HeapAllocationInfo block = {};
++  if (!heap->QueryRegionInfo(span_begin, &block) || !block.state) {
++    return X_STATUS_MEMORY_NOT_ALLOCATED;
++  }
++  const uint32_t block_base = block.allocation_base;
++  const bool one_block = EveryRegionIn(heap, span_begin, span_end, [block_base](const memory::HeapAllocationInfo& r) {
++    return r.state && r.allocation_base == block_base;
++  });
++  if (!one_block) {
++    return X_STATUS_UNABLE_TO_FREE_VM;
++  }
++  const uint32_t span_size = span_end > span_begin ? uint32_t(span_end - span_begin) : 0;
++  if (span_size) {
++    const bool done = release ? heap->ReleasePartOfRegion(span_begin, span_size) : heap->Decommit(span_begin, span_size);
++    if (!done) {
++      return X_STATUS_UNSUCCESSFUL;
++    }
++  }
++  *base = span_begin;
++  *size = span_size;
++  return X_STATUS_SUCCESS;
++}
++
+ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_ptr, u32 free_type,
+                               u32 debug_memory) {
+   uint32_t base_addr_value = *base_addr_ptr;
+@@ -407,33 +450,9 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
+     if (!InTitleVirtualSpace(base_addr_value, region_size_value)) {
+       return X_STATUS_INVALID_PARAMETER;
+     }
+-    // COGBox patch 132 (Edge 523c47f8a) for DECOMMIT, patch 134 also for RELEASE (Canary 38dcf31ff): the pages that
+-    // START inside the range. They must all belong to the one allocation the first of them is in
+-    // (UNABLE_TO_FREE_VM otherwise, MEMORY_NOT_ALLOCATED when that page is free). A RELEASE with a size frees just
+-    // those pages - it freed the whole allocation, whatever the size.
+-    const uint64_t page = heap->page_size();
+-    const uint64_t first = rex::round_up(uint64_t(base_addr_value), page, false);
+-    const uint64_t end =
+-        region_size_value ? rex::round_up(uint64_t(base_addr_value) + region_size_value, page, false) : first;
+-    memory::HeapAllocationInfo head = {};
+-    if (!heap->QueryRegionInfo(uint32_t(first), &head) || !head.state) {
+-      return X_STATUS_MEMORY_NOT_ALLOCATED;
+-    }
+-    const uint32_t owner = head.allocation_base;
+-    if (!EveryRegionIn(heap, uint32_t(first), end, [owner](const memory::HeapAllocationInfo& info) {
+-          return info.state && info.allocation_base == owner;
+-        })) {
+-      return X_STATUS_UNABLE_TO_FREE_VM;
+-    }
+-    base_addr_value = uint32_t(first);
+-    region_size_value = end > first ? uint32_t(end - first) : 0;
+-    bool result = true;
+-    if (region_size_value) {
+-      result = free_type == X_MEM_DECOMMIT ? heap->Decommit(base_addr_value, region_size_value)
+-                                           : heap->ReleasePartOfRegion(base_addr_value, region_size_value);
+-    }
+-    if (!result) {
+-      return X_STATUS_UNSUCCESSFUL;
++    const X_STATUS status = FreeStartedPages(heap, free_type == X_MEM_RELEASE, &base_addr_value, &region_size_value);
++    if (status != X_STATUS_SUCCESS) {
++      return status;
+     }
+   }
+ 
+@@ -887,7 +906,8 @@ u32 NtFreeEncryptedMemory_entry(u32 region_type, u32 base_address) {
+   if (!heap) {
+     return X_STATUS_INVALID_PARAMETER;
+   }
+-  // The page the address rounds up to has to begin an allocation; the address itself has to be that page.
++  // Freed by its exact start only: round the address up to a page, that page must open a block, and an address
++  // that needed rounding is refused as not-at-base.
+   const uint64_t page = rex::round_up(uint64_t(uint32_t(base_address)), uint64_t(heap->page_size()), false);
+   memory::HeapAllocationInfo info = {};
+   if (page > 0xFFFFFFFFull || !range.Holds(uint32_t(page)) || !heap->QueryRegionInfo(uint32_t(page), &info) ||
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+index 4213e96c..800fd803 100644
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -1820,67 +1820,49 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
+ 
+ // COGBox patch 134: NtFreeVirtualMemory(MEM_RELEASE) with a size frees only the pages inside that size, so a title
+ // can hand back the tail (or a middle piece) of a reservation and keep the rest. Release() above always freed the
+-// whole region, pulling memory away from under the part the title still uses (Canary 38dcf31ff).
++// whole region, pulling memory away from under the part the title still uses (behaviour found by Canary 38dcf31ff).
++// Patch 137 (review): done by cutting the region into up to three regions and handing the middle one to Release(),
++// so freeing a part takes the same path (host protection, allocation hints, page sync) as freeing a whole region.
+ bool BaseHeap::ReleasePartOfRegion(uint32_t address, uint32_t size) {
+   if (!size || address < heap_base_ || (address - heap_base_) % page_size_ || size % page_size_) {
+     return false;
+   }
+-  const uint32_t first = (address - heap_base_) >> page_size_shift_;
+-  const uint64_t past = uint64_t(first) + (size >> page_size_shift_);
+-  if (past > page_table_.size()) {
++  const uint32_t cut_begin = (address - heap_base_) >> page_size_shift_;
++  const uint64_t cut_end = uint64_t(cut_begin) + (size >> page_size_shift_);  // one past the last freed page
++  if (cut_end > page_table_.size()) {
+     return false;
+   }
+-  const uint32_t last = uint32_t(past - 1);
+ 
+   auto global_lock = AcquireHostPageReconcileLock();
+   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+ 
+-  const auto owner = page_table_[first];
+-  if (!owner.state) {
++  // The whole span has to lie in one in-use region.
++  const uint32_t region_begin = page_table_[cut_begin].base_address;
++  const uint64_t region_end = uint64_t(region_begin) + page_table_[cut_begin].region_page_count;
++  if (!page_table_[cut_begin].state || cut_end > region_end) {
+     return false;
+   }
+-  const uint32_t region_first = owner.base_address;
+-  const uint32_t region_past = region_first + owner.region_page_count;
+-  if (past > region_past) {
+-    return false;
+-  }
+-  for (uint32_t n = first; n <= last; ++n) {
+-    if (!page_table_[n].state || page_table_[n].base_address != region_first) {
++  for (uint64_t n = cut_begin; n < cut_end; ++n) {
++    if (!page_table_[n].state || page_table_[n].base_address != region_begin) {
+       return false;
+     }
+   }
+-  if (heap_base_ == 0x00000000 && first == 0) {
+-    return false;  // page 0 is the null guard
+-  }
+ 
+-  // The kept head is the region it was, only shorter; the kept tail becomes a region of its own.
+-  for (uint32_t n = region_first; n < first; ++n) {
+-    page_table_[n].region_page_count = first - region_first;
+-  }
+-  for (uint32_t n = last + 1; n < region_past; ++n) {
+-    page_table_[n].base_address = last + 1;
+-    page_table_[n].region_page_count = region_past - (last + 1);
+-  }
+-  for (uint32_t n = first; n <= last; ++n) {
+-    page_table_[n].qword = 0;
+-    unreserved_page_count_++;
+-  }
+-  if (AllocHints* hints = FindAllocHints(this)) {
+-    hints->low = std::min(hints->low, first);
+-    hints->high = hints->high == UINT32_MAX ? last : std::max(hints->high, last);
+-  }
+-
+-  const uint32_t host_page = uint32_t(rex::memory::page_size());
+-  const uint32_t byte_offset = first << page_size_shift_;
+-  const uint32_t byte_size = (last - first + 1) << page_size_shift_;
+-  if (REXCVAR_GET(protect_on_release) && byte_offset % host_page == 0 && byte_size % host_page == 0) {
+-    if (!rex::memory::Protect(TranslateRelative(byte_offset), byte_size, rex::memory::PageAccess::kNoAccess,
+-                              nullptr)) {
+-      REXSYS_WARN("BaseHeap::ReleasePartOfRegion: host protect failed");
++  // Re-label [begin, end) as a region of its own (state and protection stay per page).
++  auto relabel = [this](uint32_t begin, uint64_t end) {
++    for (uint64_t n = begin; n < end; ++n) {
++      page_table_[n].base_address = begin;
++      page_table_[n].region_page_count = uint32_t(end - begin);
+     }
++  };
++  if (region_begin < cut_begin) {
++    relabel(region_begin, cut_begin);  // the part kept in front
+   }
+-
+-  return SyncHostPageAccess(first, last);
++  if (cut_end < region_end) {
++    relabel(uint32_t(cut_end), region_end);  // the part kept behind
++  }
++  relabel(cut_begin, cut_end);
++  return Release(heap_base_ + (cut_begin << page_size_shift_));  // locks are recursive; refuses page 0 itself
+ }
+ 
+ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32_t* old_protect) {

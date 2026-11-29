@@ -303,7 +303,7 @@ Gears 3 and Judgment use the same runtime.
   generator is built from the tree = 074 + 109 / 110 / 111 + this patch's system.cpp. One independent review. Apply it in
   the SDK root (`git apply`) after 109 / 110 / 111. Runtime 075 = 074 + 131 (the runtime half: format.h and
   xboxkrnl_rtl.cpp).
-- `sdk-patch132-edge-kernel-fixes.diff` (0.7.0, after 131; the runtime = runtime 076; NOT BUILT yet): kernel / XAM / file-system / memory fixes
+- `sdk-patch132-edge-kernel-fixes.diff` (0.7.0, after 131; the runtime = runtime 076; built on Windows by b2399v): kernel / XAM / file-system / memory fixes
   found by Xenia Edge, rewritten for this SDK (each with its Edge hash in a `COGBox patch 132` comment). Events and
   timers: KeSetEvent / KeResetEvent / NtSetEvent return the previous state (always 1; b2ce3a184); NtCancelTimer writes
   a one-byte BOOLEAN and leaves it for a bad handle (b7a263799); a timer due in the past fires at once (3cd22b4f4 /
@@ -334,7 +334,17 @@ Gears 3 and Judgment use the same runtime.
   XamContentGetThumbnail size only for a size query (989756282), XamContentGetCreator clears the flag first
   (35c0b7c4e). Syntax-checked on Linux clang (0 new errors / warnings); not built or run on Windows yet. Apply it in
   the SDK root (`git apply`) after 131. Report: agentK/REPORT.md.
-- `sdk-patch134-canary-kernel-fixes.diff` (0.7.0, after 133; the runtime = runtime 078; NOT BUILT yet): kernel memory fixes found by
+- `sdk-patch133-edge-gpu-fixes.diff` (0.7.0, after 132; runtime 077, b2399w; its intrinsics.h change also needs the games rebuilt): presenter / CPU-semantics fixes found by Xenia
+  Edge, rewritten for this SDK (each with its Edge hash in a `COGBox patch 133` comment). Vulkan presenter: the final
+  present pipeline now records the swap-chain format it was built for - it never did, so every paint waited for the
+  previous paint and destroyed and re-created the pipeline (5317a8348); one present semaphore per swap-chain image
+  instead of per paint submission, destroyed with the swap chain after the present queue is idle (2f260a5dc;
+  `vkQueueWaitIdle` added at the end of the device function table). Code generator runtime (`rex/ppc/intrinsics.h`,
+  so the GAMES must be rebuilt too): vsl / vsr shift each byte by its own count when the counts differ (the console's
+  behaviour, c3b4393c0); a splatted count keeps the old whole-vector shift. Syntax-checked on Linux clang (no new
+  errors / warnings); the vsl / vsr change checked against a byte model on 200,000 random vectors. Apply it in the SDK
+  root (`git apply`) after 132 (it also applies on 0.7.0's SDK alone). Report: agentG/REPORT.md.
+- `sdk-patch134-canary-kernel-fixes.diff` (0.7.0, after 133; the runtime = runtime 078, b2399y; fixed by 137): kernel memory fixes found by
   Xenia Canary, rewritten for this SDK (each with its Canary hash in a `COGBox patch 134` comment). NtAllocateVirtualMemory /
   NtFreeVirtualMemory refuse a negative size (it was negated and allocated) and a base outside the title's 4 KB / 64 KB ranges (3c54b53fd);
   a reservation at a base starts on the 64 KB boundary below it and covers the page its end runs into, an overlap is
@@ -345,17 +355,7 @@ Gears 3 and Judgment use the same runtime.
   MmQueryStatistics with a wrong size is INVALID_PARAMETER (2f5ecff55); pool headers carry their size (5f67cb96a); a SetThreadName raise
   with too few parameters is ignored (59496965b). Left: 4 KB stack placement (6610380ee), guest exception dispatch (f21fc2dc4).
   Apply in the SDK root (`git apply`) after 133.
-- `sdk-patch133-edge-gpu-fixes.diff` (0.7.0, after 132; NOT BUILT yet): presenter / CPU-semantics fixes found by Xenia
-  Edge, rewritten for this SDK (each with its Edge hash in a `COGBox patch 133` comment). Vulkan presenter: the final
-  present pipeline now records the swap-chain format it was built for - it never did, so every paint waited for the
-  previous paint and destroyed and re-created the pipeline (5317a8348); one present semaphore per swap-chain image
-  instead of per paint submission, destroyed with the swap chain after the present queue is idle (2f260a5dc;
-  `vkQueueWaitIdle` added at the end of the device function table). Code generator runtime (`rex/ppc/intrinsics.h`,
-  so the GAMES must be rebuilt too): vsl / vsr shift each byte by its own count when the counts differ (the console's
-  behaviour, c3b4393c0); a splatted count keeps the old whole-vector shift. Syntax-checked on Linux clang (no new
-  errors / warnings); the vsl / vsr change checked against a byte model on 200,000 random vectors. Apply it in the SDK
-  root (`git apply`) after 132 (it also applies on 0.7.0's SDK alone). Report: agentG/REPORT.md.
-- `sdk-patch135-canary-shared-runtime-fixes.diff` (0.7.0, after 134; the runtime; NOT BUILT yet): fixes from the commits Xenia Canary and
+- `sdk-patch135-canary-shared-runtime-fixes.diff` (0.7.0, after 134; the runtime = runtime 079, b2399z): fixes from the commits Xenia Canary and
   Xenia Edge share, rewritten for this SDK (agent S1; `COGBox patch 135` comments name the Canary hash). X_STATUS_SEMAPHORE_LIMIT_EXCEEDED is
   0xC0000047 (d42411ec2); a timer set with resume is armed, then answers TIMER_RESUME_IGNORED - it was never armed (d680f5a49);
   NtSignalAndWaitForSingleObjectEx reads its arguments in the right order (e23376afc); _vsnprintf / _vsnwprintf return -1 when cut short
@@ -365,8 +365,15 @@ Gears 3 and Judgment use the same runtime.
   (19c23eb11); XamUserCreateAchievementEnumerator honours its starting index (263e91b01 / 603355ae5). Left with reasons (audio pacing, thread
   scheduling, save signing - XeKeysConsolePrivateKeySign / SignatureVerification return FALSE; needs a save trace first): agentS1/table.md.
   Apply in the SDK root (`git apply`) after 134; patch 136 applies after it.
-- `sdk-patch136-vmaxfp-vminfp-nan.diff` (0.7.0, after 134 / 135; the CODE GENERATOR, games must be regenerated; NOT BUILT yet): vmaxfp /
+- `sdk-patch136-vmaxfp-vminfp-nan.diff` (0.7.0, after 135; the CODE GENERATOR, games must be regenerated; tool built by b2400b): vmaxfp /
   vminfp (and the 128 forms) return the NaN operand quieted (vA first, then vB) as the console does - the x86 max / min returned the
   second operand whenever either was NaN (found by Xenia Canary 7ff152a5a; our own form: one max / min, then the NaN lanes selected).
   Checked in the cloud against the rule: 0 mismatches in 1,600,000 lanes (random bits plus NaN / Inf / signed zero edges).
-  Apply in the SDK root (`git apply`) after 134.
+  Apply in the SDK root (`git apply`) after 135.
+- `sdk-patch137-review-fixes.diff` (0.7.0, after 136; the runtime = runtime 080; NOT BUILT yet): fixes from the independent
+  review of 132-136 (outputs/review-edge-canary/REPORT.md). B1: a base-less NtAllocateVirtualMemory is placed inside the
+  title window patch 134 accepts (AllocRange 0x00010000-0x2FFEFFFF / 0x40000000-0x6FFEFFFF) - a top-down reserve could land
+  in the last 64 KB below 0x30000000 / 0x70000000 and then never be committed or freed. S1: XamPartyGetUserList clears only
+  the count (8 bytes), not a full 0xF08-byte list. S9: BaseHeap::ReleasePartOfRegion rewritten (cut into up to three regions,
+  the middle freed by Release()), NtFreeVirtualMemory's partial path moved into FreeStartedPages - our own code, same
+  behaviour. Apply in the SDK root (`git apply`) after 136.
