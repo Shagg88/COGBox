@@ -22,8 +22,7 @@ only support games started from COGBox.
 What you need
 -------------
 - Windows 10 or 11, 64-bit - or Linux / Steam Deck through Proton (see below, experimental).
-- A CPU with AVX2 (Intel Haswell / AMD Ryzen or newer, about 2013 on). For a CPU without AVX2 there is one more
-  download, COGBox-0.7.0-noavx2.7z: the LAST version for those CPUs (it doesn't update itself; later versions need AVX2).
+- A CPU with AVX2 (Intel Haswell / AMD Ryzen or newer, about 2013 on).
 - A graphics card with DirectX 12 (Shader Model 6.5 or newer) or Vulkan.
 - Your own copy of the game, in one of these forms:
     * a disc image (.iso) of the US disc (the Japanese Gears of War 2 and Judgment discs work too),
@@ -99,7 +98,6 @@ New in 0.7.0
   game (#473), launcher texts not translated (#499). Hungarian translation updated (#471).
 - Linux / Proton: Real occlusion (faster) is on under Proton too; COGBOX_WINE_OCCLUSION=0 in the launch options turns it off.
 - Removed: XeGTAO and indirect lighting (#490); ambient occlusion is Default or Off.
-- The last version for CPUs without AVX2 (COGBox-0.7.0-noavx2.7z).
 
 New in 0.6.9
 ------------

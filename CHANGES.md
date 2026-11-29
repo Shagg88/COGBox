@@ -3,7 +3,7 @@
 ## 0.7.0
 
 No more white textures, new shader recipes for every game, true DLSS / FSR upscaling at every output, an 800p mode for
-the Steam Deck, and upstream memory fixes. The last version for CPUs without AVX2.
+the Steam Deck, and upstream memory fixes.
 
 - **White / grey textures after a load fixed** (#481): new textures are no longer held back by the 4 ms texture-load
   budget, a texture the driver refuses is retried, and texture-pack files are read on background threads.
@@ -33,7 +33,7 @@ the Steam Deck, and upstream memory fixes. The last version for CPUs without AVX
   prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
 - **Launcher**: Discord / GitHub buttons (#486); Detect best settings section (#488, #493); controller steps (#479, #483,
   #489); player lists follow controllers plugged in or out (#469); untranslated texts (#499); resolutions by name; import
-  saves picks the profile; safer updates and save imports; a CPU without AVX2 is told this is its last version.
+  saves picks the profile; safer updates and save imports.
 - **Fixed**: split screen pause (#468); a shader save that can't get memory no longer ends the game (#473); Vulkan constant
   and index re-copies after a forced submit; D3D12 sampler tables not overwritten within a frame.
 - **Files written for the game's view** (edited config bundles, tables of contents, package patches, title-update configs):

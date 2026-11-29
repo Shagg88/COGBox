@@ -41,25 +41,12 @@ void set_message(App &a, const std::string &m, bool bad)
     a.messageAt = ImGui::GetTime();
 }
 
-// Shagg 28 Nov: 0.7.0 is the LAST build for CPUs without AVX2 (it ships twice: COGBox-0.7.0.7z for AVX2, and
-// COGBox-0.7.0-noavx2.7z built for plain x86-64). Every later release needs AVX2, so on a CPU without it the updater
-// never runs (it would install games this PC can't start). What the player is told is a start-up notice
-// (startup_notices, avx2_download_state) - shown whether update checks are on or off, after the welcome notice.
+// Shagg 28 Nov 19:07: no separate download for CPUs without AVX2 - 0.7.0 is AVX2 only, as 0.6.9; the updater runs
+// everywhere again (a game on a CPU without AVX2 says why it can't start, gears_settings.cpp blocked_by_cpu).
 static void start_updates(App &a)
 {
-    if (a.hasAvx2) update_check_start(COGBOX_VERSION);
-}
-// 0 = can't tell (no port program found), 1 = this download's games need AVX2 (the launcher refuses them on this CPU),
-// 2 = this download's games run without AVX2. All four games come from one archive, so the first port program found
-// answers (review: reading all four exes at every start cost ~300 MB on the PCs least able to spare it).
-static int avx2_download_state(App &a)
-{
-    for (int g = 0; g < G_COUNT; g++) {
-        const std::string exe = a.st[g].exe();
-        if (exe.empty() || !file_exists(exe)) continue;
-        return gs::blocked_by_cpu((gs::Game)g, a.env[g]) ? 1 : 2;
-    }
-    return 0;
+    (void)a;
+    update_check_start(COGBOX_VERSION);
 }
 
 void ask(App &a, const std::string &tag, int game, const std::string &title, const std::string &text, std::vector<std::string> buttons,
@@ -410,28 +397,6 @@ void startup_notices(App &a)
                 "Choose a file... or Choose a folder... instead, or start COGBox normally (not as administrator) to drag "
                 "and drop again.", { "OK" });
             a.modal.check = "Don't show this again";
-            return;
-        }
-    }
-    // Shagg 28 Nov: a CPU without AVX2 (review of 84d5edce: a dialog here, not a toast under the other notices).
-    // The AVX2 download on such a CPU: every start (none of its games can start). The noavx2 download: once per version.
-    if (!a.hasAvx2 && !a.avx2Checked) {
-        a.avx2Checked = true;
-        const int s = avx2_download_state(a);
-        if (s == 1) {
-            ask(a, "info", -1, "This download needs an AVX2 CPU",
-                "This PC's CPU has no AVX2, and the games in this COGBox download need it.\n\nGet COGBox-0.7.0-noavx2.7z "
-                "from COGBox's Releases page on GitHub instead: it is made for CPUs without AVX2, and it is the last "
-                "version for them.", { "OK" });
-            return;
-        }
-        if (s == 2 && a.ini.get("Notices", "NoAvx2Told") != COGBOX_VERSION) {
-            a.ini.set("Notices", "NoAvx2Told", COGBOX_VERSION);   // the dialog is open now: it is seen
-            a.ini.save();
-            ask(a, "info", -1, "The last version for this CPU",
-                "This PC's CPU has no AVX2. COGBox " COGBOX_VERSION " is the last version for it, so COGBox doesn't look "
-                "for updates here.\n\nNewer COGBox versions need an AVX2 CPU (Intel Haswell / AMD Ryzen, about 2013 "
-                "and newer).", { "OK" });
             return;
         }
     }
