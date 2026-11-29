@@ -314,17 +314,12 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_shader_precreate_guess_play, true, "Gears2",
                     "shader, a whole driver compile each on D3D12) are queued also while the game is played. false = "
                     "only on loading screens and menus (frames under 64 draws); the ones made during play wait for the "
                     "next such frame (true = as before)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_texture_preload, false, "Gears2",
-                    "23 Nov (first-play stutter: hundreds of new textures at the first frame of play): textures the "
-                    "game sets up while loading (the XDK's XGOffsetBaseTextureAddress, a hook in the game's code - "
-                    "all four games) are created and uploaded on loading-screen frames, so their first draw finds "
-                    "them ready. A texture written again later still reloads (page watch, as for any texture). Off by "
-                    "default until tested");
-REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_preload_ms, 12.0, "Gears2",
-                      "23 Nov: the most time per loading-screen frame (under 64 draws) spent pre-loading textures "
-                      "(--gow2_renderer_texture_preload)");
-REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_preload_play_ms, 0.0, "Gears2",
-                      "23 Nov: the same during play (64+ draws). 0 = pre-loads wait for the next loading screen");
+// Review B: the texture pre-load (23 Nov) is removed - b2399a: it pre-loaded 0 textures in all four games (the game
+// reports a texture after it is loaded). The three switches stay known, so a command line or config that names them still
+// starts; they do nothing.
+REXCVAR_DEFINE_BOOL(gow2_renderer_texture_preload, false, "Gears2", "Removed (does nothing): the texture pre-load of 23 Nov");
+REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_preload_ms, 12.0, "Gears2", "Removed (does nothing)");
+REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_preload_play_ms, 0.0, "Gears2", "Removed (does nothing)");
 REXCVAR_DEFINE_INT32(gow2_renderer_play_hold_max_ms, 1000, "Gears2",
                     "Patch 0064: the longest one mid-play hold may wait (ms); then the frame is shown as it is");
 REXCVAR_DEFINE_BOOL(gow2_renderer_texture_batch, false, "Gears2",
