@@ -390,3 +390,13 @@ Gears 3 and Judgment use the same runtime.
   lost / outdated connection the UI thread owns). One log line per loss and per recovery. Presenter::GetHostPresentCounts
   (real presents / outdated drops / other failures) feeds the renderer's `gow2_present` line. Our own code. Apply in the
   SDK root after 137 (independent of 138).
+- `sdk-patch140-vmaxfp-vminfp-signed-zero.diff` (code generator, after 136; tool-140, built by b2400w; reviewer B): x86
+  max / min return the second operand when both are zero, so vmaxfp(+0, -0) gave -0 and vminfp(-0, +0) gave +0 where the
+  console gives +0 / -0. The generated code now takes both operand orders and ANDs them for max (+0 wins) / ORs them for
+  min (-0 wins), Xenia Edge's MAX_V128 / MIN_V128 form; patch 136's NaN handling is unchanged. Needs all four games
+  regenerated. Our own code. Apply in the SDK root after 136.
+- `sdk-patch141-xam-deferred-delay-switch.diff` (runtime 082 = 081 + 29 + 141, built by b2400w; reviewer A): the delay
+  before a deferred XAM overlapped call completes becomes the switch `--cogbox_xam_deferred_ms` (default 25, clamped
+  0-1000; 100 = as 0.6.9 / patch 135). Our own code. Apply in the SDK root after 135.
+- Runtime 082 also carries `sdk-patch29-utf8-tolerant.diff` (invalid UTF-8 in a content name no longer stops the game;
+  content_manager.h reads the name with strnlen).

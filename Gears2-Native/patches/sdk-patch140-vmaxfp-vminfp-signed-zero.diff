@@ -1,0 +1,17 @@
+diff --git a/src/codegen/builders/vector.cpp b/src/codegen/builders/vector.cpp
+index 6cdebf34..a04177c3 100644
+--- a/src/codegen/builders/vector.cpp
++++ b/src/codegen/builders/vector.cpp
+@@ -120,7 +120,11 @@ static void EmitVecFpMinMax(BuilderContext& ctx, const char* op) {
+   ctx.println("\t{{ const simde__m128 a = simde_mm_load_ps({}.f32), b = simde_mm_load_ps({}.f32);",
+               ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
+   ctx.println("\t  const simde__m128 q = simde_mm_castsi128_ps(simde_mm_set1_epi32(0x00400000));");
+-  ctx.println("\t  simde__m128 r = simde_mm_{}_ps(a, b);", op);
++  // Review (signed zeros): x86 max / min return the SECOND operand when both are zero, so vmaxfp(+0, -0) gave -0 and
++  // vminfp(-0, +0) gave +0; the console gives +0 and -0. Both operand orders, then AND for max (+0 wins) / OR for min
++  // (-0 wins), as Xenia Edge's MAX_V128 / MIN_V128; ordered operands that differ give the same value both ways.
++  ctx.println("\t  simde__m128 r = simde_mm_{}_ps(simde_mm_{}_ps(a, b), simde_mm_{}_ps(b, a));",
++              op[1] == 'a' ? "and" : "or", op, op);
+   ctx.println("\t  r = simde_mm_blendv_ps(r, simde_mm_or_ps(b, q), simde_mm_cmpunord_ps(b, b));");
+   ctx.println("\t  r = simde_mm_blendv_ps(r, simde_mm_or_ps(a, q), simde_mm_cmpunord_ps(a, a));");
+   ctx.println("\t  simde_mm_store_ps({}.f32, r); }}", ctx.v(ctx.insn.operands[0]));

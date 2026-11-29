@@ -1,0 +1,46 @@
+diff --git a/src/system/kernel_state.cpp b/src/system/kernel_state.cpp
+index 3c0f3bad..0d008856 100644
+--- a/src/system/kernel_state.cpp
++++ b/src/system/kernel_state.cpp
+@@ -9,6 +9,7 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <algorithm>
+ #include <chrono>
+ #include <cstring>
+ #include <filesystem>
+@@ -21,6 +22,7 @@
+ 
+ #include <fmt/format.h>
+ #include <rex/assert.h>
++#include <rex/cvar.h>
+ #include <rex/image_info.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
+@@ -65,7 +67,15 @@ namespace rex::system {
+ 
+ // COGBox patch 135: 25 ms, not 100 - every deferred XAM request (content create / enumerate, UI) waited 100 ms, which
+ // added up in loads that make many of them (Xenia Canary 8d2d80dfd).
+-constexpr uint32_t kDeferredOverlappedDelayMillis = 25;
++// COGBox patch 141 (0.7.0 review A, T1): a switch - this timing has caused player bugs before (patch 64: a Gears 3
++// checkpoint load started inside the window left DLC unmounted, #193 / #201); 100 = 0.6.9's.
++REXCVAR_DEFINE_INT32(cogbox_xam_deferred_ms, 25, "Kernel",
++                     "COGBox patch 135 / 141: how long a deferred XAM request (content create / enumerate, profile, UI) "
++                     "waits before it completes, in ms. 25 = Xenia Canary's (0.7.0), 100 = 0.6.9's. 0-1000");
++static uint32_t DeferredOverlappedDelayMillis() {
++  static const uint32_t v = uint32_t(std::clamp<int32_t>(REXCVAR_GET(cogbox_xam_deferred_ms), 0, 1000));
++  return v;
++}
+ 
+ // This is a global object initialized with the XboxkrnlModule.
+ // It references the current kernel state object that all kernel methods should
+@@ -1288,7 +1298,7 @@ void KernelState::CompleteOverlappedDeferredEx(
+     std::function<X_RESULT(uint32_t&, uint32_t&)> completion_callback, uint32_t overlapped_ptr,
+     std::function<void()> pre_callback, std::function<void()> post_callback) {
+   CompleteOverlappedDeferredExDelay(std::move(completion_callback), overlapped_ptr,
+-                                    kDeferredOverlappedDelayMillis, std::move(pre_callback),
++                                    DeferredOverlappedDelayMillis(), std::move(pre_callback),
+                                     std::move(post_callback));
+ }
+ 
