@@ -26,44 +26,6 @@ index bb0d9ac..2703393 100644
        value = static_cast<u64>(*rex::memory::GuestPtr<rex::be<u64>*>(base_, stack_addr));
      }
      ++index_;
-diff --git a/src/codegen/builders/logical.cpp b/src/codegen/builders/logical.cpp
-index a58f51d..d970155 100644
---- a/src/codegen/builders/logical.cpp
-+++ b/src/codegen/builders/logical.cpp
-@@ -347,10 +347,13 @@ bool build_slw(BuilderContext& ctx) {
- 
- bool build_srad(BuilderContext& ctx) {
-   ctx.println("\t{}.u64 = {}.u64 & 0x7F;", ctx.temp(), ctx.r(ctx.insn.operands[2]));
-+  // COGBox patch 131 (Xenia Canary 1ac5eb8c5): a shift of 64 or more shifts every bit out, so a
-+  // negative value always sets CA - the clamped compare missed 0x8000000000000000.
-+  ctx.println("\t{}.ca = ({}.s64 < 0) & (({}.u64 > 0x3F) | (((({}.s64 >> ({}.u64 > 0x3F ? 0x3F : {}.u64)) << "
-+              "({}.u64 > 0x3F ? 0x3F : {}.u64)) != {}.s64)));",
-+              ctx.xer(), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.r(ctx.insn.operands[1]), ctx.temp(),
-+              ctx.temp(), ctx.temp(), ctx.temp(), ctx.r(ctx.insn.operands[1]));
-   ctx.println("\tif ({}.u64 > 0x3F) {}.u64 = 0x3F;", ctx.temp(), ctx.temp());
--  ctx.println("\t{}.ca = ({}.s64 < 0) & ((({}.s64 >> {}.u64) << {}.u64) != {}.s64);", ctx.xer(),
--              ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
--              ctx.r(ctx.insn.operands[1]));
-   ctx.println("\t{}.s64 = {}.s64 >> {}.u64;", ctx.r(ctx.insn.operands[0]),
-               ctx.r(ctx.insn.operands[1]), ctx.temp());
-   emitRecordFormCompare(ctx);
-@@ -374,10 +377,13 @@ bool build_sradi(BuilderContext& ctx) {
- 
- bool build_sraw(BuilderContext& ctx) {
-   ctx.println("\t{}.u32 = {}.u32 & 0x3F;", ctx.temp(), ctx.r(ctx.insn.operands[2]));
-+  // COGBox patch 131 (Xenia Canary 1ac5eb8c5): a shift of 32 or more shifts every bit out, so a
-+  // negative value always sets CA - the clamped compare missed 0x80000000.
-+  ctx.println("\t{}.ca = ({}.s32 < 0) & (({}.u32 > 0x1F) | (((({}.s32 >> ({}.u32 > 0x1F ? 0x1F : {}.u32)) << "
-+              "({}.u32 > 0x1F ? 0x1F : {}.u32)) != {}.s32)));",
-+              ctx.xer(), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.r(ctx.insn.operands[1]), ctx.temp(),
-+              ctx.temp(), ctx.temp(), ctx.temp(), ctx.r(ctx.insn.operands[1]));
-   ctx.println("\tif ({}.u32 > 0x1F) {}.u32 = 0x1F;", ctx.temp(), ctx.temp());
--  ctx.println("\t{}.ca = ({}.s32 < 0) & ((({}.s32 >> {}.u32) << {}.u32) != {}.s32);", ctx.xer(),
--              ctx.r(ctx.insn.operands[1]), ctx.r(ctx.insn.operands[1]), ctx.temp(), ctx.temp(),
--              ctx.r(ctx.insn.operands[1]));
-   ctx.println("\t{}.s64 = {}.s32 >> {}.u32;", ctx.r(ctx.insn.operands[0]),
-               ctx.r(ctx.insn.operands[1]), ctx.temp());
-   emitRecordFormCompare(ctx);
 diff --git a/src/codegen/builders/system.cpp b/src/codegen/builders/system.cpp
 index f560429..a2f1f21 100644
 --- a/src/codegen/builders/system.cpp

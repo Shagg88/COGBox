@@ -286,12 +286,14 @@ Gears 3 and Judgment use the same runtime.
   `-Wall -Wextra`, with and without `-fno-char8_t`, Catch2 3.4), as root and as a normal user: 42 pass, the read-only
   case runs on Windows only (POSIX rename replaces a read-only file); MinGW syntax-checks the Windows paths. Apply it
   in the SDK root (`git apply`).
-- `sdk-patch131-upstream-fixes.diff` (0.7.0, after 130; runtime 075 + the code generator; jobs b2399g / b2399h / b2399i):
-  four upstream fixes found in the 28 Nov sweep. Runtime: sprintf-family stack arguments 9+ read as the doubleword at
+- `sdk-patch131-upstream-fixes.diff` (0.7.0, after 130; runtime 075 + the code generator; jobs b2399g / b2399k / b2399l / b2399m):
+  three upstream fixes found in the 28 Nov sweep. Runtime: sprintf-family stack arguments 9+ read as the doubleword at
   r1+0x50 (was 8 bytes at +0x54, so every one came out wrong; Xenia Canary 5fce020fa); the RTL critical-section
   lock_count kept big-endian like the rest of the guest structure (ReXGlue a04d6fcf / Xenia Edge 27d11a29a). Code
-  generator: sraw / srad set CA when every bit of a negative value is shifted out (Canary 1ac5eb8c5); a plain dcbz
-  clears the whole 128-byte line as dcbz128 does (ReXGlue d8dbcd56, #627) - job 2403 found plain dcbz stepping 0x80 in
-  all four games (Gears 2 sub_8296D748, Gears 3 sub_82B2FE18; the XDK memcpy aligns its destination to 128 first),
-  where 32 bytes left three quarters of each block as it was. sraw / srad checked against a reference in the cloud
-  (2,000,000 cases); one independent review. Apply it in the SDK root (`git apply`).
+  generator: a plain dcbz clears the whole 128-byte line as dcbz128 does (ReXGlue d8dbcd56, #627) - job 2403 found plain
+  dcbz stepping 0x80 in all four games (Gears 2 sub_8296D748, Gears 3 sub_82B2FE18; the XDK memcpy aligns its destination
+  to 128 first), where 32 bytes left three quarters of each block as it was. (The sraw / srad carry fix of the same sweep
+  was ALREADY in every build since 0.6.4 as patch 109; b2399g found that release-prep\sdk-fix060 never held patches
+  109 / 110 / 111 - the shipped tool was built from a copy with them - and b2399k put them into the tree.) The code
+  generator is built from the tree = 074 + 109 / 110 / 111 + this patch's system.cpp. One independent review. Apply it in
+  the SDK root (`git apply`) after 109 / 110 / 111.
