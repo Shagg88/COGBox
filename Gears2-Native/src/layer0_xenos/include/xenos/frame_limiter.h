@@ -26,6 +26,9 @@
 REXCVAR_DECLARE(int32_t, gow2_frame_limiter_spin_us);
 // 0.7.0: the screen's real refresh rate; caps near it (or a simple fraction / multiple of it) pace at it exactly
 REXCVAR_DECLARE(double, gow2_frame_cap_exact_hz);
+REXCVAR_DECLARE(bool, gow2_frame_present_paced);
+// shadow_renderer.cpp: images the SDK presenter has put on screen so far (0 = none / no presenter)
+uint64_t XenosHostPresentedCount();
 
 namespace xenos {
 
@@ -36,7 +39,12 @@ class FrameLimiter {
   double Wait(double fps) {
     using clock = std::chrono::steady_clock;
     if (!(fps > 0.0)) { next_ = {}; return 0.0; }
-    fps = SnapToRefresh(fps, REXCVAR_GET(gow2_frame_cap_exact_hz));
+    const double exact_hz = REXCVAR_GET(gow2_frame_cap_exact_hz);
+    fps = SnapToRefresh(fps, exact_hz);
+    // 0.7.0 present-paced mode (reviewer A's model: 0 repeats / 0 drops): with the cap at the screen's rate, the next
+    // frame starts when the screen has taken the last one (the presenter's count moved) - the timer is only the upper
+    // bound (1.5 periods), so a minimized window or a stalled present never holds the game.
+    if (exact_hz > 0.0 && fps >= exact_hz - 0.6 && REXCVAR_GET(gow2_frame_present_paced)) return WaitForPresent(fps);
     const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / fps));
     auto now = clock::now();
     if (fps != fps_ || next_.time_since_epoch().count() == 0 || now - next_ > period) next_ = now;  // first / changed / late
@@ -73,6 +81,26 @@ class FrameLimiter {
       if (fps > target - 0.6 && fps < target + 0.6) return target;
     }
     return fps;
+  }
+
+  double WaitForPresent(double fps) {
+    using clock = std::chrono::steady_clock;
+    const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / fps));
+    const auto start = clock::now();
+    const auto limit = start + period + period / 2;
+    double waited_ms = 0.0;
+    if (presented_seen_ != 0) {
+      while (XenosHostPresentedCount() == presented_seen_) {
+        const auto now = clock::now();
+        if (now >= limit) break;
+        SleepFor((std::min)(clock::duration(limit - now), clock::duration(std::chrono::microseconds(250))));
+      }
+      waited_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+    }
+    presented_seen_ = XenosHostPresentedCount();
+    next_ = clock::now() + period;   // the timer path picks up from here if the mode is switched off
+    fps_ = fps;
+    return waited_ms;
   }
 
   // The same high-resolution timed wait for other pacing threads (gpu_system.cpp's vblank thread).
@@ -121,6 +149,7 @@ class FrameLimiter {
   }
   std::chrono::steady_clock::time_point next_{};
   double fps_ = 0.0;
+  uint64_t presented_seen_ = 0;   // 0.7.0 present-paced mode: the presenter's count at the last release
 };
 
 // 0.6.3 (Discord, Gears 3 host: 60 -> 30, 144 -> 72 while a friend is in the match; unlimited not affected): UE3 asks

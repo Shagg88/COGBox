@@ -69,6 +69,9 @@ REXCVAR_DEFINE_INT32(gow2_frame_limiter_spin_us, 1000, "Gears2",
 REXCVAR_DEFINE_DOUBLE(gow2_frame_cap_exact_hz, 0.0, "Gears2",
                       "Frame cap: the screen's real refresh rate (e.g. 59.94). A cap within 0.6 fps of it, or of 1/4, 1/3, "
                       "1/2 or 2x it, paces at that exact rate instead (60 -> 59.94). 0 = off (caps as whole numbers)");
+REXCVAR_DEFINE_BOOL(gow2_frame_present_paced, false, "Gears2",
+                    "Frame cap at the screen's rate (with --gow2_frame_cap_exact_hz): start the next frame when the screen "
+                    "has shown the last one instead of on a timer (the timer stays as a 1.5-frame upper bound). Test switch");
 REXCVAR_DEFINE_DOUBLE(gow2_frame_log_spike_ms, 0.0, "Gears2",
                       "Frame log: a frame longer than this is a spike (0 = automatic: over 1.5x the running average "
                       "frame time and at least 4 ms over it)");

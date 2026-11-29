@@ -121,6 +121,14 @@ extern "C" int __llvm_profile_write_file(void);
 #endif
 
 #include "shadow_renderer_cvars.h"  // the renderer cvars (definitions in shadow_renderer_cvars.cpp)
+// 0.7.0 frame pacing (reviewer A's present-paced mode): the SDK presenter that shows our frames, for the game thread's
+// limiter (frame_limiter.h). The presenter belongs to the SDK's graphics system and lives until the process ends.
+static std::atomic<rex::ui::Presenter*> g_host_presenter{nullptr};
+uint64_t XenosHostPresentedCount() {
+  rex::ui::Presenter* p = g_host_presenter.load(std::memory_order_acquire);
+  return p ? p->GetHostPresentCounts().presented : 0;
+}
+
 #if GN_SDK_VULKAN
 // 0.6.5: SDK patch 116 (runtime 066) - whether the SDK's Vulkan device was made with graphicsPipelineLibrary enabled
 // (only where links are fast and stages need not agree on interpolation decorations). Declared here as in the patched
@@ -519,6 +527,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
           vk_external_.pipeline_cache_control = rex::ui::vulkan::CogboxPipelineCreationCacheControlEnabled(dev->device());
           options.vulkan_external = &vk_external_;
           presenter_ = presenter;
+          g_host_presenter.store(presenter_, std::memory_order_release);  // 0.7.0 present-paced frame limiter
           presenter_vulkan_ = true;
           vk_headless_present_ = false;
           REXLOG_INFO("gow2_present: Vulkan - our image goes into the SDK's Vulkan presenter (stage V3)");
@@ -540,6 +549,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
         options.external_device = provider->GetDevice();
         options.external_queue = provider->GetDirectQueue();
         presenter_ = presenter;
+        g_host_presenter.store(presenter_, std::memory_order_release);  // 0.7.0 present-paced frame limiter
         XenosLatencySetDevice(options.external_device);  // patch 0135: Reflex works on the presenting device
       }
     }
