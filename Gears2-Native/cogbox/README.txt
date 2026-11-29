@@ -87,6 +87,14 @@ other, or fall out of sync. Update with the launcher's "new version" notice or f
 
 New in 0.7.0
 ------------
+- No AVX2 needed any more: all four games run on any 64-bit CPU with SSE4.2 (about 2009 on), in the one download.
+- Smart Shadow Cuts: Shadow detail "Performance+" (Gears 2, Gears 3, Judgment; experimental) - at most 12 to 20 object
+  shadows a frame, a big gain in busy scenes. Character detail (LOD) is back with one step (experimental, off by default).
+- Faster game code in all four games (more of the console's registers kept in the PC's own); less CPU used while the
+  games wait (Gears of War too).
+- Judgment: the rare crash during a load is caught - the load goes on. Gears of War: top-and-bottom split screen keeps
+  both views (#510).
+- Updates: an update that can't finish is rolled back and COGBox starts again as the version before.
 - No more white or grey textures after a load (#481). New shader recipes for every game (fewer stutters on a first play).
 - DLSS and FSR draw at a true lower resolution at every output. Sharpening (AMD CAS) at any resolution (#496, #498).
 - 800p (Steam Deck) render resolution: the whole 1280 x 800 screen in its 16:10 shape.
