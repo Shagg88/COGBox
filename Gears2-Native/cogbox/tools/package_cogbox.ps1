@@ -10,10 +10,10 @@ param(
   [string]$Out = '',
   [switch]$WhatIf,
   [switch]$NoNormalCode,  # ignored since 0.6.3 (no "-normal" exes ship any more); still accepted so older job scripts run
-  # 0.7.0 (Shagg 28 Nov): a second download for CPUs without AVX2 - the LAST one (later versions are AVX2 only). -Variant noavx2
-  # packs each game's baseline build (GN_CPU_ARCH=x86-64, its build folder + '-noavx2') as COGBox-<version>-noavx2.7z into
-  # releases\<version>\noavx2\ (its own SHA256SUMS.txt; the AVX2 archive's folder is untouched). The updater only takes
-  # "COGBox-<version>.7z", so it never picks this file; the launcher turns updates off on a CPU without AVX2.
+  # -Variant noavx2 (28 Nov plan, unused since Shagg 29 Nov: 0.7.0 is ONE download, every game built for x86-64-v2 = no
+  # AVX2 needed): packs each game's baseline build (GN_CPU_ARCH=x86-64, its build folder + '-noavx2') as
+  # COGBox-<version>-noavx2.7z into releases\<version>\noavx2\ (its own SHA256SUMS.txt). The updater only takes
+  # "COGBox-<version>.7z", so it never picks this file.
   [ValidateSet('', 'noavx2')][string]$Variant = ''
 )
 $ErrorActionPreference = 'Stop'

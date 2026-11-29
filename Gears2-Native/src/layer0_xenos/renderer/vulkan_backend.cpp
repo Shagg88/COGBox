@@ -1944,6 +1944,7 @@ class VulkanBackend final : public Backend {
     // Patch 0079: the workers' build times into the stats (the renderer logs the driver's time per new pipeline), and
     // the pipeline cache to disk every pipeline_save_seconds when new pipelines were built.
     stats_.pipelines_built_async = built_async_.load();
+    stats_.native_recorded = native_recorded_;  // review round 5: logged by the renderer's stats block
     stats_.pipeline_async_ms = double(async_us_.load()) / 1000.0;
     stats_.pipeline_async_max_ms = double(async_max_us_.load()) / 1000.0;
     stats_.pipeline_async_bytes = async_bytes_.load();

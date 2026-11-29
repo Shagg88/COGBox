@@ -442,7 +442,7 @@ REXCVAR_DEFINE_STRING(gow2_renderer_vulkan_pass_barriers, "when_needed", "Gears2
                       "when_needed, but when the only conflict is that the pass's attachments were drawn to since, a "
                       "barrier between attachment writes and attachment reads / writes only, not a full one");
 REXCVAR_DEFINE_BOOL(gow2_upscale_record_native, true, "Gears2",
-                    "perf072 (D3D12): DLSS / FSR are recorded in order on the command-recording thread instead of the "
+                    "perf072 (D3D12: DLSS, FSR and the frame-generation HUD-less copy; Vulkan: FSR): recorded in order on the command-recording thread instead of the "
                     "renderer waiting for that thread to catch up first (BeginNative's drain, ~0.5 ms of Judgment's DLSS "
                     "resolve cost). false = the renderer waits for the recording thread first, as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_query_wake_event, true, "Gears2",

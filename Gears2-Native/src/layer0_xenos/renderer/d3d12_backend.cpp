@@ -788,7 +788,12 @@ class CommandListProxy {
     FlushBarriers();
     if (!threaded_) return fn(real_);
     Put(kCallback);
-    Pod(new std::function<void(ID3D12GraphicsCommandList*)>(std::move(fn)));  // freed by the replay (Stop drains)
+    // review round 5: owned here in encode order, freed by the replay - or with the proxy when a failed replay never
+    // reached it (it held SDK objects through shared_ptr captures)
+    auto owned = std::make_unique<std::function<void(ID3D12GraphicsCommandList*)>>(std::move(fn));
+    Pod(owned.get());
+    std::lock_guard<std::mutex> lock(callbacks_mutex_);
+    callbacks_.push_back(std::move(owned));
   }
   void BeginQuery(ID3D12QueryHeap* heap, D3D12_QUERY_TYPE type, UINT index) {
     FlushBarriers();
@@ -1193,7 +1198,11 @@ class CommandListProxy {
         case kCallback: {
           auto* fn = r.Pod<std::function<void(ID3D12GraphicsCommandList*)>*>();
           (*fn)(l);
-          delete fn;
+          {  // review round 5: free it and any earlier one (in encode order) - only if it is still in the list
+            std::lock_guard<std::mutex> lock(callbacks_mutex_);
+            auto it = std::find_if(callbacks_.begin(), callbacks_.end(), [fn](const auto& c) { return c.get() == fn; });
+            if (it != callbacks_.end()) callbacks_.erase(callbacks_.begin(), it + 1);
+          }
           break;
         }
         default:
@@ -1234,6 +1243,8 @@ class CommandListProxy {
   std::condition_variable cv_, idle_cv_;
   std::deque<std::vector<uint8_t>> ready_;
   std::vector<std::vector<uint8_t>> free_;
+  std::mutex callbacks_mutex_;  // review round 5: RecordNative callbacks not replayed yet
+  std::deque<std::unique_ptr<std::function<void(ID3D12GraphicsCommandList*)>>> callbacks_;
   bool busy_ = false, stop_ = false;
   uint64_t blocks_flushed_ = 0;            // perf072: blocks handed over (caller's thread)
   std::atomic<uint64_t> replayed_{0};      // perf072: blocks replayed (recording thread)

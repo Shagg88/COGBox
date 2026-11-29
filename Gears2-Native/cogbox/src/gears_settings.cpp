@@ -3247,13 +3247,18 @@ bool blocked_by_cpu(Game g, const Environment& env, std::string* message) {   //
     const bool v3 = cap_exe(env, "gn_cpu_level=x86-64-v3") || cap_exe(env, "gn_cpu_level=x86-64-v4");
     const bool v2 = !v3 && cap_exe(env, "gn_cpu_level=x86-64-v2");
     if (!(v3 && !env.has_avx2) && !(v2 && !env.has_v2)) return false;
+    // review round 5: whole sentences (each a lang key), so a translation never mixes two languages
+    static const char* const kTail[2][2] = {
+        {" needs a CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer, about 2009 and newer), and this PC's CPU "
+         "does not report it.\n\nIf this is a virtual machine, turn on passing the host CPU's features through to it.",
+         " needs a CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer, about 2009 and newer), and this PC's CPU "
+         "does not report it.\n\nOn a Mac this needs an up-to-date CrossOver."},
+        {" needs a CPU with AVX2 (Intel Haswell / AMD Ryzen, about 2013 and newer), and this PC's CPU does not report it."
+         "\n\nIf this is a virtual machine, turn on passing the host CPU's features through to it.",
+         " needs a CPU with AVX2 (Intel Haswell / AMD Ryzen, about 2013 and newer), and this PC's CPU does not report it."
+         "\n\nOn a Mac this needs macOS 15 (Sequoia) or newer, whose Rosetta runs AVX2, and an up-to-date CrossOver."}};
     if (message)
-        *message = std::string("This build of ") + k_gameNames[static_cast<int>(g)] +
-                   (v3 ? " needs a CPU with AVX2 (Intel Haswell / AMD Ryzen, about 2013 and newer)"
-                       : " needs a CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer, about 2009 and newer)") +
-                   ", and this PC's CPU does not report it.\n\n" +
-                   std::string(env.mac ? "On a Mac this needs an up-to-date CrossOver."
-                                       : "If this is a virtual machine, turn on passing the host CPU's features through to it.");
+        *message = std::string("This build of ") + k_gameNames[static_cast<int>(g)] + kTail[v3 ? 1 : 0][env.mac ? 1 : 0];
     return true;
 }
 

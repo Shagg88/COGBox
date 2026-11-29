@@ -301,7 +301,7 @@ if((GN_PGO STREQUAL "use" OR GN_PGO STREQUAL "iruse") AND GN_PGO_PROFILE STREQUA
 endif()
 # gowj_recomp is the recompiled game code (rexglue_setup_target); there is no layer 1 target in Judgment.
 # 0.6.4 (Shagg: "I want to move to the AVX2 only"): the CPU level, the same as Gears 2's GN_CPU_ARCH block.
-# x86-64-v3 (AVX2 / FMA / BMI2) is the default; empty means the default; x86-64 = the old baseline build. Multiply-adds
+# x86-64-v2 (SSE4.2) is the default since 0.7.0 (v3 = AVX2 / FMA / BMI2 in 0.6.4-0.6.9); empty = the default. Multiply-adds
 # are never fused (-ffp-contract=off), as the PowerPC code keeps them separate. cpu_check.cpp (patch 0134, from the
 # shared layer 0) is built for the plain baseline so it can show its message on an older CPU, and is told the level;
 # the launcher reads the same 'gn_cpu_level=' text from the exe.

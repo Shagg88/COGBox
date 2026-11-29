@@ -230,7 +230,7 @@ endif()
 rexglue_setup_target(gow2 GPU_PLUGINS xenos)
 # CPU work (notes/60). GN_RECOMP_NO_PERF_COUNTERS: the SDK's RelWithDebInfo build defines REXGLUE_ENABLE_PROFILING, so
 # every indirect call in the recompiled code bumps one shared atomic counter nothing of ours reads. GN_CPU_ARCH: the CPU
-# level our code and the recompiled code are built for (x86-64-v3 by default since 0.6.4); multiply-adds are
+# level our code and the recompiled code are built for (x86-64-v2 by default since 0.7.0, v3 in 0.6.4-0.6.9); multiply-adds are
 # never fused (-ffp-contract=off), as the PowerPC code keeps them separate.
 option(GN_RECOMP_NO_PERF_COUNTERS "Recompiled code: no SDK perf counter on every indirect call" ON)
 # 0.6.4 (Shagg: "I want to move to the AVX2 only"): x86-64-v3 (AVX2 / FMA / BMI2) is the default for all four games;

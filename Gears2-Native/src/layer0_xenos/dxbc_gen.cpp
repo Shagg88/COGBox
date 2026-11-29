@@ -4415,7 +4415,7 @@ struct VsInterpGen : Gen {
     a.OpMov(R(pc, kX), LU(0));
     a.OpMov(R(pc, kY), Sys(5).Select(2));
     a.OpUShR(R(pc, kZ), Sys(5).Select(3), LU(18));
-    a.OpMov(R(pc, kW), LU(0));  // review: pass counter - at most records + 1 passes (second review N6)
+    a.OpMov(R(pc, kW), LU(0));  // review: pass counter - at most `records` passes (second review N6; the break is at records + 1)
     a.OpLoop();
     {
       Scope sc(*this);

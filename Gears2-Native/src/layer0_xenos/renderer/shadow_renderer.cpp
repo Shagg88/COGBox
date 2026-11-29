@@ -15630,6 +15630,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       REXLOG_INFO("gow2_renderer: query chunk submits (every {} queries) so far: {}", query_chunk_, occ_chunk_submits_total_);
     if (query_lead_ && StrictQueries())
       REXLOG_INFO("gow2_renderer: query section lead submits (perf072) so far: {}", occ_lead_submits_total_);
+    if (backend_ && upscaler_ && REXCVAR_GET(gow2_upscale_record_native))  // review round 5: the recorded path, seen in the log
+      REXLOG_INFO("gow2_renderer: upscaler work recorded without waiting for the recording thread (RecordNative) so far: {}",
+                  backend_->Stats().native_recorded);
     if (backend_ && REXCVAR_GET(gow2_renderer_destroy_no_drain)) {  // (review r070: only with the switch on)
       const gpu::BackendStats& bst = backend_->Stats();
       REXLOG_INFO("gow2_renderer: texture destroys (perf072) so far: {} waited for the recording thread, {} did not",

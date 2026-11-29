@@ -313,6 +313,23 @@ int summary() {
         }
         std::cout << "\n";
     }
+    // 0.7.0 review round 5: who is told "CPU too old" - a v2 exe on a CPU without SSE4.2, an AVX2 (v3) exe on one without
+    // AVX2; a v2 exe on a CPU without AVX2 starts
+    {
+        struct Cpu { const char* marker; bool v2, avx2, blocked; } cases[] = {
+            { "gn_cpu_level=x86-64-v2", false, false, true },  { "gn_cpu_level=x86-64-v2", true, false, false },
+            { "gn_cpu_level=x86-64-v3", true, false, true },   { "gn_cpu_level=x86-64-v3", true, true, false },
+            { "gn_cpu_level=x86-64-v2", true, true, false } };
+        for (const Cpu& c : cases) {
+            Environment e; e.update_ready = true; e.has_v2 = c.v2; e.has_avx2 = c.avx2;
+            const std::string marker = c.marker;
+            e.cap.exe_has = [marker](const std::string& n) { return n == marker; };
+            std::string why;
+            if (blocked_by_cpu(Game::Gears2, e, &why) != c.blocked) {
+                std::cout << "FAIL blocked_by_cpu " << c.marker << " v2 " << c.v2 << " avx2 " << c.avx2 << "\n"; ++fails;
+            }
+        }
+    }
     // ini round trip
     {
         Environment e; e.update_ready = true;
