@@ -91,6 +91,8 @@ add_library(gn_layer0_xenos STATIC
     src/layer0_xenos/devtools/profiler.cpp
 )
 target_include_directories(gn_layer0_xenos PUBLIC src/layer0_xenos/include)
+include(cmake/gn_translator_id.cmake)  # 0.7.0: the DXBC store keyed by the translator
+gn_translator_id(gn_layer0_xenos ${CMAKE_CURRENT_SOURCE_DIR}/src/layer0_xenos)
 include(${CMAKE_SOURCE_DIR}/cmake/spirv_opt.cmake)  # 0.6.1: SPIRV-Tools' optimiser for the Vulkan shader path
 gn_add_spirv_opt(gn_layer0_xenos ${CMAKE_SOURCE_DIR}/third_party)
 # stb_image_write for PNG frame capture (public domain / MIT), from the pinned FLIP checkout (job 031).

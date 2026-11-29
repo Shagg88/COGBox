@@ -13,6 +13,9 @@
 #include <psapi.h>
 #endif
 #include <xenos/renderer/shader_cache.h>
+#if __has_include(<xenos/translator_id.h>)
+#include <xenos/translator_id.h>  // 0.7.0: generated at build time (cmake/gn_translator_id.cmake)
+#endif
 
 #include <xenos/dev_tools.h>
 #include <xenos/edram.h>
@@ -1405,7 +1408,19 @@ void DxbcStorePut(uint64_t key, const dxbc_gen::DxbcTranslation& dt) {
   ++g_dxbc_store.stored;
 }
 // This executable's size and last write time: a rebuilt (or updated) game gets new keys.
-uint64_t ExecutableIdentity() {
+// 0.7.0: the store's identity is the TRANSLATOR's (a build-time hash of the decoder, translators, this file, the xenos
+// headers, the SDK's DXBC assembler and the compiler - cmake/gn_translator_id.cmake), so an update that changes none of
+// them keeps every stored translation; without the generated header (a build that does not run the CMake step), the
+// executable's identity as before.
+[[maybe_unused]] uint64_t ExecutableIdentity();
+uint64_t TranslatorIdentity() {
+#if __has_include(<xenos/translator_id.h>)
+  return uint64_t(XENOS_TRANSLATOR_ID) | 1;
+#else
+  return ExecutableIdentity();
+#endif
+}
+[[maybe_unused]] uint64_t ExecutableIdentity() {
   KeyMix k;
 #ifdef _WIN32
   wchar_t name[32768];
@@ -1433,7 +1448,7 @@ void ShaderCache::SetDxbcStore(const std::filesystem::path& dir) {
   g_dxbc_store.out.clear();
   g_dxbc_store.generation.fetch_add(1, std::memory_order_release);
   if (dir.empty()) return;
-  g_dxbc_store.build = ExecutableIdentity();
+  g_dxbc_store.build = TranslatorIdentity();  // 0.7.0 (was ExecutableIdentity)
   if (!g_dxbc_store.build) {
     REXLOG_WARN("gow2_renderer: DXBC store off (this executable's size / time could not be read)");
     return;
