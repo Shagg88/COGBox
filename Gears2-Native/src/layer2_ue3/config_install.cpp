@@ -1239,6 +1239,9 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     return;
   }
   int written = 0, hashed = 0;
+  // 0.7.0 review S7: only bundles written in THIS run are shown to the game; a failed write must not leave last
+  // launch's edited copy (still in the folder, without this run's hash entry) in use.
+  std::set<std::string> written_now;
   for (const std::string& n : names) {
     // a mod's own copy of the bundle, if one has it, is the one edited (0.2.0)
     const auto modCopy = mods.find(RelKey(rel + "\\" + n));
@@ -1313,6 +1316,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     if (table > 0) ++hashed;
     else if (table == 0 && (n == "Coalesced_int.bin" || written == 0))
       REXLOG_WARN("ue3_ini_edits: {}: not in the game's start-up hash table - it may refuse the edited copy", n);
+    written_now.insert(n);
     ++written;
   }
   if (!written) return;
@@ -1334,7 +1338,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   }
   if (with_toc && mods.empty()) {
     for (const std::string& n : names)
-      if (fs::exists(out_dir / n, ec)) mods[RelKey(rel + "\\" + n)] = out_dir / n;
+      if (written_now.count(n)) mods[RelKey(rel + "\\" + n)] = out_dir / n;
     REXLOG_INFO("ue3_ini_edits: {} edit(s) applied to {} config bundle(s); {} hash table entries updated; table of "
                 "contents found - shown through the mods' folder view, which rewrites their table-of-contents lines",
                 edits.size(), written, hashed);
@@ -1342,13 +1346,13 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   }
   if (!mods.empty()) {   // 0.2.0: into the mods' overlay (the mods' own copies of these bundles were the ones edited)
     for (const std::string& n : names)
-      if (fs::exists(out_dir / n, ec)) mods[RelKey(rel + "\\" + n)] = out_dir / n;
+      if (written_now.count(n)) mods[RelKey(rel + "\\" + n)] = out_dir / n;
     REXLOG_INFO("ue3_ini_edits: {} edit(s) applied to {} config bundle(s); shown through the mods' folder view", edits.size(), written);
     return;
   }
   std::set<std::string> replaced;
   for (const std::string& n : names)
-    if (fs::exists(out_dir / n, ec)) replaced.insert(Lower(n));
+    if (written_now.count(n)) replaced.insert(Lower(n));
   auto overlay = std::make_unique<OverlayDevice>(kOverlayDevice, src_dir, out_dir, replaced);
   OverlayDevice* view = overlay.get();
   if (!overlay->Initialize() || !runtime->file_system()->RegisterDevice(std::move(overlay))) {

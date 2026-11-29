@@ -911,6 +911,9 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     return;
   }
   int written = 0, hashed = 0;
+  // 0.7.0 review S7: only bundles written in THIS run are shown to the game; a failed write must not leave last
+  // launch's edited copy (still in the folder, without this run's hash entry) in use.
+  std::set<std::string> written_now;
   std::vector<std::pair<std::string, std::pair<uint64_t, std::string>>> new_entries;  // bundle -> size, MD5
   for (const std::string& n : names) {
     // 0.2.0: a mod's own copy of the bundle, if one has it, is the one edited; the start-up hash table still names the
@@ -964,12 +967,13 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     if (table > 0) ++hashed;
     else if (table == 0 && !with_toc && log_this)
       REXLOG_WARN("ue3_ini_edits: {}: not in the game's start-up hash table - it may refuse the edited copy", n);
+    written_now.insert(n);
     ++written;
   }
   if (!written) return;
   std::set<std::string> replaced;
   for (const std::string& n : names)
-    if (fs::exists(out_dir / n, ec)) replaced.insert(AsciiLower(bundle_rel + n));
+    if (written_now.count(n)) replaced.insert(AsciiLower(bundle_rel + n));
   int toc_lines = 0;
   for (const std::string& t : tocs) {
     std::ifstream in(parent_dir / t, std::ios::binary);
