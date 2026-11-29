@@ -13,6 +13,8 @@
 // an earlier search of an incomplete image copy missed it), so both are updated.
 // --ue3_package_patches (notes/25): patched script packages go through the same overlay (ue3/package_patch.h).
 // Our code (MIT).
+#include <chrono>
+#include <thread>
 #include <ue3/config_bundle.h>
 #include <ue3/mod_extras.h>
 #include <ue3/package_patch.h>
@@ -114,8 +116,15 @@ static bool WriteWholeFile(const std::filesystem::path& path, const void* data, 
       return false;
     }
   }
+  // 0.7.0 (review A R6): an antivirus scanner can hold the fresh file for a moment - a few more tries (~1 s in all)
+  // before this start goes without the edited ini
   std::error_code ec;
-  std::filesystem::rename(staging, path, ec);
+  for (int tries = 0; tries < 10; ++tries) {
+    ec.clear();
+    std::filesystem::rename(staging, path, ec);
+    if (!ec) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
   if (ec) {
     std::error_code ignored;
     std::filesystem::remove(staging, ignored);

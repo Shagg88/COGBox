@@ -12,6 +12,8 @@
 // files and the bundle folder below it). Gears 3 also has Gears 2's start-up SHA-1 table (job 050: 9 entries updated;
 // an earlier search of an incomplete image copy missed it), so both are updated.
 // Our code (MIT).
+#include <chrono>
+#include <thread>
 #include <ue3/config_bundle.h>
 #include <ue3/main_menu_exit.h>
 #include <ue3/gowj_pause_package_patch.h>  // GitHub #420 (task 13)
@@ -124,8 +126,15 @@ static bool WriteWholeFile(const std::filesystem::path& path, const void* data, 
       return false;
     }
   }
+  // 0.7.0 (review A R6): an antivirus scanner can hold the fresh file for a moment - a few more tries (~1 s in all)
+  // before this start goes without the edited ini
   std::error_code ec;
-  std::filesystem::rename(staging, path, ec);
+  for (int tries = 0; tries < 10; ++tries) {
+    ec.clear();
+    std::filesystem::rename(staging, path, ec);
+    if (!ec) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
   if (ec) {
     std::error_code ignored;
     std::filesystem::remove(staging, ignored);
