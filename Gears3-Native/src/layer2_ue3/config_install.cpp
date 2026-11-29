@@ -79,6 +79,26 @@ REXCVAR_DEFINE_BOOL(gow3_playlist_names, true, "ui",
                     "Name the Forces of Nature Guardian playlist, which no shipped text names (ue3/playlist_names.h); restart");
 
 namespace {
+// Review A (R1): the 25 Nov fix for "the game stopped at start when the update folder went away mid-scan" covered one
+// loop. A range-for over fs::directory_iterator throws from its increment, and directory_entry::is_regular_file() /
+// is_directory() without an error code throw when an entry's status cannot be read (a junction or cloud placeholder
+// whose target is gone, a network or USB folder that drops). Every scan here now reads the folder with error codes:
+// what could be read is returned, an unreadable entry counts as neither a file nor a folder.
+static std::vector<std::filesystem::directory_entry> ReadFolder(const std::filesystem::path& dir) {
+  std::vector<std::filesystem::directory_entry> entries;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) entries.push_back(*it);
+  return entries;
+}
+static bool IsFileEntry(const std::filesystem::directory_entry& e) {
+  std::error_code ec;
+  return e.is_regular_file(ec) && !ec;
+}
+static bool IsFolderEntry(const std::filesystem::directory_entry& e) {
+  std::error_code ec;
+  return e.is_directory(ec) && !ec;
+}
+
 // 0.7.0 (28 Nov reviews): every file this writes for the game's view is written whole - to <name>.new, closed and
 // checked, then renamed over the old one; a failed write or close removes the .new and leaves the old file as it was.
 static bool WriteWholeFile(const std::filesystem::path& path, const void* data, size_t size) {
@@ -270,8 +290,8 @@ bool ReadFileCi(const std::filesystem::path& dir, const std::string& name, std::
   std::error_code ec;
   std::string real;
   // #420: the name as the folder spells it (Windows finds "engine.xxx" too, but the overlay's lookup is by exact name).
-  for (const auto& e : fs::directory_iterator(dir, ec))
-    if (e.is_regular_file() && AsciiLower(e.path().filename().string()) == AsciiLower(name)) real = e.path().filename().string();
+  for (const auto& e : ReadFolder(dir))
+    if (IsFileEntry(e) && AsciiLower(e.path().filename().string()) == AsciiLower(name)) real = e.path().filename().string();
   if (real.empty()) return false;
   std::ifstream in(dir / real, std::ios::binary);
   out->assign(std::istreambuf_iterator<char>(in), {});
@@ -673,17 +693,17 @@ void InstallModOverlay(rex::Runtime* runtime, std::map<std::string, std::filesys
   int devices = 0;
   for (auto& [top, map] : byTop) {
     fs::path topdir;
-    for (const auto& e : fs::directory_iterator(game, ec))
-      if (e.is_directory() && ModLower(rex::path_to_utf8(e.path().filename())) == top) topdir = e.path();
+    for (const auto& e : ReadFolder(game))
+      if (IsFolderEntry(e) && ModLower(rex::path_to_utf8(e.path().filename())) == top) topdir = e.path();
     if (topdir.empty()) {
       REXLOG_WARN("ue3_mods: the game has no folder '{}' - {} file(s) there skipped", top, map.size());
       continue;
     }
     // the table of contents: replaced files get their new size and MD5, added files a new line
-    for (const auto& e : fs::directory_iterator(topdir, ec)) {
+    for (const auto& e : ReadFolder(topdir)) {
       const std::string tname = rex::path_to_utf8(e.path().filename());
       const std::string tl = ModLower(tname);
-      if (!e.is_regular_file() || tl.find("toc") == std::string::npos || tl.size() < 4 || tl.substr(tl.size() - 4) != ".txt") continue;
+      if (!IsFileEntry(e) || tl.find("toc") == std::string::npos || tl.size() < 4 || tl.substr(tl.size() - 4) != ".txt") continue;
       const auto edited = map.find(tl);   // the config edits' copy of this table of contents, when they made one
       std::ifstream in(edited != map.end() ? edited->second : e.path(), std::ios::binary);
       std::string text((std::istreambuf_iterator<char>(in)), {}), outText;
@@ -722,7 +742,7 @@ void InstallModOverlay(rex::Runtime* runtime, std::map<std::string, std::filesys
         outText += line + "\r\n";
       }
       bool has_main = false;
-      for (const auto& e2 : fs::directory_iterator(topdir, ec))
+      for (const auto& e2 : ReadFolder(topdir))
         if (ModLower(rex::path_to_utf8(e2.path().filename())) == "xbox360toc.txt") has_main = true;
       const bool add_here = !has_main || tl == "xbox360toc.txt";
       for (const auto& [k, host] : files) {
@@ -799,9 +819,9 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   // Gears 3: table-of-contents files beside the bundle folder -> the overlay covers that parent folder.
   std::vector<std::string> tocs;
   const fs::path parent_dir = src_dir.parent_path();
-  for (const auto& e : fs::directory_iterator(parent_dir, ec)) {
+  for (const auto& e : ReadFolder(parent_dir)) {
     const std::string n = AsciiLower(e.path().filename().string());
-    if (e.is_regular_file() && n.find("toc") != std::string::npos && n.ends_with(".txt"))
+    if (IsFileEntry(e) && n.find("toc") != std::string::npos && n.ends_with(".txt"))
       tocs.push_back(e.path().filename().string());
   }
   const bool with_toc = !tocs.empty();
@@ -811,9 +831,9 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   fs::create_directories(out_dir, ec);
   std::vector<std::string> names;  // files we replace, in the bundle folder
   if (!edits.empty() || exit_menu || playlist_names)
-    for (const auto& e : fs::directory_iterator(src_dir, ec)) {
+    for (const auto& e : ReadFolder(src_dir)) {
       const std::string n = e.path().filename().string();
-      if (e.is_regular_file() && n.size() > 14 && n.rfind("Coalesced_", 0) == 0 && n.ends_with(".bin")) names.push_back(n);
+      if (IsFileEntry(e) && n.size() > 14 && n.rfind("Coalesced_", 0) == 0 && n.ends_with(".bin")) names.push_back(n);
     }
   if (!edits.empty() && names.empty()) REXLOG_WARN("ue3_ini_edits: no Coalesced_*.bin in {}", src_dir.string());
   int written = 0, hashed = 0;
