@@ -10862,6 +10862,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       v.z_max *= 0.5f;
     }
     ApplyGuardBand(v, r, prim == 0x08);  // 0.7.0
+    // 0.7.0 census (Xenia Edge 9a37a36f9: the Xenos clips Z / W BEFORE PA_CL_VTE_CNTL converts a Z/W or 1/W position,
+    // so such draws would need two raw clip distances): how often do the Gears draw that with clipping on? Logged, not
+    // changed - the clip-distance outputs are built only if a game does it.
+    if (!v.clip_disabled && (v.z_divided_by_w || !v.w_not_reciprocal) && ++raw_z_clip_draws_ <= 4)
+      REXLOG_INFO("gow2_renderer: raw-Z clip census: draw with clipping on and a {} position (frame {} draw {} vs {:016X} "
+                  "ps {:016X}; {} so far)", v.z_divided_by_w ? "Z/W" : "1/W", frame_ + 1, draw_index_, vs_hash, ps_hash,
+                  raw_z_clip_draws_);
     SystemConstants sc{};
     sc.sys0[0] = (v.w_not_reciprocal ? 1u : 0u) | (v.xy_divided_by_w ? 2u : 0u) | (v.z_divided_by_w ? 4u : 0u) |
                  (ps.raster.primitive_polygonal ? 8u : 0u) |
@@ -15641,6 +15648,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   bool ps_placeholder_ = true;  // --gow2_renderer_ps_placeholder (0.7.0)
   bool rect_list_depth_clamp_ = true;  // --gow2_renderer_rect_list_depth_clamp (0.7.0)
   bool guard_band_ = true;  // --gow2_renderer_guard_band (0.7.0)
+  uint64_t raw_z_clip_draws_ = 0;  // 0.7.0 census
   bool clamp_next_base_ = true;  // --gow2_renderer_clamp_next_base
   int alt_mode_ = 0;           // --gow2_renderer_alt_rule: 0 off, 2 always
   bool alt_active_ = false;
