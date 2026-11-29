@@ -65,7 +65,10 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
 - **Off by default, not measured as a gain** (switches kept): recipe play workers, recipe priority, translate-async, recipe
   yield, destroy without drain, query lead submit, texture pre-load, no-alpha-test variants made ahead
   (`--gow2_renderer_precreate_no_alpha`), early export-only pipelines (`--gow2_renderer_export_pipeline_early`).
-- Speed (cold cache, uncapped, 0.6.9 vs 0.7.0, b2400m): TODO numbers.
+- Speed on a first play (empty shader cache, uncapped, mean frame time 0.6.9 -> 0.7.0, b2400m, two runs each): Judgment
+  Rooftops 14.9 -> 12.1 ms and University 13.1 -> 11.3 ms; Gears 3 Hanover 7.6 -> 7.0 ms; Gears 2 chapter 9 11.6 -> 7.9 ms;
+  Gears 1, Gears 3 Coast and Gears 2 chapter 3 the same. Fewer draws wait for shaders in Gears 1, Gears 3 and Judgment, more
+  in Gears 2 (vertex shaders now translated in the background).
 - Known: Gears 3's first launch (empty shader cache) still has a ~0.45 s hitch at the level start and ~0.3 s at the first
   menu; four Gears 1 chapters have recipes for their opening only.
 
