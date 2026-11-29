@@ -1,0 +1,35 @@
+diff --git a/src/codegen/builders/vector.cpp b/src/codegen/builders/vector.cpp
+index ffadad5e..6cdebf34 100644
+--- a/src/codegen/builders/vector.cpp
++++ b/src/codegen/builders/vector.cpp
+@@ -113,15 +113,28 @@ bool build_vnmsubfp(BuilderContext& ctx) {
+   return true;
+ }
+ 
++// COGBox patch 136 (found by Xenia Canary 7ff152a5a): vmaxfp / vminfp return a NaN operand (vA first, then vB) quieted,
++// as the console does; the x86 max / min return the second operand whenever either is NaN. The ordered result is
++// unchanged (one max / min); the NaN lanes are selected after it.
++static void EmitVecFpMinMax(BuilderContext& ctx, const char* op) {
++  ctx.println("\t{{ const simde__m128 a = simde_mm_load_ps({}.f32), b = simde_mm_load_ps({}.f32);",
++              ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
++  ctx.println("\t  const simde__m128 q = simde_mm_castsi128_ps(simde_mm_set1_epi32(0x00400000));");
++  ctx.println("\t  simde__m128 r = simde_mm_{}_ps(a, b);", op);
++  ctx.println("\t  r = simde_mm_blendv_ps(r, simde_mm_or_ps(b, q), simde_mm_cmpunord_ps(b, b));");
++  ctx.println("\t  r = simde_mm_blendv_ps(r, simde_mm_or_ps(a, q), simde_mm_cmpunord_ps(a, a));");
++  ctx.println("\t  simde_mm_store_ps({}.f32, r); }}", ctx.v(ctx.insn.operands[0]));
++}
++
+ bool build_vmaxfp(BuilderContext& ctx) {
+   ctx.emit_set_flush_mode(true);
+-  ctx.emit_vec_fp_binary("max");
++  EmitVecFpMinMax(ctx, "max");
+   return true;
+ }
+ 
+ bool build_vminfp(BuilderContext& ctx) {
+   ctx.emit_set_flush_mode(true);
+-  ctx.emit_vec_fp_binary("min");
++  EmitVecFpMinMax(ctx, "min");
+   return true;
+ }
+ 

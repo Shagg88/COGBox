@@ -355,3 +355,8 @@ Gears 3 and Judgment use the same runtime.
   behaviour, c3b4393c0); a splatted count keeps the old whole-vector shift. Syntax-checked on Linux clang (no new
   errors / warnings); the vsl / vsr change checked against a byte model on 200,000 random vectors. Apply it in the SDK
   root (`git apply`) after 132 (it also applies on 0.7.0's SDK alone). Report: agentG/REPORT.md.
+- `sdk-patch136-vmaxfp-vminfp-nan.diff` (0.7.0, after 134 / 135; the CODE GENERATOR, games must be regenerated; NOT BUILT yet): vmaxfp /
+  vminfp (and the 128 forms) return the NaN operand quieted (vA first, then vB) as the console does - the x86 max / min returned the
+  second operand whenever either was NaN (found by Xenia Canary 7ff152a5a; our own form: one max / min, then the NaN lanes selected).
+  Checked in the cloud against the rule: 0 mismatches in 1,600,000 lanes (random bits plus NaN / Inf / signed zero edges).
+  Apply in the SDK root (`git apply`) after 134.
