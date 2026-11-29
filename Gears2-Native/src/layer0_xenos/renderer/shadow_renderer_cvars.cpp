@@ -63,6 +63,8 @@ REXCVAR_DEFINE_INT32(gow2_renderer_recipe_priority, -3, "Gears2",
                      "0.7.0: Windows priority of the pipeline workers while they build chapter recipe pack pipelines: -3 "
                      "auto (below normal while gow2_renderer_recipe_play_workers limits them, else the workers' own), -2 "
                      "lowest, -1 below normal, 0 normal (0.7.0). A pipeline a draw needs is never a recipe job");
+REXCVAR_DEFINE_BOOL(gow2_renderer_ps_translate_async, true, "Gears2",
+                    "0.7.0 (Xenia Edge's rule, 5845f3437 / 1be1bd269: a draw never translates a pixel shader on its own thread): a game pixel shader the renderer has not seen yet is translated on the shader workers instead of inside the frame that first draws it (Gears 3 / Judgment: 400-700 of them in the first gameplay frame, ~0.7 ms each = the level-start freeze). Until it is ready its draws follow the existing rules (stand-in wait budget, exports wait, cosmetic draws deferred, chapter hold). false = translated in the frame, as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_translate_async, false, "Gears2",
                     "r070 (job b2398q: from a cold shader cache the chapter recipe pack translated its shaders on the "
                     "renderer thread - ~20% of it, Gears 3 ~10.2 ms frames against ~8.2 for the first ~30 s): those "

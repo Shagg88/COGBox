@@ -655,14 +655,16 @@ void ShaderCache::Worker(ShaderCompiler* compiler) {
       q.pop_front();
     }
     const auto t0 = std::chrono::steady_clock::now();
-    if(job->overlay_job) {
+    if (job->dxbc_job) {
+      RunDxbcJob(*job);
+    } else if(job->overlay_job) {
       const auto program=ucode::Decode(job->overlay_dwords.data(),job->overlay_dwords.size(),false,job->overlay_decode);
       auto translated=dxbc_gen::TranslateToDxbc(program,job->overlay_options);
       job->ok=translated.ok;job->bytecode=std::move(translated.bytecode);job->messages=translated.unsupported;
       job->overlay_dwords.clear();
     } else job->ok = compiler->Compile(job->hlsl, job->stage, backend_.GetShaderIL(), job->bytecode, job->messages);
     job->ms = MsSince(t0);
-    if(!job->overlay_job) SaveToDisk(job->name, job->bytecode, job->hlsl, job->messages, job->ok);
+    if(!job->overlay_job && !job->dxbc_job) SaveToDisk(job->name, job->bytecode, job->hlsl, job->messages, job->ok);
     job->hlsl.clear();
     job->hlsl.shrink_to_fit();
     {
@@ -688,10 +690,54 @@ void ShaderCache::NoteLiveWait(const Job& job) {
               "over 50 ms {}, over 200 ms {}", n, v[n / 2], v[n * 9 / 10], v[std::min(n - 1, n * 99 / 100)], v.back(), over50, over200);
 }
 
+static void ApplyMeta(GuestShader& s, const hlsl::Translation& tr);  // (defined with the DXBC back end below)
+
 void ShaderCache::FinishJob(std::unique_ptr<Job> job) {
   ++finished_jobs_;  // r070 (review): a pending shader became ready / failed (the recipe idle poll looks again)
   --in_flight_;
   NoteLiveWait(*job);
+  if (job->dxbc_job) {  // 0.7.0: a game pixel shader translated on a worker - AdoptDxbc's steps on the same entry
+    GuestShader& s = *job->shader;
+    const bool spirv = backend_.GetShaderIL() == gpu::ShaderIL::kSpirv;
+    ++async_ps_done_;
+    async_ps_ms_ += job->ms;  // background time (not the renderer's own translate_ms)
+    if ((async_ps_done_ & (async_ps_done_ - 1)) == 0)
+      REXLOG_INFO("gow2_renderer: pixel shaders translated in the background (0.7.0, Xenia Edge's rule): {} done of {} "
+                  "queued, {:.0f} ms on the workers, {} went to the HLSL path", async_ps_done_, async_ps_queued_,
+                  async_ps_ms_, async_ps_fallbacks_);
+    if (job->ok) {
+      ApplyMeta(s, job->dxbc_meta);
+      s.precise_positions = false;
+      s.depth_remap_ready = true;
+      s.uses_textures = s.texture_slots != 0;
+      s.simplifications = uint32_t(job->dxbc_meta.simplifications.size());
+      s.dxbc = !spirv;
+      ++stats_.dxbc;
+      ++stats_.translated;
+      NoteSlowTranslate(s.ucode_hash, false, job->ms, job->dxbc_dwords.size(), "game (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
+      if (job->dxbc_spv_pending) {  // as AdoptDxbc: the module comes from SpvWorker
+        s.state = ShaderState::kPending;
+        QueueSpirv(s, job->bytecode, job->dxbc_options.spirv_precise, false);
+        return;
+      }
+      s.handle = backend_.CreateShader(gpu::ShaderStage::kPixel, job->bytecode.data(), job->bytecode.size());
+      s.state = s.handle ? ShaderState::kReady : ShaderState::kFailed;
+      if (!s.handle) {
+        ++stats_.errors;
+        s.error = spirv ? "CreateShader failed for the converted SPIR-V" : "CreateShader failed for the DXBC";
+        REXLOG_WARN("gow2_renderer: SHADER-FAIL ps-{:016X} ({}): {}", s.ucode_hash, spirv ? "DXBC -> SPIR-V" : "DXBC", s.error);
+      }
+      return;
+    }
+    ++stats_.dxbc_fallbacks;
+    ++async_ps_fallbacks_;
+    REXLOG_WARN("gow2_renderer: DXBC back end: ps-{:016X} goes through the HLSL path ({})", s.ucode_hash, job->messages);
+    s.dxbc = false;
+    const ucode::Program program = ucode::Decode(job->dxbc_dwords.data(), job->dxbc_dwords.size(), false, job->dxbc_decode);
+    HlslTail(s, program, job->dxbc_options, std::string(), false, job->dxbc_tess, false, std::chrono::steady_clock::now(),
+             job->dxbc_dwords.size());
+    return;
+  }
   if(job->overlay_job && job->ok && backend_.GetShaderIL()==gpu::ShaderIL::kSpirv) {
     // Reuse upstream's low-priority, concurrency-limited conversion backlog.
     // Native UI must not bypass those frame-pacing safeguards during warm-up.
@@ -761,6 +807,13 @@ bool ShaderCache::WaitReady(const GuestShader& s, double budget_ms) {
         if (moved) break;
       }
     }
+  }
+  if (mine && mine->dxbc_job) {  // 0.7.0: still queued - translated here (well under a millisecond as a rule)
+    const auto t0 = std::chrono::steady_clock::now();
+    RunDxbcJob(*mine);
+    mine->ms = MsSince(t0);
+    FinishJob(std::move(mine));
+    return s.state != ShaderState::kPending;
   }
   if (mine) {
     if (mine->warm) mine->warm = false, mine->queued_at = std::chrono::steady_clock::now();
@@ -1683,6 +1736,17 @@ void ShaderCache::Promote(const GuestShader& s) {
   }
 }
 
+void ShaderCache::RunDxbcJob(Job& job) {  // any thread: a pure function of the program, the options and the store
+  const ucode::Program program = ucode::Decode(job.dxbc_dwords.data(), job.dxbc_dwords.size(), false, job.dxbc_decode);
+  bool pending = false;
+  dxbc_gen::DxbcTranslation dt = TranslateDxbcFor(program, job.dxbc_options, job.dxbc_spirv, &pending, job.dxbc_key);
+  job.ok = dt.ok;
+  job.bytecode = std::move(dt.bytecode);
+  job.dxbc_meta = std::move(dt.meta);
+  job.messages = std::move(dt.unsupported);
+  job.dxbc_spv_pending = pending;
+}
+
 const GuestShader& ShaderCache::AdoptDxbc(uint64_t key, std::unique_ptr<GuestShader> s,
                                           const std::vector<uint8_t>& bytecode, const hlsl::Translation& meta,
                                           bool spv_pending, uint32_t spv_flags) {
@@ -2505,6 +2569,39 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     REXLOG_INFO("gow2_renderer: {}-{:016X} from the override folder ({} bytes)", is_vertex ? "vs" : "ps", ucode_hash,
                 override_hlsl.size());
   const bool spirv = backend_.GetShaderIL() == gpu::ShaderIL::kSpirv;
+  // 0.7.0 (Xenia Edge 5845f3437 / 1be1bd269: a draw never translates a pixel shader on its own thread): a game pixel
+  // shader the draw thread has not seen is translated on a worker; until then it is pending, and its draws wait or are
+  // left out by the existing rules (stand-in budget, exports wait, cosmetic draws deferred, the chapter hold). The
+  // analysis above (kills, depth, colour targets, memexport, texture slots) is already set for those rules.
+  if (async_ps_ && !is_vertex && !warm && !precreating_ && !workers_.empty() && dxbc_ && override_hlsl.empty() && !pcss &&
+      !hlsl_path && (backend_.GetShaderIL() == gpu::ShaderIL::kDxil || spirv)) {
+    auto job = std::make_unique<Job>();
+    job->dxbc_job = true;
+    job->shader = s.get();
+    job->stage = gpu::ShaderStage::kPixel;
+    char nm[24];
+    std::snprintf(nm, sizeof(nm), "ps-%016llX", static_cast<unsigned long long>(ucode_hash));
+    job->name = nm;
+    job->dxbc_dwords.assign(dwords, dwords + dword_count);
+    job->dxbc_options = options;
+    job->dxbc_decode = decode_options;
+    job->dxbc_key = DxbcStoreKey(dwords, dword_count, is_vertex, decode_options, options);
+    job->dxbc_tess = tess_quad_segments;
+    job->dxbc_spirv = spirv;
+    s->dxbc = !spirv;
+    s->state = ShaderState::kPending;
+    GuestShader& ref = *s;
+    map.emplace(key, std::move(s));
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      queue_.push_back(std::move(job));
+    }
+    wake_.notify_one();
+    ++in_flight_;
+    ++stats_.queued;
+    ++async_ps_queued_;
+    return ref;
+  }
   if (dxbc_ && override_hlsl.empty() && !pcss && !hlsl_path && (backend_.GetShaderIL() == gpu::ShaderIL::kDxil || spirv)) {
     bool spv_pending = false;  // 0.6.2: on Vulkan a store miss is converted on a background thread, not here
     dxbc_gen::DxbcTranslation dt = TranslateDxbcFor(program, options, spirv, &spv_pending,   // patch 0084: shared with the warm-up
@@ -2517,6 +2614,17 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     REXLOG_WARN("gow2_renderer: DXBC back end: {}-{:016X} goes through the HLSL path ({})", is_vertex ? "vs" : "ps",
                 ucode_hash, dt.unsupported);
   }
+  GuestShader& ref = *s;
+  HlslTail(ref, program, options, std::move(override_hlsl), pcss, tess_quad_segments, warm, t0, dword_count);
+  map.emplace(key, std::move(s));
+  return ref;
+}
+
+void ShaderCache::HlslTail(GuestShader& ref, const ucode::Program& program, const hlsl::HlslOptions& options,
+                           std::string override_hlsl, bool pcss, uint32_t tess_quad_segments, bool warm,
+                           std::chrono::steady_clock::time_point t0, size_t dword_count) {
+  const uint64_t ucode_hash = ref.ucode_hash;
+  const bool is_vertex = ref.is_vertex;
   hlsl::Translation tr = hlsl::TranslateToHlsl(program, options);
   if (!override_hlsl.empty()) tr.hlsl = std::move(override_hlsl);  // the translation's resource / constant layout stays
   if (pcss) {
@@ -2528,17 +2636,17 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
   NoteSlowTranslate(ucode_hash, is_vertex, MsSince(t0), dword_count, warm ? "warm" : "game", "HLSL");
   stats_.translate_ms += MsSince(t0);
   ++stats_.translated;
-  s->texture_slots |= tr.texture_slots_2d | tr.texture_slots_3d | tr.texture_slots_cube;
-  s->texture_slots_2d = tr.texture_slots_2d;
-  s->texture_slots_cube = tr.texture_slots_cube;
-  s->texture_slots_3d = tr.texture_slots_3d;
-  s->float_constants = std::max<uint32_t>(tr.float_constants, 1);
+  ref.texture_slots |= tr.texture_slots_2d | tr.texture_slots_3d | tr.texture_slots_cube;
+  ref.texture_slots_2d = tr.texture_slots_2d;
+  ref.texture_slots_cube = tr.texture_slots_cube;
+  ref.texture_slots_3d = tr.texture_slots_3d;
+  ref.float_constants = std::max<uint32_t>(tr.float_constants, 1);
   // An empty read set still uploads c0 (as before); a compacted layout keeps its own bounds.
-  s->float_constants_low = tr.float_constants_low == tr.float_constants_high ? s->float_constants : tr.float_constants_low;
-  s->float_constants_high = tr.float_constants_low == tr.float_constants_high ? s->float_constants : tr.float_constants_high;
-  for (int i = 0; i < 4; ++i) s->float_constants_read[i] = tr.float_constants_read[i];
-  s->float_constants_relative = tr.float_constants_relative;
-  s->memexport_stream_constants = tr.memexport_stream_constants;
+  ref.float_constants_low = tr.float_constants_low == tr.float_constants_high ? ref.float_constants : tr.float_constants_low;
+  ref.float_constants_high = tr.float_constants_low == tr.float_constants_high ? ref.float_constants : tr.float_constants_high;
+  for (int i = 0; i < 4; ++i) ref.float_constants_read[i] = tr.float_constants_read[i];
+  ref.float_constants_relative = tr.float_constants_relative;
+  ref.memexport_stream_constants = tr.memexport_stream_constants;
   if (is_vertex) {
     // Bit-identical clip-space positions between shaders that draw the same geometry (prepass vs base pass, notes/42
     // "Depth"): mark the register file and the position output precise, so DXC keeps every operation feeding them as
@@ -2551,7 +2659,7 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     };
     const bool a = mark("\n  float4 r[", "\n  precise float4 r[");
     const bool b = mark("\n  float4 xe_opos = ", "\n  precise float4 xe_opos = ");
-    s->precise_positions = a && b;
+    ref.precise_positions = a && b;
   }
   if (!is_vertex) {
     // D24FS8 targets keep guest depth * 0.5 on the host (system flag 64, the reference's full_float24_in_0_to_1
@@ -2567,10 +2675,10 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     if (at_out != std::string::npos)
       tr.hlsl.replace(at_out, out.size(),
                       "  o.depth = ((xe_sys0.x & 64u) != 0u) ? saturate(xe_odepth.x) * 0.5 : xe_odepth.x;\n");
-    s->depth_remap_ready = !s->writes_depth || at_out != std::string::npos;
+    ref.depth_remap_ready = !ref.writes_depth || at_out != std::string::npos;
   }
-  s->uses_textures = s->texture_slots != 0;
-  s->simplifications = uint32_t(tr.simplifications.size());
+  ref.uses_textures = ref.texture_slots != 0;
+  ref.simplifications = uint32_t(tr.simplifications.size());
   char stem[48];
   if (is_vertex && tess_quad_segments)
     std::snprintf(stem, sizeof(stem), "vs-tess%u-%016llX", tess_quad_segments, static_cast<unsigned long long>(ucode_hash));
@@ -2581,7 +2689,6 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
   const gpu::ShaderStage stage = is_vertex ? gpu::ShaderStage::kVertex : gpu::ShaderStage::kPixel;
   const std::string name = FileName(stem, tr.hlsl);
   std::vector<uint8_t> bytecode;
-  GuestShader& ref = *s;
   const auto disk_t0 = std::chrono::steady_clock::now();
   bool from_pack = false;
   const bool on_disk = LoadFromDisk(name, bytecode, &from_pack);
@@ -2614,8 +2721,6 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     ++stats_.errors;
     REXLOG_WARN("gow2_renderer: SHADER-FAIL {}: {}", name, ref.error);
   }
-  map.emplace(key, std::move(s));
-  return ref;
 }
 
 gpu::ShaderHandle ShaderCache::GetBuiltin(const std::string& name, const std::string& hlsl_in, gpu::ShaderStage stage) {

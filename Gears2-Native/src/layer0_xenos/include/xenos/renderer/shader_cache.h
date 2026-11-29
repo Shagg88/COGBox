@@ -306,6 +306,7 @@ class ShaderCache {
   // --gow2_renderer_shader_backend=dxbc: guest shaders are translated straight to DXBC (D3D12 only). Set once,
   // before the first Get.
   void SetDxbc(bool on) { dxbc_ = on; }
+  void SetAsyncPixelShaders(bool on) { async_ps_ = on; }  // 0.7.0: game pixel shaders translated on the workers
   // Patch 0060 (DXBC back end): slim = the exact size cuts (operands in place, no needless one-pass loop, branch-free
   // pixel prologue - the same values); canary_maths = Canary's max / min / clamp rules. Set once, before the first Get.
   void SetDxbcSlim(bool slim, bool canary_maths) {
@@ -342,7 +343,25 @@ class ShaderCache {
     // FinishJob ("shader waits (needed now)"); backlog jobs are not counted until a draw promotes them.
     bool warm = false;
     std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
+    // 0.7.0 (Xenia Edge's rule: a draw never translates a pixel shader itself): a game pixel shader's DXBC translation
+    // (store lookup or translation, and on Vulkan its SPIR-V when not async) done on a worker; FinishJob makes the module.
+    bool dxbc_job = false;
+    std::vector<uint32_t> dxbc_dwords;
+    hlsl::HlslOptions dxbc_options;
+    ucode::DecodeOptions dxbc_decode;
+    uint64_t dxbc_key = 0;
+    uint32_t dxbc_tess = 0;
+    bool dxbc_spirv = false, dxbc_spv_pending = false;
+    hlsl::Translation dxbc_meta;
   };
+  void RunDxbcJob(Job& job);  // the worker's half of a dxbc_job (also WaitReady, inline)
+  // GetImpl's HLSL path for one shader (also a background DXBC translation that the DXBC back end could not take).
+  void HlslTail(GuestShader& ref, const ucode::Program& program, const hlsl::HlslOptions& options, std::string override_hlsl,
+                bool pcss, uint32_t tess_quad_segments, bool warm, std::chrono::steady_clock::time_point t0,
+                size_t dword_count);
+  bool async_ps_ = false;  // --gow2_renderer_ps_translate_async (0.7.0)
+  uint64_t async_ps_queued_ = 0, async_ps_done_ = 0, async_ps_fallbacks_ = 0;
+  double async_ps_ms_ = 0.0;
   std::vector<float> live_waits_;   // 0.7.0: ms, FinishJob (the caller's thread)
   void NoteLiveWait(const Job& job);
   void SpvWorker();
