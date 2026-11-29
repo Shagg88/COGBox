@@ -3796,6 +3796,7 @@ class D3D12Backend final : public Backend {
     }
     return t.resource;
   }
+  void WaitNativeRecorded() override { proxy_.Drain(); }
   bool RecordNative(const TextureHandle* textures, const uint32_t* states, uint32_t count,
                     std::function<void(void*, void* const*)> fn) override {
     if (native_open_ || count > 8 || !fn || !Recording()) return false;

@@ -5601,6 +5601,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
       if (!up_depth_pipe_ || !up_motion_pipe_) {
         REXLOG_WARN("gow2_upscaler: helper shaders failed to compile; off");
+        backend_->WaitNativeRecorded();  // perf072 review: queued DLSS / FSR work may still use the SDK objects
         upscaler_.reset();
         if (!ao_camera) return;
         up_camera_only_ = true;  // notes/80: the AO keeps its camera
@@ -7128,6 +7129,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     if (upscaler_ && !upscaler_->Configure(*backend_, cw, ch, cow, coh, hdr, persp && infinite, depth_inverted)) {
       REXLOG_WARN("gow2_upscaler: {}; off", upscaler_->Status());
+      backend_->WaitNativeRecorded();  // perf072 review: queued DLSS / FSR work may still use the SDK objects
       upscaler_.reset();
       if (ao_mode_ == rr::ao::Mode::kGtao)  // notes/80 s.4: nothing accumulates now (a pass count that was set stays)
         XenosAoDebugSetDenoisePasses(rr::ao::DenoisePasses(REXCVAR_GET(gow2_ao_denoise), XenosAoDebugQuality() & 3u, "off", res_scale_));

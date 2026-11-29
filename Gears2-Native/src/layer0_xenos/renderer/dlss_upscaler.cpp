@@ -193,7 +193,7 @@ class DlssUpscaler final : public Upscaler {
       e.InFrameTimeDeltaInMsec = in.frame_ms;
       const gpu::TextureHandle tex[4] = {in.color, in.output, in.depth, in.motion};
       const uint32_t states[4] = {kStateShaderRead, kStateUav, kStateShaderRead, kStateShaderRead};
-      // (feature_ / params_ are released only after a BeginNative or the backend's shutdown, both of which wait for this)
+      // (feature_ / params_ are released only after a BeginNative, the renderer's WaitNativeRecorded before it drops the upscaler, or the backend's shutdown - all wait for this)
       if (backend.RecordNative(tex, states, 4,
                                [e, feature = feature_, params = params_, failed = deferred_failed_](
                                    void* list, void* const* r) mutable {
