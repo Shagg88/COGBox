@@ -70,8 +70,7 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
 
 - **Any resolution** up to 5K, or matched to your monitor, with real extra detail; **ultrawide** up to 48:9 (three
   screens) and **HDR10**.
-- **Modern lighting extras** (off by default): modern ambient occlusion (XeGTAO; one Default / On switch), and experimental PCSS soft shadows
-  (Gears 3 and Judgment) and screen-space indirect lighting.
+- **Modern lighting extras** (off by default): experimental PCSS soft shadows (Gears 3 and Judgment).
 - **Upscaling and anti-aliasing:** SMAA, AMD FSR and NVIDIA DLSS (experimental).
 - **High frame rates:** the 30 fps limit lifted, frame-rate caps from 30 to 180 (and 40 / 45 for the Steam Deck), and
   frame generation (AMD FSR, NVIDIA DLSS on RTX 40/50; experimental).
@@ -295,7 +294,7 @@ repository the texts are in `Gears2-Native/THIRD_PARTY_NOTICES.md` and `Gears2-N
 |---|---|---|---|
 | COGBox launcher and the ports' own code | 0.7.0 | MIT | `LICENSE.txt` |
 | rexglue SDK runtime (`rexruntime.dll`, `rexgpu-xenos.dll`), derived from Xenia | 0.10.0-dev (bd833a2 + our patches) | BSD-3-Clause | `licenses\rexglue-sdk\` (+ its bundled libraries' licences) |
-| Xenia / Canary / Edge code ported into the renderer | Canary e6cd2e4, Edge 5045c19 | BSD-3-Clause | `licenses\Xenia-LICENSE.txt` |
+| Xenia / Canary / Edge code ported into the renderer | Canary a4ef31cdf, Edge f61c88877 | BSD-3-Clause | `licenses\Xenia-LICENSE.txt` |
 | FFmpeg XMA decoder (`avcodec-63.dll`, `avutil-61.dll`; also linked into `rexruntime.dll`) | 9.0.2 (launcher); Xenia fork (runtime) | LGPL-2.1-or-later (not a GPL build) | `licenses\FFmpeg-NOTICE.txt`, `FFmpeg-LGPL-2.1.txt` |
 | SDL3 (`SDL3.dll`) | 3.4.20 | zlib | `licenses\SDL3-LICENSE.txt` |
 | Dear ImGui, miniz, stb (stb_image, stb_dxt), LZMA SDK 7z decoder | - | MIT / MIT / MIT or public domain / public domain | `licenses\` |
@@ -305,7 +304,7 @@ repository the texts are in `Gears2-Native/THIRD_PARTY_NOTICES.md` and `Gears2-N
 | NVIDIA Streamline (`sl.*.dll`) and Reflex | 2.14.16 | MIT (Streamline); NVIDIA Reflex SDK licence | `licenses\streamline-sdk\`, `licenses\streamline-release\` |
 | AMD FidelityFX SDK: FSR upscaler, frame generation, loaders (DX12 and Vulkan) | SDK 2.4.0 (upscaler 4.1.2, FG 4.0.2) | AMD FidelityFX licence (binary-only redistribution) | `licenses\AMD-FidelityFX-SDK-LICENSE.md`, `licenses\fidelityfx-sdk\` |
 | AMD Anti-Lag 2 (header only, no DLL) | 2.0.0a | MIT | `licenses\antilag2-sdk\` |
-| Microsoft DirectX 12 Agility SDK (`D3D12Core.dll`) | 1.620.1 | Microsoft Software License Terms (redistributable) | `licenses\Microsoft-DirectX-redist-NOTICE.txt`, `licenses\agility-sdk-1.620.1\` |
+| Microsoft DirectX 12 Agility SDK (`D3D12Core.dll`) | 1.620.2 | Microsoft Software License Terms (redistributable) | `licenses\Microsoft-DirectX-redist-NOTICE.txt`, `licenses\agility-sdk-1.620.2\` |
 | Microsoft DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`) | 1.9.2609 | Microsoft Software License Terms (redistributable); LLVM / MIT parts | `licenses\Microsoft-DirectX-redist-NOTICE.txt`, `licenses\dxc-1.9.2609\` |
 | Fonts: Anton, Barlow, Barlow Condensed, Inter 4.1, Noto Sans | - | SIL Open Font License 1.1 | `licenses\*-OFL.txt`, `assets\fonts\` |
 | Font Awesome Free brands font (the launcher's Discord / GitHub icons, built into `CogBox.exe`) | 6.7.2 | SIL Open Font License 1.1 (font); icons CC BY 4.0 | `licenses\FontAwesome-Free-LICENSE.txt` |

@@ -3,7 +3,7 @@
 ## 0.7.0
 
 No more white textures, new shader recipes for every game, true DLSS / FSR upscaling at every output, an 800p mode for
-the Steam Deck, and upstream memory fixes.
+the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia Canary.
 
 - **White / grey textures after a load fixed** (#481): new textures are no longer held back by the 4 ms texture-load
   budget, a texture the driver refuses is retried, and texture-pack files are read on background threads.
@@ -23,10 +23,33 @@ the Steam Deck, and upstream memory fixes.
   the RTL critical-section lock count is big-endian like the rest of the structure (ReXGlue a04d6fcf / Xenia Edge
   27d11a29a); sprintf-family stack arguments 9+ read at r1+0x50 (Xenia Canary 5fce020fa). The packer refuses a runtime
   other than the one 0.7.0 ships (080 = 075 + SDK patches 132-135 + 137; cogbox/tools/runtime.sha256).
+- **From Xenia Edge and Xenia Canary** (their findings rewritten for our renderer and SDK; Edge f61c88877, Canary
+  a4ef31cdf). On by default; each has a switch for testing:
+  - **Shaders translated in the background** (Edge's rule): pixel shaders and vertex shaders first met during play are
+    translated on the shader workers, not in the frame (`--gow2_renderer_ps_translate_async`,
+    `--gow2_renderer_vs_translate_async`). Visible: on a first play with an empty shader cache, a new object can be
+    missing for a frame or two while its shader is translated, instead of the game stopping for it. Draws whose pixel
+    shader is still translating write their depth (`--gow2_renderer_ps_placeholder`), so nothing behind them shows through.
+  - **Clipping as the Xbox 360 does it**: X / Y clipped at the GPU's guard band, not the screen edge
+    (`--gow2_renderer_guard_band`); rectangle lists drawn whole with their depth clamped (`--gow2_renderer_rect_list_depth_clamp`).
+  - **Accuracy fixes**: GPU registers start at their power-up values (`--gow2_gpu_register_reset_defaults`); CTX1
+    (normal map) textures decoded through a four-colour palette; memory-export half floats encoded the Xbox 360 way;
+    constant-alpha blend factors and constant-swizzle textures; the interrupt callback read as one word.
+  - **Vblanks paced to their due time** (`--gow2_gpu_vblank_deadline`): a high-resolution wait, then a short spin for the
+    last 1 ms, with no catch-up burst after a stall.
+  - **Textures**: the per-frame texture-load budget is now 0 (none; `--gow2_renderer_texture_load_budget_ms` sets one).
+  - **Vulkan presenter (SDK patch 133)**: the present pipeline is kept, one present semaphore per swap-chain image.
+  - **Kernel, XAM, file and memory fixes (SDK patches 132, 134, 135, 137; runtime 080)** and the code generator's
+    `vmaxfp` / `vminfp` NaN results as on the console (patch 136, all four games rebuilt).
+  - **Off by default after the cold A/B (b2400j)**: vertex-shader round-toward-zero
+    (`--gow2_renderer_vs_round_toward_zero`; our version doubled shader size and slowed pipeline creation, being redone
+    the way Edge does it) and the vertex-shader interpreter (`--gow2_renderer_vs_interpreter`).
 - **Idle work-queue thread** (Gears 2, Gears 3, Judgment): sleeps 1 ms when its queue is empty instead of yielding in a loop
   that kept a CPU core busy.
-- **Real occlusion (strict queries) under Wine / Proton** with polled answers; `COGBOX_WINE_OCCLUSION=0` in the environment
-  turns it off again (not yet run on a Steam Deck).
+- **Real occlusion (strict queries) under Wine / Proton**, the same queries as on Windows, with answers polled every
+  ~1 ms; `COGBOX_WINE_OCCLUSION=0` in the environment (Steam launch options: `COGBOX_WINE_OCCLUSION=0 %command%`)
+  turns it off again. Not yet run on a Steam Deck: if lens flares show through walls or objects vanish, turn it off and
+  tell us.
 - **Sharpening (AMD CAS)** at every render resolution (#496, #498 by KiltedKernel). **Dynamic shadows** on / off (Gears 2,
   Gears 3, Judgment). **Camera shake (walking)** (#474, #487). Social pop-ups can be turned off (#485).
 - **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
@@ -42,6 +65,7 @@ the Steam Deck, and upstream memory fixes.
 - **Off by default, not measured as a gain** (switches kept): recipe play workers, recipe priority, translate-async, recipe
   yield, destroy without drain, query lead submit, texture pre-load, no-alpha-test variants made ahead
   (`--gow2_renderer_precreate_no_alpha`), early export-only pipelines (`--gow2_renderer_export_pipeline_early`).
+- Speed (cold cache, uncapped, 0.6.9 vs 0.7.0, b2400m): TODO numbers.
 - Known: Gears 3's first launch (empty shader cache) still has a ~0.45 s hitch at the level start and ~0.3 s at the first
   menu; four Gears 1 chapters have recipes for their opening only.
 

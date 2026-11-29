@@ -370,7 +370,7 @@ Gears 3 and Judgment use the same runtime.
   second operand whenever either was NaN (found by Xenia Canary 7ff152a5a; our own form: one max / min, then the NaN lanes selected).
   Checked in the cloud against the rule: 0 mismatches in 1,600,000 lanes (random bits plus NaN / Inf / signed zero edges).
   Apply in the SDK root (`git apply`) after 135.
-- `sdk-patch137-review-fixes.diff` (0.7.0, after 136; the runtime = runtime 080; NOT BUILT yet): fixes from the independent
+- `sdk-patch137-review-fixes.diff` (0.7.0, after 136; the runtime = runtime 080, built by b2400c and shipped in 0.7.0): fixes from the independent
   review of 132-136 (outputs/review-edge-canary/REPORT.md). B1: a base-less NtAllocateVirtualMemory is placed inside the
   title window patch 134 accepts (AllocRange 0x00010000-0x2FFEFFFF / 0x40000000-0x6FFEFFFF) - a top-down reserve could land
   in the last 64 KB below 0x30000000 / 0x70000000 and then never be committed or freed. S1: XamPartyGetUserList clears only
