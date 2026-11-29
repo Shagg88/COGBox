@@ -13,6 +13,7 @@
 #include <psapi.h>
 #endif
 #include <xenos/renderer/shader_cache.h>
+#include "shadow_renderer_cvars.h"  // how-audit: gow2_renderer_shader_publish_order
 #if __has_include(<xenos/translator_id.h>)
 #include <xenos/translator_id.h>  // 0.7.0: generated at build time (cmake/gn_translator_id.cmake)
 #endif
@@ -743,6 +744,13 @@ void ShaderCache::FinishJob(std::unique_ptr<Job> job) {
   --in_flight_;
   NoteLiveWait(*job);
   if (job->dxbc_job) {  // 0.7.0: a background pixel shader, in publish order (see the header); a waited-for one at once
+    // how-audit: --gow2_renderer_shader_publish_order=false publishes each one as soon as it is done (no head-of-line
+    // wait behind a slow shader; the order never covered the pipelines built after it anyway). Fixed for the session.
+    static const bool ordered = REXCVAR_GET(gow2_renderer_shader_publish_order);
+    if (!ordered) {
+      PublishDxbc(std::move(job));
+      return;
+    }
     const uint64_t seq = job->dxbc_seq;
     if (seq == dxbc_next_publish_) {
       ++dxbc_next_publish_;

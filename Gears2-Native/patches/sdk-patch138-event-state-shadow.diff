@@ -1,0 +1,143 @@
+diff --git a/include/rex/system/xevent.h b/include/rex/system/xevent.h
+index e81df523..cfb69ea6 100644
+--- a/include/rex/system/xevent.h
++++ b/include/rex/system/xevent.h
+@@ -10,6 +10,8 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
++
+ #include <rex/system/xobject.h>
+ #include <rex/system/xtypes.h>
+ #include <rex/thread.h>
+@@ -38,16 +40,25 @@ class XEvent : public XObject {
+   int32_t Pulse(uint32_t priority_increment, bool wait);
+   int32_t Reset();
+   void Clear();
++  // COGBox patch 138: the event was signalled through its host handle without Set (XObject::SignalAndWait).
++  void NoteSignalled() { signaled_.store(true, std::memory_order_relaxed); }
+ 
+   bool Save(stream::ByteStream* stream) override;
+   static object_ref<XEvent> Restore(KernelState* kernel_state, stream::ByteStream* stream);
+ 
+  protected:
+   rex::thread::WaitHandle* GetWaitHandle() override { return event_.get(); }
++  void WaitCallback() override;  // patch 138: a wait that took an auto-reset event's signal
+ 
+  private:
+   bool manual_reset_ = false;
+   std::unique_ptr<rex::thread::Event> event_;
++  // COGBox patch 138 (how-audit; Xenia Edge keeps the state the same way, in the KEVENT header): the signal state as
++  // Set / Reset / Pulse / Clear and the waits that take an auto-reset event's signal leave it, so KeSetEvent /
++  // KeResetEvent / NtSetEvent can return the previous state without a zero-timeout host wait (one more kernel call on
++  // every Set / Reset - patch 132). Its own reset flag: manual_reset_ is only set by InitializeNative.
++  std::atomic<bool> signaled_{false};
++  bool auto_reset_ = false;
+ };
+ 
+ }  // namespace rex::system
+diff --git a/src/system/xevent.cpp b/src/system/xevent.cpp
+index 66ea707f..e0417c1a 100644
+--- a/src/system/xevent.cpp
++++ b/src/system/xevent.cpp
+@@ -11,8 +11,16 @@
+ 
+ #include <rex/logging.h>
+ #include <rex/stream.h>
++#include <rex/cvar.h>
+ #include <rex/system/xevent.h>
+ 
++// COGBox patch 138 (how-audit): the previous state from the shadow state (no host call), or as patch 132 did.
++REXCVAR_DEFINE_BOOL(cogbox_event_state_shadow, false, "Kernel",
++                    "COGBox patch 138 (A/B): KeSetEvent / KeResetEvent / NtSetEvent return the previous signal state "
++                    "from a state the event keeps (as Xenia Edge does) instead of a zero-timeout wait on the host event "
++                    "before every Set / Reset (patch 132: one more kernel call each; a wineserver round trip under Wine "
++                    "without fsync / esync). false = as patch 132");
++
+ namespace rex::system {
+ 
+ XEvent::XEvent(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
+@@ -30,6 +38,8 @@ void XEvent::Initialize(bool manual_reset, bool initial_state) {
+     event_ = rex::thread::Event::CreateAutoResetEvent(initial_state);
+   }
+   assert_not_null(event_);
++  auto_reset_ = !manual_reset;  // patch 138
++  signaled_.store(initial_state, std::memory_order_relaxed);
+ }
+ 
+ void XEvent::InitializeNative(void* native_ptr, X_DISPATCH_HEADER* header) {
+@@ -54,6 +64,8 @@ void XEvent::InitializeNative(void* native_ptr, X_DISPATCH_HEADER* header) {
+     event_ = rex::thread::Event::CreateAutoResetEvent(initial_state);
+   }
+   assert_not_null(event_);
++  auto_reset_ = !manual_reset_;  // patch 138
++  signaled_.store(initial_state, std::memory_order_relaxed);
+ }
+ 
+ void XEvent::Query(uint32_t* out_type, uint32_t* out_state) {
+@@ -81,26 +93,38 @@ static int32_t PreviousSignalState(rex::thread::Event* event) {
+ }
+ 
+ int32_t XEvent::Set(uint32_t priority_increment, bool wait) {
+-  const int32_t previous = PreviousSignalState(event_.get());
++  static const bool shadow = REXCVAR_GET(cogbox_event_state_shadow);  // patch 138
++  // The shadow is set before the host event, so a waiter the Set releases clears it (WaitCallback) after, not before.
++  const bool was = signaled_.exchange(true, std::memory_order_acq_rel);
++  const int32_t previous = shadow ? (was ? 1 : 0) : PreviousSignalState(event_.get());
+   event_->Set();
+   return previous;
+ }
+ 
+ int32_t XEvent::Pulse(uint32_t priority_increment, bool wait) {
+   event_->Pulse();
++  signaled_.store(false, std::memory_order_release);  // patch 138: a pulse leaves it not signalled
+   return 1;
+ }
+ 
+ int32_t XEvent::Reset() {
+-  const int32_t previous = PreviousSignalState(event_.get());  // patch 132
++  static const bool shadow = REXCVAR_GET(cogbox_event_state_shadow);  // patch 138
++  const bool was = signaled_.exchange(false, std::memory_order_acq_rel);
++  const int32_t previous = shadow ? (was ? 1 : 0) : PreviousSignalState(event_.get());  // patch 132
+   event_->Reset();
+   return previous;
+ }
+ 
+ void XEvent::Clear() {
++  signaled_.store(false, std::memory_order_release);  // patch 138
+   event_->Reset();
+ }
+ 
++// patch 138: a successful wait took an auto-reset event's signal (a manual-reset one stays signalled).
++void XEvent::WaitCallback() {
++  if (auto_reset_) signaled_.store(false, std::memory_order_release);
++}
++
+ bool XEvent::Save(stream::ByteStream* stream) {
+   REXSYS_DEBUG("XEvent {:08X} ({})", handle(), manual_reset_ ? "manual" : "auto");
+   SaveObject(stream);
+@@ -140,6 +164,8 @@ object_ref<XEvent> XEvent::Restore(KernelState* kernel_state, stream::ByteStream
+     evt->event_ = rex::thread::Event::CreateAutoResetEvent(false);
+   }
+   assert_not_null(evt->event_);
++  evt->auto_reset_ = !evt->manual_reset_;  // patch 138
++  evt->signaled_.store(signaled, std::memory_order_relaxed);
+ 
+   if (signaled) {
+     evt->event_->Set();
+diff --git a/src/system/xobject.cpp b/src/system/xobject.cpp
+index d358f399..c724cfee 100644
+--- a/src/system/xobject.cpp
++++ b/src/system/xobject.cpp
+@@ -239,6 +239,10 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object, ui
+                                       TimeoutTicksToMs(*opt_timeout)))
+                                 : std::chrono::milliseconds::max();
+ 
++  // COGBox patch 138: the host signals the event directly here, so its kept state is updated first.
++  if (signal_object->type() == XObject::Type::Event) {
++    static_cast<XEvent*>(signal_object)->NoteSignalled();
++  }
+   auto result =
+       rex::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
+                                  alertable ? true : false, timeout_ms);

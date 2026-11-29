@@ -377,3 +377,8 @@ Gears 3 and Judgment use the same runtime.
   the count (8 bytes), not a full 0xF08-byte list. S9: BaseHeap::ReleasePartOfRegion rewritten (cut into up to three regions,
   the middle freed by Release()), NtFreeVirtualMemory's partial path moved into FreeStartedPages - our own code, same
   behaviour. Apply in the SDK root (`git apply`) after 136.
+- `sdk-patch138-event-state-shadow.diff` (how-audit prototype, after 137; NOT BUILT, not in a release): KeSetEvent /
+  KeResetEvent / NtSetEvent can take the previous signal state from a state the event keeps (Set / Reset / Pulse / Clear,
+  the waits that take an auto-reset event's signal, SignalAndWait's signal) instead of patch 132's zero-timeout host wait
+  before every Set / Reset - the way Xenia Edge keeps it (in the KEVENT header there). Switch
+  `--cogbox_event_state_shadow` (default false = as 132). Our own code. Apply in the SDK root after 137.

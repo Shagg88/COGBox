@@ -2446,7 +2446,15 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && (!env.wine || wineQueries) && g != Game::Gears1 &&
                                (g != Game::Gears2 || cap_exe(env, "gow2_renderer_queries"));
     if (realOcclusion) a.push_back("--gow2_renderer_queries=strict");
-    if (realOcclusion && env.wine) a.push_back("--gow2_renderer_query_wake_event=false");
+    // how-audit (Shagg: "the same way as on Windows"): under Wine / Proton the renderer now sleeps on the GPU's completion
+    // event as on Windows (D3D12: ID3D12Fence::SetEventOnCompletion with a Win32 event - vkd3d-proton is a PE DLL and
+    // signals it with Wine's own SetEvent, the path every D3D12 game's frame pacing uses; Vulkan: our own waiter thread,
+    // vkWaitSemaphores then SetEvent). The renderer never registers one (value, event) pair twice, so vkd3d-proton's
+    // duplicate-registration bug (fixed on its master Oct 2026, PR #3409) cannot bite, and its 100 ms timeout still
+    // catches a lost signal. COGBOX_WINE_OCCLUSION_POLL=1 in the environment goes back to the ~1 ms poll of 0.7.0.
+    const char* winePollEnv = std::getenv("COGBOX_WINE_OCCLUSION_POLL");
+    const bool winePoll = winePollEnv && winePollEnv[0] == '1';
+    if (realOcclusion && env.wine && winePoll) a.push_back("--gow2_renderer_query_wake_event=false");
     // 0.6.6 speed set (Shagg 20 Nov: "all four gears games need to have the same speed up gears 2 has"): the speed
     // study's renderer switches, which took Gears 2 chapter 9 at 1440p from about 8 ms a frame to about 5 (jobs 2146 /
     // 2161: 5.04 / 4.96 ms). Since 0.6.6 they are also the renderer's own defaults; passing them keeps an exe built

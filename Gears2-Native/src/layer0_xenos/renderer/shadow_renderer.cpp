@@ -363,7 +363,7 @@ struct FrameStats {
            dxbc_mixed = 0,  // DXBC back end: draws pairing a DXBC shader with a DXIL one
            dxil_twins = 0,  // ... drawn with the vertex shader's DXIL twin instead (GetDxilTwin)
            vertex_other_type = 0,  // patch 0049
-           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0, ps_placeholder_draws = 0, vs_interp_draws = 0, vs_interp_budget_skips = 0,
+           memexport_readback_waits = 0, export_waits = 0, depth_alias_dropped = 0, vertex_pages_kept_pending = 0, texture_dependent = 0, alias_tiles = 0, alias_events = 0, pending_shaders = 0, ps_placeholder_draws = 0, ps_placeholder_drawn = 0, vs_interp_draws = 0, vs_interp_budget_skips = 0,
            shader_errors = 0, pipeline_failures = 0, other_failures = 0, copies = 0, depth_resolves = 0, colour_resolves = 0,
            vertex_small_skipped_bytes = 0, vertex_small_volatile = 0,  // 19 Nov: --gow2_renderer_vertex_watch_min_bytes
            vertex_bytes = 0, index_bytes = 0, empty = 0, vertex_skipped_bytes = 0, texture_bytes = 0,
@@ -11298,6 +11298,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     TraceDraw(vs_interp ? "DRAWN (vertex-shader interpreter: shader still translating)" : "DRAWN");  // patch 0016
     ++stats_.drawn;
+    if (ps_placeholder_used) {  // how-audit: placeholder draws that really drew (the counter above also counts those
+      ++stats_.ps_placeholder_drawn;  // its pipeline then left out while it built on a worker)
+      if ((stats_.ps_placeholder_drawn & (stats_.ps_placeholder_drawn - 1)) == 0)
+        REXLOG_INFO("gow2_renderer: {} placeholder draw(s) drawn (of {} that took the placeholder; the rest waited for "
+                    "its pipeline - how-audit; frame {})", stats_.ps_placeholder_drawn, stats_.ps_placeholder_draws,
+                    frame_ + 1);
+    }
     if (vs_interp) {  // 0.7.0 step 6: still pending for the chapter hold
       ++stats_.vs_interp_draws;
       ++pending_this_frame_;

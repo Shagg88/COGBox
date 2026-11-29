@@ -90,6 +90,12 @@ REXCVAR_DEFINE_BOOL(gow2_gpu_vblank_deadline, true, "Gears2",
                     "burst. false = as before: a flat 1 ms sleep between checks (vblanks up to ~2 ms late, the 1000 Hz "
                     "mode ~600 Hz on Windows)");
 
+REXCVAR_DEFINE_INT32(gow2_gpu_vblank_spin_us, 1000, "Gears2",
+                     "how-audit (A/B, with --gow2_gpu_vblank_deadline): how much of each vblank at the video mode's rate "
+                     "is spun (yield loop) after the high-resolution wait, in microseconds (0 - 1000). 1000 = 0.7.0 / Xenia "
+                     "Edge (about 6% of a core at 60 Hz); a smaller value spins less, and a vblank can then come up to "
+                     "about the timer's overshoot (~0.5 ms) late - never cumulative, the next one is still due on time");
+
 namespace {
 
 using rex::graphics::RegisterFile;
@@ -741,7 +747,9 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
     // rate the timed wait ends 1 ms early and the rest is a yield spin (a high-resolution wait can still end ~0.8 ms
     // late); at 1000 Hz a period is too short for that and a late wake only shortens the next wait.
     using host_clock = std::chrono::steady_clock;
-    const auto spin_tail = vsync_ ? std::chrono::microseconds(1000) : std::chrono::microseconds(0);
+    // how-audit: the spun part is --gow2_gpu_vblank_spin_us (1000 = as 0.7.0)
+    const auto spin_tail = vsync_ ? std::chrono::microseconds(std::clamp(REXCVAR_GET(gow2_gpu_vblank_spin_us), 0, 1000))
+                                  : std::chrono::microseconds(0);
     while (vsync_running_) {
       const uint64_t now = rex::chrono::Clock::QueryGuestTickCount();
       const uint64_t elapsed = now - last;
