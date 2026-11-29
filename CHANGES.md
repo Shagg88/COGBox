@@ -77,6 +77,15 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
 - **Gears 1 top-and-bottom split screen** (#510): two players with the game's own top-and-bottom split use the upscaled
   picture instead of true 1080p lines (also when the launcher's Players is 2 and one plays).
 - **Updates**: an update that can't finish is rolled back and the launcher starts again as it was.
+- **DLSS / FSR recorded without waiting** (D3D12, and FSR on Vulkan - Proton / Steam Deck): the upscaler's work is
+  recorded in order on the command-recording thread instead of the renderer first waiting for that thread to catch up
+  (`--gow2_upscale_record_native=false` = as before).
+- **Runtime 083** (SDK patch 142, our own code): freeing memory names the base by page as the console does;
+  system-only notifications reach only system listeners; a host error while checking a mod file no longer ends the game;
+  the host's window on guest physical memory stays writable when the game protects an alias page
+  (`--cogbox_raw_physical_writable=false` = as before).
+- **Updates** check every file of the release (CONTENTS.sha256, programs and data), not only the programs, before an
+  interrupted update counts as finished.
 - **Real occlusion (strict queries) under Wine / Proton**, the same queries as on Windows, woken by the GPU's
   completion event as on Windows (`COGBOX_WINE_OCCLUSION_POLL=1` in the environment checks every ~1 ms instead);
   `COGBOX_WINE_OCCLUSION=0` in the environment (Steam launch options: `COGBOX_WINE_OCCLUSION=0 %command%`)

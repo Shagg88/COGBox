@@ -2527,9 +2527,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         std::none_of(a.begin(), a.end(), [](const std::string& x) { return x.rfind("--gow2_renderer_resolution_scale_pitches=", 0) == 0; }))
         a.push_back("--gow2_renderer_resolution_scale_pitches=640,320");
     if (isGJ) { a.push_back("--gowj_trilinear=" + fmt_bool(s.b("Trilinear"))); a.push_back("--gowj_fast_mip_fade=" + fmt_bool(s.b("MipFade"))); }
-    if (isG1) {   // only when gow1.exe has the switch (can(): trilinear / mipfade)
+    if (isG1) {   // only when gow1.exe has the switch (can(): trilinear; Gears 1 has no fast mip fade - its dead line went in 0.7.0)
         if (avail("Trilinear")) a.push_back("--gow1_trilinear=" + fmt_bool(s.b("Trilinear")));
-        if (avail("MipFade")) a.push_back("--gow1_fast_mip_fade=" + fmt_bool(s.b("MipFade")));
     }
     // PS1 869-871: cheats, mutators (level select removed, Shagg 31 Oct)
     if (on("Cheats")) a.push_back(g == Game::Gears2 ? "--gow2_cheats=true" : g == Game::Judgment ? "--gowj_cheats=true" :

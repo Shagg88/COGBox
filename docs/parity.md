@@ -184,6 +184,12 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `hook ShaderCreatedVertex` | - | (all four since 23 Nov: patch 0066) |
 | `option idle_worker_sleep` | G2 G3 J | UE3's queued-work thread calls Sleep(0) in a loop when its queue is empty (G2 sub_823452E0, G3 TU6 sub_824043D0, J TU4 sub_82403470); that one call sleeps 1 ms instead. G1: every Sleep(0) site in its generated code was listed and none has that loop's shape (bcc549bf) |
 | `option idle_worker_spin_us` | G2 G3 J | (with idle_worker_sleep) microseconds of yielding after the loop last had work before it sleeps; G1 has no such loop |
+| `option idle_sleep` | G1 | 0.7.0: Gears 1 has no queued-work loop (G2 / G3 / J's idle_worker_sleep); its Sleep(0) wait loops all go through the title's Sleep sub_829F4538, where a run of back-to-back yields over idle_sleep_after_us sleeps 1 ms per call |
+| `option idle_sleep_after_us` | G1 | (with idle_sleep) |
+| `option shadow_cache_skip` | G3 | 0.7.0 Smart Shadow Cuts' Gears 3-only part (pre-allocated shadow caching, TU6 0x827DCF44); G2 / J have no such code |
+| `hook ShadowCacheSkip` | G3 | (with shadow_cache_skip) |
+| `option one_frame_thread_lag` | G3 | Gears 3's own OneFrameThreadLag ini value (GSystemSettings); the launcher does not send it (review C R2-2) |
+| `option find_guard` | J | 0.7.0: Judgment's load crash in its string-set lookup sub_82941098 (~1 in 12 loads); not seen in the other games |
 | `option pause_fullscreen` | G2 G3 J | Split-screen pause menu over the whole window (#420; G2 / J define it in layer 2 config_install.cpp, which this check does not scan). G1: the launcher sends nothing ("Gears 1 needs nothing", PR #461) - not re-checked with two pads since. The #468 pause gate goes with it, so G1 has no gate either |
 | `option shadow_max_res` | G1 | #446: Shadow detail at true 1080p / 1440p. G2 / G3 / J get it from their [SystemSettings] shadow sizes (launcher Shadow detail); G1's 2006 engine has no such keys |
 | `hook ScopeSplitParams` | G3 | #420: Gears 3's Longshot / OneShot scope post-process values keep the scope's full shape side by side; the other games' zoom overlays are fixed through the shared UCanvas::DrawMaterialTile hooks |

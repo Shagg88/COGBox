@@ -39,6 +39,11 @@ static Release load_rel(const std::string &p)
 int main(int argc, char **argv)
 {
     std::string dir = argc > 1 ? argv[1] : std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\") + 1) + "stale_releases";
+    // 0.7.0 (review A round 3): a missing list folder is a plain failure, not a crash on an empty release list
+    if (!std::ifstream(dir + "/0.4.7.txt") || !std::ifstream(dir + "/0.1.0.txt")) {
+        std::fprintf(stderr, "stale_files_test: the release lists are not in %s (pass the stale_releases folder)\n", dir.c_str());
+        return 2;
+    }
     const char *tags[] = { "0.1.0", "0.2.0", "0.2.1", "0.2.2-test", "0.2.2", "0.2.5", "0.3.0", "0.3.5", "0.3.6", "0.3.7",
                            "0.4.0", "0.4.1", "0.4.2", "0.4.3", "0.4.4", "0.4.5", "0.4.6", "0.4.7" };
     // the new release (0.4.8): 0.4.7's files, rebuilt (new hashes)
