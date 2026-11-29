@@ -268,7 +268,7 @@ const char* IssueKindName(Issue::Kind kind);
 // D3D-style disassembly, byte-identical to the SDK's Shader::ucode_disassembly().
 std::string Disassemble(const Program& program);
 
-// ---- 0.7.1: vertex-shader results that need the Xenos rounding (toward zero) -----------------------------------
+// ---- 0.7.0: vertex-shader results that need the Xenos rounding (toward zero) -----------------------------------
 // The Xenos ALU rounds every sum and product toward zero. Rounding to nearest instead matters where a last-bit
 // difference changes the outcome by a whole step: the position's Z and W (the near / far planes clip exactly, so a
 // vertex on a plane is dropped one ulp past it), the address register a0, a vertex fetch index, a memory export, and

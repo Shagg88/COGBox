@@ -327,10 +327,10 @@ struct BackendOptions {
   // last 500 ms); loading screens, menus and videos keep every worker. -1 = auto (half the workers on 8 logical
   // processors or fewer, else no limit), 0 = no limit, N = N.
   int backlog_play_workers = -1;
-  // 0.7.1 ("Building shaders" sat at ~64 for ~30 s at half the frame rate): chapter recipe pack jobs being built at once
+  // 0.7.0 ("Building shaders" sat at ~64 for ~30 s at half the frame rate): chapter recipe pack jobs being built at once
   // while the game is played (0 = no limit, as 0.7.0); they run at the backlog priority. A draw's own job is never held.
   int recipe_play_workers = 0;   // b2398p2: off by default (0 = 0.7.0)
-  // 0.7.1: Windows priority of a recipe pack job: -3 auto (the backlog priority while recipe_play_workers limits them, else
+  // 0.7.0: Windows priority of a recipe pack job: -3 auto (the backlog priority while recipe_play_workers limits them, else
   // the worker's own), -2 lowest, -1 below normal, 0 normal.
   int recipe_thread_priority = -3;
   // 0.7.0 (TODO: shaders stuck behind others): a pipeline the recording thread is about to wait for (a full-screen
@@ -543,7 +543,7 @@ class Backend {
   // Smaller color attachments may share larger guest depth/SDR attachments,
   // provided the renderer bounds every draw to their common visible region.
   virtual bool SupportsMixedAttachmentSizes() const { return false; }
-  // 0.7.1: vertex shaders can round every 32-bit float operation toward zero in hardware (Vulkan float controls:
+  // 0.7.0: vertex shaders can round every 32-bit float operation toward zero in hardware (Vulkan float controls:
   // shaderRoundingModeRTZFloat32, ExecutionMode RoundingModeRTZ). D3D12 has no such mode.
   virtual bool SupportsRoundTowardZero() const { return false; }
 
@@ -769,7 +769,7 @@ class Backend {
   // 0.7.0 (review of 6110f00c): a running count of GPU resources the backend released. The texture cache retries a texture
   // whose creation was refused sooner once it grew (memory may have come back). Default 0: only the time backoff.
   virtual uint64_t ResourcesReleased() const { return 0; }
-  // 0.7.1 (review finding, pre-existing): called before a draw's first upload. A backend whose upload ring would have to
+  // 0.7.0 (review finding, pre-existing): called before a draw's first upload. A backend whose upload ring would have to
   // submit the open command list in the middle of the draw's uploads (data uploaded before that submit would then sit in
   // reused space) makes the room now instead, before anything of the draw is in the ring. Default: nothing.
   virtual void ReserveUploadSpace(uint64_t bytes) { (void)bytes; }

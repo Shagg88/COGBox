@@ -812,7 +812,7 @@ std::string Disassemble(const Program& p) {
   return out;
 }
 
-// ---- 0.7.1: MarkRoundingSensitive (ucode.h) -------------------------------------------------------------------------
+// ---- 0.7.0: MarkRoundingSensitive (ucode.h) -------------------------------------------------------------------------
 // Backward over the control flow graph: what is "live" at a point is what may still reach a rounding-sensitive use
 // (position Z / W, a0, a vertex fetch index, a memory export, a floor / trunc / frc operand) from there. Our own code
 // (MIT); the idea of following the results to those uses is Xenia Edge's (043a7cb40 / 0558d6242).

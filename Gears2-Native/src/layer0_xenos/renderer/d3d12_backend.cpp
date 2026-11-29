@@ -331,8 +331,8 @@ struct Pipeline {
   // that needs it moves the job to the front (PromoteBacklogJob) instead of waiting behind the whole recorded set.
   std::atomic<uint8_t> backlog_class{0xFF};
   std::atomic<bool> urged{false};  // 0.7.0: moved to the front of the queue once for a recording-thread wait (UrgeJob)
-  std::atomic<bool> drawn_recipe{false};  // 0.7.1: a draw needed it while it was a queued recipe job (DrawNeedsRecipeJob)
-  std::atomic<bool> queued_recipe{false};  // 0.7.1 (review): its job was queued as a recipe job (DrawNeedsRecipeJob looks)
+  std::atomic<bool> drawn_recipe{false};  // 0.7.0: a draw needed it while it was a queued recipe job (DrawNeedsRecipeJob)
+  std::atomic<bool> queued_recipe{false};  // 0.7.0 (review): its job was queued as a recipe job (DrawNeedsRecipeJob looks)
   // 0.6.3 (review r61 #3): the worker thread building this pipeline as a start-up backlog job at the lower backlog
   // priority (a real thread handle; null otherwise). Set under job_mutex_ when the job is taken; a draw that starts
   // waiting on it raises that thread to the workers' own priority (PromoteBacklogJob).
@@ -2074,12 +2074,12 @@ class D3D12Backend final : public Backend {
           return handle;
         }
         if (!pipeline_backlog_ && (pending || !async)) PromoteBacklogJob(handle, p);  // patch 0062
-        // 0.7.1: a draw needs a pipeline the recipe pack queued - it is the draw's own from now on, so the play limit on
+        // 0.7.0: a draw needs a pipeline the recipe pack queued - it is the draw's own from now on, so the play limit on
         // recipe jobs never holds it (once per pipeline)
         if (async && pending && RecipeHandled() && !pipeline_backlog_ && !pipeline_recipe_ && p.queued_recipe.load() &&
             !p.drawn_recipe.exchange(true))
           DrawNeedsRecipeJob(handle, p);
-        // 0.7.1 (review): a waiting (sync) user too - else it waits behind the held recipe jobs
+        // 0.7.0 (review): a waiting (sync) user too - else it waits behind the held recipe jobs
         if (!async && RecipeHandled() && !pipeline_backlog_ && !pipeline_recipe_ && p.queued_recipe.load()) {
           p.drawn_recipe.store(true);
           DrawNeedsRecipeJob(handle, p);
@@ -2128,7 +2128,7 @@ class D3D12Backend final : public Backend {
       job->library_name = library_name;
       job->priority = uint8_t(PipelinePriority(d) + (pipeline_backlog_ ? 0u : kPipelineClasses));  // 0057, 0058
       job->recipe = pipeline_recipe_ && !pipeline_backlog_;  // 0.7.0
-      if (job->recipe) slot.queued_recipe.store(true);       // 0.7.1 (review)
+      if (job->recipe) slot.queued_recipe.store(true);       // 0.7.0 (review)
       if (pipeline_backlog_) slot.backlog_class.store(job->priority);  // patch 0062
       const ShaderHandle hs[3] = {d.vs, d.ps, d.gs};
       D3D12_SHADER_BYTECODE* bc[3] = {&job->desc.VS, &job->desc.PS, &job->desc.GS};
@@ -4976,7 +4976,7 @@ class D3D12Backend final : public Backend {
     const int bw = options_.backlog_play_workers;
     backlog_play_limit_ = bw < 0 ? (n > 1 ? std::max(1u, n / 2) : 0u) : std::min(uint32_t(bw), n);
     if (backlog_play_limit_ >= n) backlog_play_limit_ = 0;  // no limit at all
-    recipe_play_limit_ = options_.recipe_play_workers > 0 ? std::min(uint32_t(options_.recipe_play_workers), n) : 0u;  // 0.7.1
+    recipe_play_limit_ = options_.recipe_play_workers > 0 ? std::min(uint32_t(options_.recipe_play_workers), n) : 0u;  // 0.7.0
     if (recipe_play_limit_ >= n) recipe_play_limit_ = 0;
     recipe_prio_ = options_.recipe_thread_priority <= -3 ? (recipe_play_limit_ ? backlog_prio_ : prio)
                                                          : std::min(prio, std::clamp(options_.recipe_thread_priority, -2, 0));
@@ -5013,13 +5013,13 @@ class D3D12Backend final : public Backend {
     return backlog_play_limit_ && backlog_busy_ >= backlog_play_limit_ &&
            SteadyNowMs() < play_until_ms_.load(std::memory_order_relaxed);
   }
-  // 0.7.1 (under job_mutex_): recipe pack jobs are held back now - the game is being played and enough workers are on
+  // 0.7.0 (under job_mutex_): recipe pack jobs are held back now - the game is being played and enough workers are on
   // them already. Only recipe jobs: a draw's own job in the same queue is still taken (TakeLive).
   bool RecipeCapped() const {
     return recipe_play_limit_ && recipe_busy_ >= recipe_play_limit_ &&
            SteadyNowMs() < play_until_ms_.load(std::memory_order_relaxed);
   }
-  // 0.7.1 (under job_mutex_): live queue p has a job a worker may take now.
+  // 0.7.0 (under job_mutex_): live queue p has a job a worker may take now.
   bool LiveTakeable(uint32_t p, bool recipe_capped) const {
     if (jobs_[p].empty()) return false;
     return !recipe_capped || recipe_jobs_queued_[p] < jobs_[p].size();  // some job in it is not a recipe job
@@ -5054,12 +5054,12 @@ class D3D12Backend final : public Backend {
         // 0.6.3: while backlog jobs are held back only by the play limit, look again every 100 ms (the limit ends half
         // a second after the last frame of play, with no notification).
         while (!stop_workers_ && !JobsQueued()) {
-          if (BacklogQueued() || RecipeHeld()) job_cv_.wait_for(lock, std::chrono::milliseconds(100));  // 0.7.1: recipe too
+          if (BacklogQueued() || RecipeHeld()) job_cv_.wait_for(lock, std::chrono::milliseconds(100));  // 0.7.0: recipe too
           else job_cv_.wait(lock);
         }
         if (stop_workers_ && !JobsQueued()) return;
         const bool backlog_capped = BacklogCapped();  // 0.6.3
-        const bool recipe_capped = RecipeCapped();    // 0.7.1
+        const bool recipe_capped = RecipeCapped();    // 0.7.0
         for (uint32_t p = kPipelinePriorities; p-- > 0;) {  // patch 0057: highest priority first, FIFO within one
           // Patch 0068: warm-only jobs after every live request, before the start-up backlog.
           // Patch 0069: and only while fewer than warm_workers_ workers are on warm jobs.
@@ -5071,7 +5071,7 @@ class D3D12Backend final : public Backend {
           if (jobs_[p].empty()) continue;
           if (p < kPipelineClasses && backlog_capped) continue;  // 0.6.3: start-up backlog held back during play
           if (p >= kPipelineClasses && recipe_capped && jobs_[p].front()->recipe) {
-            // 0.7.1: recipe jobs held back during play - the first job in this queue that is not one (a draw's own) is
+            // 0.7.0: recipe jobs held back during play - the first job in this queue that is not one (a draw's own) is
             // still taken; none = the next queue
             if (!LiveTakeable(p, true)) continue;
             auto it = jobs_[p].begin();
@@ -5090,7 +5090,7 @@ class D3D12Backend final : public Backend {
         // Patch 0061: under job_mutex_, so PipelineJobsLeft never sees a job in neither place (0068: warm jobs apart).
         job->backlog_busy_at_take = uint32_t(backlog_busy_);   // 0.7.0
         ++(job->target ? jobs_busy_ : warm_busy_);
-        if (job->target && job->recipe) {  // 0.7.1 (BusyDone takes it back)
+        if (job->target && job->recipe) {  // 0.7.0 (BusyDone takes it back)
           ++recipe_busy_;
           if (self) job->target->backlog_builder.store(self);  // (review) so a draw that needs it can raise it
         }
@@ -5100,7 +5100,7 @@ class D3D12Backend final : public Backend {
         }
       }
       const bool backlog_job = job->target && job->priority < kPipelineClasses;  // 0.6.3
-      const bool recipe_job = job->target && job->recipe;                        // 0.7.1 (as counted at the take)
+      const bool recipe_job = job->target && job->recipe;                        // 0.7.0 (as counted at the take)
       struct BusyDone {  // patch 0061: whatever path the job leaves by
         D3D12Backend* b;
         uint64_t* counter;
@@ -5110,9 +5110,9 @@ class D3D12Backend final : public Backend {
             std::lock_guard<std::mutex> l(b->job_mutex_);
             --*counter;
             if (backlog) --b->backlog_busy_;  // 0.6.3
-            if (recipe) --b->recipe_busy_;    // 0.7.1
+            if (recipe) --b->recipe_busy_;    // 0.7.0
           }
-          // patch 0069: a warm slot is free again; 0.6.3: a backlog slot; 0.7.1: a recipe slot
+          // patch 0069: a warm slot is free again; 0.6.3: a backlog slot; 0.7.0: a recipe slot
           if (counter == &b->warm_busy_ || (backlog && b->backlog_play_limit_) || (recipe && b->recipe_play_limit_))
             b->job_cv_.notify_one();
         }
@@ -5140,13 +5140,13 @@ class D3D12Backend final : public Backend {
         Pipeline* p;
         ~ClearBuilder() { if (p) p->backlog_builder.store(nullptr); }
       } clear_builder{backlog_job || recipe_job ? job->target : nullptr};
-      // 0.7.1: a recipe pack job too, when the play limit is on (nothing draws with it yet; a draw that needs it now has
+      // 0.7.0: a recipe pack job too, when the play limit is on (nothing draws with it yet; a draw that needs it now has
       // its own request ahead of the recipe jobs)
       PrioScope backlog_prio{worker_prio_, backlog_job ? backlog_prio_ : recipe_job ? recipe_prio_ : worker_prio_};
       // r63 A / r67 1: lowered after the unlock (a holder of job_mutex_ that lowers itself can be preempted and stall
       // the render thread), so a draw may have promoted this job just before. PromoteBacklogJob sets backlog_class to
       // 0xFF before it raises: seen here, raise again ourselves; else its raise comes after this lowering and sticks.
-      if (recipe_job && recipe_prio_ != worker_prio_ && job->target->drawn_recipe.load())   // 0.7.1 (review): as below
+      if (recipe_job && recipe_prio_ != worker_prio_ && job->target->drawn_recipe.load())   // 0.7.0 (review): as below
         SetThreadPriority(GetCurrentThread(), PrioScope::Win(worker_prio_));
       if (backlog_job && backlog_prio_ != worker_prio_ && job->target->backlog_class.load() == 0xFF)
         SetThreadPriority(GetCurrentThread(), PrioScope::Win(worker_prio_));
@@ -5584,9 +5584,9 @@ class D3D12Backend final : public Backend {
   // alone. (Job 2397i, Gears 3 cold: such waits found their job behind a median 0.8 s of queue, so the bounded wait -
   // up to ~60 ms - nearly always ran out with the job not started: 121 waits, 0.9 s of the recording thread, nothing
   // drawn for it.)
-  // 0.7.1: a queued recipe job a draw needs becomes a draw's own job, placed as one (behind the draws' earlier requests,
+  // 0.7.0: a queued recipe job a draw needs becomes a draw's own job, placed as one (behind the draws' earlier requests,
   // ahead of the recipe jobs). A job already taken by a worker is left alone.
-  // 0.7.1 (review): the recipe options are in use (a play limit, or a priority below the workers' own)
+  // 0.7.0 (review): the recipe options are in use (a play limit, or a priority below the workers' own)
   bool RecipeHandled() const { return recipe_play_limit_ || recipe_prio_ != worker_prio_; }
   void DrawNeedsRecipeJob(PipelineHandle handle, Pipeline& p) {
     bool moved = false, found = false;
@@ -5609,7 +5609,7 @@ class D3D12Backend final : public Backend {
           break;
         }
       }
-      // 0.7.1 (review): not queued any more - a worker is building it, maybe at the lowered recipe priority: raise that
+      // 0.7.0 (review): not queued any more - a worker is building it, maybe at the lowered recipe priority: raise that
       // thread to the workers' own for the rest of this build (its PrioScope restores it after; the worker also checks
       // drawn_recipe right after lowering, for a draw that came between the take and the lowering)
       if (!found)
@@ -5629,7 +5629,7 @@ class D3D12Backend final : public Backend {
         for (auto it = from.begin(); it != from.end(); ++it) {
           if ((*it)->handle != handle) continue;
           if (c == kPipelinePriorities - 1 && it == from.begin()) {  // already first
-            // 0.7.1: but no longer a recipe job (the play limit must not hold a job the renderer waits for)
+            // 0.7.0: but no longer a recipe job (the play limit must not hold a job the renderer waits for)
             if ((*it)->recipe) { (*it)->recipe = false; if (recipe_jobs_queued_[c]) --recipe_jobs_queued_[c]; }
             moved = true;
             break;
@@ -5682,12 +5682,12 @@ class D3D12Backend final : public Backend {
   std::deque<std::unique_ptr<PipelineJob>> jobs_[kPipelinePriorities];  // patch 0057: by PipelinePriority
   uint64_t urged_jobs_ = 0, urged_reported_ = 0;  // 0.7.0 (under job_mutex_): UrgeJob moves
   uint32_t recipe_jobs_queued_[kPipelinePriorities] = {};  // 0.7.0 (under job_mutex_): recipe jobs in each queue
-  uint64_t recipe_busy_ = 0;        // 0.7.1 (under job_mutex_): recipe jobs being built
-  uint64_t recipe_drawn_ = 0;       // 0.7.1 (under job_mutex_): recipe jobs a draw needed (DrawNeedsRecipeJob)
-  uint32_t recipe_play_limit_ = 0;  // 0.7.1: 0 = no limit (fixed before the workers start)
-  int recipe_prio_ = 0;             // 0.7.1: a recipe job's priority (-2 lowest, -1 below normal, 0 normal)
+  uint64_t recipe_busy_ = 0;        // 0.7.0 (under job_mutex_): recipe jobs being built
+  uint64_t recipe_drawn_ = 0;       // 0.7.0 (under job_mutex_): recipe jobs a draw needed (DrawNeedsRecipeJob)
+  uint32_t recipe_play_limit_ = 0;  // 0.7.0: 0 = no limit (fixed before the workers start)
+  int recipe_prio_ = 0;             // 0.7.0: a recipe job's priority (-2 lowest, -1 below normal, 0 normal)
   bool JobsQueued() const {  // under job_mutex_
-    const bool recipe_capped = RecipeCapped();  // 0.7.1
+    const bool recipe_capped = RecipeCapped();  // 0.7.0
     for (uint32_t p = kPipelineClasses; p < kPipelinePriorities; ++p)  // the live queues
       if (LiveTakeable(p, recipe_capped)) return true;
     if (BacklogQueued() && !BacklogCapped()) return true;  // 0.6.3: the start-up backlog, unless held back during play

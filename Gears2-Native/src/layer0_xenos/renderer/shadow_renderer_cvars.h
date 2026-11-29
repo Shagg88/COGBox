@@ -59,9 +59,9 @@ REXCVAR_DECLARE(bool, gow2_renderer_recipe_translate_async);  // r070
 REXCVAR_DECLARE(bool, gow2_renderer_ps_translate_async);  // 0.7.0 (Xenia Edge rule)
 REXCVAR_DECLARE(bool, gow2_renderer_ps_placeholder);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_rect_list_depth_clamp);  // 0.7.0
-REXCVAR_DECLARE(bool, gow2_renderer_vs_round_toward_zero);  // 0.7.0 / 0.7.1
-REXCVAR_DECLARE(bool, gow2_renderer_vs_round_toward_zero_hardware);  // 0.7.1
-REXCVAR_DECLARE(bool, gow2_renderer_vs_round_toward_zero_everywhere);  // 0.7.1
+REXCVAR_DECLARE(bool, gow2_renderer_vs_round_toward_zero);  // 0.7.0
+REXCVAR_DECLARE(bool, gow2_renderer_vs_round_toward_zero_hardware);  // 0.7.0
+REXCVAR_DECLARE(bool, gow2_renderer_vs_round_toward_zero_everywhere);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_guard_band);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_vs_translate_async);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_vs_interpreter);  // 0.7.0 step 6

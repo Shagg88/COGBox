@@ -453,7 +453,7 @@ struct Gen {
     a.OpAdd(R(r, mask), S(r), S(q));
     StepTowardZero(d, r, mask);
   }
-  // 0.7.1 (the two tiers of Xenia Edge 043a7cb40 / 0558d6242, our own code): software rounding toward zero only where
+  // 0.7.0 (the two tiers of Xenia Edge 043a7cb40 / 0558d6242, our own code): software rounding toward zero only where
   // the DXBC itself must do it (D3D12, or a Vulkan device without the SPIR-V RoundingModeRTZ execution mode - with it,
   // vs_round_toward_zero_hw, the SPIR-V made from this DXBC rounds every operation in hardware and the DXBC has none),
   // and only on the results ucode::MarkRoundingSensitive marked: those that can reach the position's Z / W, a0, a vertex
@@ -1069,7 +1069,7 @@ struct Gen {
     const uint32_t t = Push(), u = Push();
     switch (al.vector_opcode) {
       case AluVectorOpcode::kAdd: {
-        const uint32_t z = RtzMask(m);  // 0.7.1: only the marked components
+        const uint32_t z = RtzMask(m);  // 0.7.0: only the marked components
         if (z != m) a.OpAdd(R(vr, m & ~z), v0, v1);
         if (z) AddTowardZero(vr, v0, v1, z);
         break;
@@ -2204,7 +2204,7 @@ struct Gen {
       Room();
       switch (ins.kind) {
         case Instruction::Kind::kAlu:
-          rtz_ = SlotRtz(ins.address);  // 0.7.1
+          rtz_ = SlotRtz(ins.address);  // 0.7.0
           EmitAlu(ins.alu);
           rtz_ = 0;
           break;
@@ -4121,7 +4121,7 @@ struct VsInterpGen : Gen {
   // ALU record: rec0.x header, rec0.y results, rec0.zw rec1.x vector operands, rec1.yz scalar sources.
   void EmitAluRt() {
     Scope sc(*this);
-    // 0.7.1: the interpreter has no per-instruction marks - it rounds toward zero everywhere (the measurement form) or
+    // 0.7.0: the interpreter has no per-instruction marks - it rounds toward zero everywhere (the measurement form) or
     // nowhere; a program the narrowed software form would mark is not interpretable (ShaderCache::VsInterpProgram).
     rtz_ = RtzSoftware() && opt.vs_round_toward_zero_everywhere ? 0x1Fu : 0u;
     const uint32_t s0 = Push(), s1 = Push(), s2 = Push(), sab = Push(), vr = Push(), sr = Push(), h = Push();
@@ -4527,7 +4527,7 @@ DxbcTranslation TranslateToDxbc(const Program& program, const hlsl::HlslOptions&
   DxbcTranslation out;
   const bool vs = program.is_vertex_shader;
 
-  // 0.7.1: the results the narrowed software rounding toward zero applies to (both passes).
+  // 0.7.0: the results the narrowed software rounding toward zero applies to (both passes).
   ucode::RoundingMarks rtz_marks;
   if (vs && options.vs_round_toward_zero && !options.vs_round_toward_zero_hw && !options.vs_round_toward_zero_everywhere)
     rtz_marks = ucode::MarkRoundingSensitive(program);

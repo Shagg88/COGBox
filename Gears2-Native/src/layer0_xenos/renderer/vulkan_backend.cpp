@@ -254,9 +254,9 @@ struct Pipeline {
   std::atomic<bool> failed{false};
   std::atomic<bool> promoted{false};  // 0.6.5: a queued job moved to the live queue once (as D3D12's backlog_class)
   std::atomic<bool> urged{false};     // 0.7.0: moved to the front once for a recording-thread wait (as D3D12's UrgeJob)
-  std::atomic<bool> drawn_recipe{false};  // 0.7.1: a draw needed it while it was a queued recipe job
-  std::atomic<bool> queued_recipe{false};  // 0.7.1 (review): its job was queued as a recipe job
-  std::atomic<void*> recipe_builder{nullptr};  // 0.7.1 (review): the worker's thread handle while it builds it as one
+  std::atomic<bool> drawn_recipe{false};  // 0.7.0: a draw needed it while it was a queued recipe job
+  std::atomic<bool> queued_recipe{false};  // 0.7.0 (review): its job was queued as a recipe job
+  std::atomic<void*> recipe_builder{nullptr};  // 0.7.0 (review): the worker's thread handle while it builds it as one
 };
 
 struct PipelineJob {
@@ -384,7 +384,7 @@ class VulkanBackend final : public Backend {
     return std::format("Vulkan {}.{} on {} ({})", VK_API_VERSION_MAJOR(device_api_), VK_API_VERSION_MINOR(device_api_),
                        device_name_, driver_name_);
   }
-  bool SupportsRoundTowardZero() const override { return rtz_float32_; }  // 0.7.1
+  bool SupportsRoundTowardZero() const override { return rtz_float32_; }  // 0.7.0
   bool SupportsMixedAttachmentSizes() const override { return true;
   }
   ShaderIL GetShaderIL() const override { return ShaderIL::kSpirv; }
@@ -830,14 +830,14 @@ class VulkanBackend final : public Backend {
             {
               std::lock_guard<std::mutex> lock(job_mutex_);
               queued.recipe = pipeline_recipe_;   // (review) a recipe record's own promotion stays a recipe job
-              if (queued.recipe) p.queued_recipe.store(true);   // 0.7.1 (review)
+              if (queued.recipe) p.queued_recipe.store(true);   // 0.7.0 (review)
               PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs unless it is one
             }
             ++stats_.pipelines_promoted;
             job_cv_.notify_one();
           }
         }
-        // 0.7.1 (as D3D12): a draw needs a pipeline the recipe pack queued - it becomes the draw's own job, so the play
+        // 0.7.0 (as D3D12): a draw needs a pipeline the recipe pack queued - it becomes the draw's own job, so the play
         // limit on recipe jobs never holds it (once per pipeline)
         if (async && pending && (recipe_play_limit_ || recipe_prio_ < 0) && !pipeline_backlog_ && !pipeline_recipe_ &&
             p.queued_recipe.load() && !p.drawn_recipe.exchange(true)) {
@@ -900,7 +900,7 @@ class VulkanBackend final : public Backend {
           // 0.7.0 (review, as D3D12): a draw's own request goes ahead of the recipe pack's hot records (behind the
           // draws' earlier ones); recipe jobs go to the back
           job.recipe = pipeline_recipe_;
-          if (job.recipe) pipelines_[handle]->queued_recipe.store(true);   // 0.7.1 (review)
+          if (job.recipe) pipelines_[handle]->queued_recipe.store(true);   // 0.7.0 (review)
           PushLiveLocked(job);
         }
       }
@@ -992,7 +992,7 @@ class VulkanBackend final : public Backend {
           std::lock_guard<std::mutex> lock(job_mutex_);
           for (auto q = jobs_.begin(); q != jobs_.end(); ++q) {
             if (q->handle != handle || q->cache_fill) continue;
-            if (q == jobs_.begin() && q->recipe) {  // 0.7.1: already first, but no longer a recipe job (the play limit)
+            if (q == jobs_.begin() && q->recipe) {  // 0.7.0: already first, but no longer a recipe job (the play limit)
               q->recipe = false;
               if (recipe_queued_) --recipe_queued_;
               moved = true;
@@ -2194,8 +2194,8 @@ class VulkanBackend final : public Backend {
     const uint32_t n = want < 0 ? std::max(1u, hw * 3 / 4) : want == 0 ? std::max(1u, std::min(4u, hw / 4)) : std::clamp(uint32_t(want), 1u, hw);
     worker_count_ = n;  // read by the workers (workers_ grows while they start)
     recipe_play_limit_ = options_.recipe_play_workers > 0 ? std::min<size_t>(size_t(options_.recipe_play_workers), n) : 0;
-    if (recipe_play_limit_ >= n) recipe_play_limit_ = 0;  // 0.7.1: no limit at all
-    // 0.7.1: a recipe job's priority (the workers run at normal): auto = below normal while limited
+    if (recipe_play_limit_ >= n) recipe_play_limit_ = 0;  // 0.7.0: no limit at all
+    // 0.7.0: a recipe job's priority (the workers run at normal): auto = below normal while limited
     recipe_prio_ = options_.recipe_thread_priority <= -3 ? (recipe_play_limit_ ? -1 : 0)
                                                          : std::clamp(options_.recipe_thread_priority, -2, 0);
     workers_.reserve(n);
@@ -2205,7 +2205,7 @@ class VulkanBackend final : public Backend {
                 n, recipe_play_limit_ ? std::to_string(recipe_play_limit_) : std::string("on all workers"));
     return true;
   }
-  // 0.7.1 ("Building shaders" near 64 for ~30 s at about half the frame rate in Gears 3 / Judgment): while the game is
+  // 0.7.0 ("Building shaders" near 64 for ~30 s at about half the frame rate in Gears 3 / Judgment): while the game is
   // played, chapter recipe pack jobs - queued like a draw's own request - are built on at most recipe_play_limit_ workers
   // at once, below normal priority; a draw's own job in the same queue is always taken. (Under job_mutex_.)
   static int64_t SteadyNowMs() {
@@ -2218,12 +2218,12 @@ class VulkanBackend final : public Backend {
   bool LiveTakeable(bool recipe_capped) const {
     return !jobs_.empty() && (!recipe_capped || recipe_queued_ < jobs_.size());  // some job in it is not a recipe job
   }
-  void NotePlayFrame() override {  // 0.7.1 (renderer thread: a frame of play)
+  void NotePlayFrame() override {  // 0.7.0 (renderer thread: a frame of play)
     if (recipe_play_limit_) play_until_ms_.store(SteadyNowMs() + 500, std::memory_order_relaxed);
   }
   void Worker() {
 #ifdef _WIN32
-    // 0.7.1 (review): a real handle to this thread, so a draw that needs a recipe job it builds can raise it
+    // 0.7.0 (review): a real handle to this thread, so a draw that needs a recipe job it builds can raise it
     HANDLE self_handle = recipe_prio_ < 0 ? OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE, GetCurrentThreadId()) : nullptr;
     struct CloseSelf { HANDLE h; ~CloseSelf() { if (h) CloseHandle(h); } } close_self{self_handle};
 #endif
@@ -2241,12 +2241,12 @@ class VulkanBackend final : public Backend {
         };
         // Warm libraries: when no draw waits, on at most warm_workers_ workers, before the backlog.
         const auto warm_ok = [this] { return !warm_jobs_.empty() && jobs_.empty() && warm_busy_ < warm_workers_; };
-        // 0.7.1 (review): the cap is read ONCE per look, and the take below uses that same value (play_until_ms_ is not
+        // 0.7.0 (review): the cap is read ONCE per look, and the take below uses that same value (play_until_ms_ is not
         // under the lock - a fresh read there could pick an empty queue)
         bool cap_seen = false;
         const auto ready = [&] { cap_seen = RecipeCapped(); return stop_workers_ || LiveTakeable(cap_seen) || warm_ok() || backlog_ok() || fill_ok(); };
         while (!ready()) {
-          // 0.7.1: recipe jobs held only by the play limit - look again every 100 ms (the limit ends half a second after
+          // 0.7.0: recipe jobs held only by the play limit - look again every 100 ms (the limit ends half a second after
           // the last frame of play, with no notification)
           if (recipe_play_limit_ && recipe_queued_) job_cv_.wait_for(lock, std::chrono::milliseconds(100));
           else job_cv_.wait(lock);
@@ -2263,10 +2263,10 @@ class VulkanBackend final : public Backend {
           job_cv_.notify_one();
           continue;
         }
-        const bool recipe_capped = cap_seen;  // 0.7.1 (review): what ready() decided on
+        const bool recipe_capped = cap_seen;  // 0.7.0 (review): what ready() decided on
         backlog = !LiveTakeable(recipe_capped);
         auto& q = !backlog ? jobs_ : !backlog_jobs_.empty() ? backlog_jobs_ : fill_jobs_;
-        if (!backlog && recipe_capped && q.front().recipe) {  // 0.7.1: the first job that is not a recipe job
+        if (!backlog && recipe_capped && q.front().recipe) {  // 0.7.0: the first job that is not a recipe job
           auto it = q.begin();
           while (it->recipe) ++it;
           job = *it;
@@ -2276,7 +2276,7 @@ class VulkanBackend final : public Backend {
           q.pop_front();
           if (&q == &jobs_ && job.recipe && recipe_queued_) --recipe_queued_;   // 0.7.0
         }
-        recipe_job = !backlog && job.recipe;  // 0.7.1
+        recipe_job = !backlog && job.recipe;  // 0.7.0
         ++jobs_busy_;
         if (backlog) ++backlog_busy_;
         if (recipe_job) ++recipe_busy_;
@@ -2284,7 +2284,7 @@ class VulkanBackend final : public Backend {
       const auto t0 = std::chrono::steady_clock::now();
       job.live = !backlog;
 #ifdef _WIN32
-      const bool lowered = recipe_job && recipe_prio_ < 0;  // 0.7.1: a recipe pack job at its own priority
+      const bool lowered = recipe_job && recipe_prio_ < 0;  // 0.7.0: a recipe pack job at its own priority
       Pipeline* rp = lowered && !job.cache_fill ? pipelines_[job.handle].get() : nullptr;   // (as Build reaches it)
       if (lowered) {
         if (rp && self_handle) rp->recipe_builder.store(self_handle);   // (review) a draw that needs it can raise it
@@ -2313,7 +2313,7 @@ class VulkanBackend final : public Backend {
         std::lock_guard<std::mutex> lock(job_mutex_);
         --jobs_busy_;
         if (backlog) --backlog_busy_;
-        if (recipe_job) --recipe_busy_;  // 0.7.1
+        if (recipe_job) --recipe_busy_;  // 0.7.0
         if (job.cache_fill && fills_left_) --fills_left_;
       }
       if (backlog || (recipe_job && recipe_play_limit_)) job_cv_.notify_one();  // a backlog / recipe slot is free again
@@ -3585,7 +3585,7 @@ class VulkanBackend final : public Backend {
     driver_name_ = p12.driverName[0] ? std::string(p12.driverName) + " " + p12.driverInfo : std::string("unknown");
     device_api_ = p2.properties.apiVersion;
     limits_ = p2.properties.limits;
-    // 0.7.1: float controls (core in Vulkan 1.2, nothing to enable): 32-bit round toward zero, settable on its own
+    // 0.7.0: float controls (core in Vulkan 1.2, nothing to enable): 32-bit round toward zero, settable on its own
     // (with INDEPENDENCE_NONE every width would have to use the same rounding mode - not asked; software form there).
     rtz_float32_ = p12.shaderRoundingModeRTZFloat32 == VK_TRUE &&
                    p12.roundingModeIndependence != VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE;
@@ -4789,7 +4789,7 @@ class VulkanBackend final : public Backend {
   std::string device_name_, driver_name_;
   uint32_t device_api_ = 0;
   uint64_t device_local_mb_ = 0;
-  bool rtz_float32_ = false;  // 0.7.1: SupportsRoundTowardZero
+  bool rtz_float32_ = false;  // 0.7.0: SupportsRoundTowardZero
   bool d24s8_ = true;
   bool depth_bias_unorm_ = false, depth_bias_exact_ = false;  // 22 Nov: VK_EXT_depth_bias_control on (no D24S8 only)
 #ifdef VK_EXT_depth_bias_control
@@ -4858,10 +4858,10 @@ class VulkanBackend final : public Backend {
   bool pipeline_backlog_ = false;
   bool pipeline_recipe_ = false;   // 0.7.0: SetPipelineRecipe (recording thread)
   size_t recipe_queued_ = 0;       // 0.7.0 (under job_mutex_): recipe jobs in jobs_
-  size_t recipe_busy_ = 0;         // 0.7.1 (under job_mutex_): recipe jobs being built
-  size_t recipe_play_limit_ = 0;   // 0.7.1: 0 = no limit (set before the workers start)
-  int recipe_prio_ = 0;            // 0.7.1: -2 lowest, -1 below normal, 0 normal
-  std::atomic<int64_t> play_until_ms_{0};  // 0.7.1: NotePlayFrame
+  size_t recipe_busy_ = 0;         // 0.7.0 (under job_mutex_): recipe jobs being built
+  size_t recipe_play_limit_ = 0;   // 0.7.0: 0 = no limit (set before the workers start)
+  int recipe_prio_ = 0;            // 0.7.0: -2 lowest, -1 below normal, 0 normal
+  std::atomic<int64_t> play_until_ms_{0};  // 0.7.0: NotePlayFrame
   // 0.6.1: the game's occlusion queries (see BeginOcclusionQuery).
   static constexpr uint32_t kGqBlock = 256, kGqBlocks = 128, kGqMaxParts = 256;
   struct GameQueryPart {

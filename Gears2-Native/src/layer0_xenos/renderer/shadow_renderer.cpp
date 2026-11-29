@@ -455,8 +455,8 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     options.warm_thread_priority = std::clamp(REXCVAR_GET(gow2_renderer_shader_prebuild_priority), -2, 0);  // PR #43
     options.backlog_thread_priority = std::clamp(REXCVAR_GET(gow2_renderer_backlog_priority), -3, 0);  // 0.6.3
     options.backlog_play_workers = REXCVAR_GET(gow2_renderer_backlog_play_workers);                // 0.6.3
-    options.recipe_play_workers = REXCVAR_GET(gow2_renderer_recipe_play_workers);                  // 0.7.1
-    options.recipe_thread_priority = REXCVAR_GET(gow2_renderer_recipe_priority);                   // 0.7.1
+    options.recipe_play_workers = REXCVAR_GET(gow2_renderer_recipe_play_workers);                  // 0.7.0
+    options.recipe_thread_priority = REXCVAR_GET(gow2_renderer_recipe_priority);                   // 0.7.0
     options.pipeline_wait_urgent = REXCVAR_GET(gow2_renderer_pipeline_wait_urgent);                // 0.7.0
     options.debug_layer = REXCVAR_GET(gow2_renderer_debug);
     options.placed_textures = REXCVAR_GET(gow2_renderer_placed_textures);  // patch 0017
@@ -596,7 +596,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     cache_->SetPsNoAlphaWarm(REXCVAR_GET(gow2_renderer_ps_no_alpha_variant));  // review 19 Nov #11
     cache_->SetCanaryDecode(REXCVAR_GET(gow2_renderer_canary_decode));  // patch 0041
     cache_->SetMulscTowardZero(REXCVAR_GET(gow2_renderer_mulsc_round_toward_zero));      // patch 0087
-    {  // 0.7.0 / 0.7.1: vertex-shader rounding toward zero - in hardware on a Vulkan device that has the mode (the SPIR-V
+    {  // 0.7.0: vertex-shader rounding toward zero - in hardware on a Vulkan device that has the mode (the SPIR-V
        // conversion adds it, the DXBC then has none), else in software on the marked results only
       const bool on = REXCVAR_GET(gow2_renderer_vs_round_toward_zero);
       const bool vk = backend_->GetShaderIL() == gpu::ShaderIL::kSpirv;
@@ -622,7 +622,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
       const uint32_t sw = (have && want ? 1u : 0u) | (REXCVAR_GET(gow2_renderer_vulkan_discard_terminates) ? 2u : 0u) |
                           (REXCVAR_GET(gow2_renderer_vulkan_float_controls) ? 4u : 0u) |
                           (REXCVAR_GET(gow2_renderer_vulkan_spirv_lean) ? 8u : 0u) |  // perf 23 Nov
-                          (vs_rtz_hw_ ? 16u : 0u);  // 0.7.1: vertex modules with RoundingModeRTZ
+                          (vs_rtz_hw_ ? 16u : 0u);  // 0.7.0: vertex modules with RoundingModeRTZ
       const bool vk = backend_ && backend_->GetShaderIL() == gpu::ShaderIL::kSpirv;
       xenos::renderer::ShaderCache::SetSpirvStore(vk && REXCVAR_GET(gow2_renderer_vulkan_spirv_store) ? cache_->Dir() : std::filesystem::path(), sw);
       xenos::renderer::ShaderCache::SetDxbcStore(REXCVAR_GET(gow2_renderer_dxbc_store) ? cache_->Dir() : std::filesystem::path());  // 0.6.5
@@ -5590,7 +5590,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
             cache_->GetBuiltin("object_motion_cs", rr::builtin::kObjectMotionCs, gpu::ShaderStage::kCompute);
         om_cs_ = om ? backend_->CreateComputePipeline(om) : 0;
         om_on_ = om_cs_ && (om_ps_hlsl_ || om_ps_dxbc_);
-        om_carried_on_ = REXCVAR_GET(gow2_upscale_object_motion_carry);    // 0.7.1
+        om_carried_on_ = REXCVAR_GET(gow2_upscale_object_motion_carry);    // 0.7.0
         om_ambiguous_on_ = REXCVAR_GET(gow2_upscale_object_motion_unique);
         if (om_on_)
           REXLOG_INFO("gow2_upscaler: object motion on (#147 / #150): ID pixel shader {}{}, {} matrix", om_ps_hlsl_ ? "HLSL" : "",
@@ -6426,7 +6426,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // translation; inverting L in float turns that into pixels of error).
     rr::upscale::Mat4 cam_now, cam_prev, rows_now, rows_prev;
     bool split_now = false, split = false;
-    // 0.7.1 (b2397v, from the perf072 rebuild): carried = a last-frame entry no draw of this frame took, kept one more
+    // 0.7.0 (b2397v, from the perf072 rebuild): carried = a last-frame entry no draw of this frame took, kept one more
     // frame so the object finds its own entry when it comes back (a match to it gives no motion and teaches nothing);
     // ambiguous = matched while another candidate was nearly as near - never taken as "moves by itself".
     bool carried = false, ambiguous = false;
@@ -6446,8 +6446,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint64_t om_fast_ = 0;         // 0.7.0: draws matched in order (log window)
   std::vector<uint8_t> om_prev_used_;
   std::unordered_map<uint64_t, uint64_t> om_moving_;  // identity -> the last frame it was seen moving by itself
-  bool om_carried_on_ = false, om_ambiguous_on_ = false;  // 0.7.1: --gow2_upscale_object_motion_carry / _unique
-  uint64_t om_carried_hits_ = 0, om_ambiguous_ = 0;       // 0.7.1 (log window)
+  bool om_carried_on_ = false, om_ambiguous_on_ = false;  // 0.7.0: --gow2_upscale_object_motion_carry / _unique
+  uint64_t om_carried_hits_ = 0, om_ambiguous_ = 0;       // 0.7.0 (log window)
   struct OmRun {        // perf071: consecutive evaluated frames an identity's matched draw differed from the camera's
     uint64_t last = 0;  // reprojection; last = om_eval_ of the last such frame
     uint32_t n = 0;
@@ -6596,7 +6596,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // A/B switch also changes those rare pairings, towards the right piece.)
     static const bool fast_match = REXCVAR_GET(gow2_upscale_object_motion_fast_match);
     bool matched_fast = false;
-    int64_t taken_slot = -1;  // 0.7.1: last frame's slot the in-order try took
+    int64_t taken_slot = -1;  // 0.7.0: last frame's slot the in-order try took
     if (fast_match) {
       const int64_t ci = int64_t(om_cur_.size()) + om_ord_delta_;
       if (ci >= 0 && ci < int64_t(om_prev_.size()) && !om_prev_used_[size_t(ci)]) {
@@ -6654,7 +6654,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           if (dd < best_d) second_d = best_d, best_d = dd, best = int(idx);
           else if (dd < second_d) second_d = dd;
         }
-        // 0.7.1: not unique - the runner-up within twice the winner's distance (an exact 0 is never ambiguous)
+        // 0.7.0: not unique - the runner-up within twice the winner's distance (an exact 0 is never ambiguous)
         if (best >= 0 && best_d > 0.0f && second_d <= 2.0f * best_d) e.ambiguous = true;
         if (best >= 0) {
           om_prev_used_[uint32_t(best)] = 1;
@@ -6687,7 +6687,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         if (dd < best_d) second_d = best_d, best_d = dd, best = int(idx);
         else if (dd < second_d) second_d = dd;
       }
-      // 0.7.1: squared NDC distances - the runner-up within twice the winner's distance = within 4x here
+      // 0.7.0: squared NDC distances - the runner-up within twice the winner's distance = within 4x here
       if (best >= 0 && best_d > 0.0f && second_d <= 4.0f * best_d) e.ambiguous = true;
       if (best >= 0 && (candidates == 1 || best_d < 0.25f)) {
         om_prev_used_[uint32_t(best)] = 1;
@@ -6702,7 +6702,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (best_any >= 0 && !om_prev_[size_t(best_any)].carried)
       om_ord_delta_ = int64_t(best_any) - int64_t(om_cur_.size());  // the order shift (carried entries sit at the end)
     if (!e.has_prev) e.ambiguous = false;
-    // 0.7.1: its own entry from two frames ago - taken (no other piece can be paired with it), but that is not last
+    // 0.7.0: its own entry from two frames ago - taken (no other piece can be paired with it), but that is not last
     // frame's place: camera motion only, nothing learnt from it.
     if (e.has_prev && om_carried_on_) {
       const int64_t taken = matched_fast ? taken_slot : int64_t(best_any);
@@ -6935,7 +6935,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
   }
   void ObjMotionEndFrame() {
-    // 0.7.1: last frame's entries no draw took this frame stay one frame more, behind this frame's (a carried one is not
+    // 0.7.0: last frame's entries no draw took this frame stay one frame more, behind this frame's (a carried one is not
     // carried again)
     if (om_carried_on_)
       for (size_t i = 0; i < om_prev_.size() && i < om_prev_used_.size() && om_cur_.size() < kOmMaxEntries; ++i)
@@ -10940,7 +10940,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     sc.sys1[2] = XenosPcssMode();  // notes/80 s.16: read by the PCSS shadow shaders, unused by every other shader
     sc.sys1[3] = std::bit_cast<uint32_t>(XenosPcssRadius());
     XENOS_SITE(1);
-    // 0.7.1 (review finding, pre-existing): room for this draw's uploads (constants, transient vertex data, indices) before
+    // 0.7.0 (review finding, pre-existing): room for this draw's uploads (constants, transient vertex data, indices) before
     // the first of them, so a full ring is not submitted in the middle of them (both backends). 8 MB: well above one
     // draw's constants and small ranges; big index / vertex buffers are kept on the GPU, not in the ring.
     if (reserve_upload_) backend_->ReserveUploadSpace(8ull << 20);
@@ -15657,7 +15657,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   gpu::ShaderHandle msaa_up_transfer_ps_ = 0;  // Gears 3: 1x -> 4x MSAA colour transfer
   std::unordered_map<uint64_t, gpu::PipelineHandle> msaa_up_pipelines_;
   bool dxil_twin_on_ = false;  // --gow2_dxil_vs_twin (set with the shader back end)
-  bool vs_rtz_hw_ = false;  // 0.7.1: vertex shaders round toward zero in hardware (Vulkan RoundingModeRTZ)
+  bool vs_rtz_hw_ = false;  // 0.7.0: vertex shaders round toward zero in hardware (Vulkan RoundingModeRTZ)
   std::unordered_set<uint64_t> msaa_twin_logged_;  // gow2_renderer_clear_msaa_twins: logged once per target
   bool msaa_up_logged_ = false;
   std::unordered_set<uint64_t> msaa_resolve_logged_;

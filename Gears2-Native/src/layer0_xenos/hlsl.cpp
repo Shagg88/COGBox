@@ -588,7 +588,7 @@ struct XeVsOut {
 };
 )";
 
-// 0.7.1: vertex-shader rounding toward zero (HlslOptions::vs_round_toward_zero), added only to a shader that uses it.
+// 0.7.0: vertex-shader rounding toward zero (HlslOptions::vs_round_toward_zero), added only to a shader that uses it.
 // The same operations in the same order as dxbc_gen.cpp's StepTowardZero / AddTowardZero / MulTowardZeroV /
 // MulTowardZero, each `precise`, so the DXIL twin of a DXBC vertex shader gets the same position bits (review S7).
 constexpr const char* kPreludeRtz = R"(
@@ -703,7 +703,7 @@ struct Gen {
   mutable uint32_t float_constants = 0;  // 1 + highest constant read; 256 once any read is relative
   mutable uint64_t constants_read[4] = {};  // bit per absolute constant index read (compaction, HlslOptions)
   mutable bool constants_relative = false;  // any a0/aL-relative constant read
-  // 0.7.1: software rounding toward zero on the marked vertex-shader results, as dxbc_gen.cpp (the hardware form,
+  // 0.7.0: software rounding toward zero on the marked vertex-shader results, as dxbc_gen.cpp (the hardware form,
   // vs_round_toward_zero_hw, is the DXBC -> SPIR-V path's only: DXC's SPIR-V has no rounding mode, so this path keeps
   // the software form). rtz_ = the current slot's marks (bits 0-3 vector components, bit 4 scalar).
   const RoundingMarks* rtz_marks = nullptr;
@@ -910,7 +910,7 @@ struct Gen {
           break;
       }
       (void)replicate;
-      // 0.7.1: the marked components rounded toward zero (dot products: all of them).
+      // 0.7.0: the marked components rounded toward zero (dot products: all of them).
       std::string rtz_e;
       switch (a.vector_opcode) {
         case AluVectorOpcode::kAdd: rtz_e = "xe_add_rtz(s0, s1)"; break;
@@ -1003,7 +1003,7 @@ struct Gen {
           e = "0.0";
           break;
       }
-      if (rtz_ & kRoundScalar) {  // 0.7.1
+      if (rtz_ & kRoundScalar) {  // 0.7.0
         std::string r;
         switch (a.scalar_opcode) {
           case AluScalarOpcode::kAdds: case AluScalarOpcode::kAddsc0: case AluScalarOpcode::kAddsc1: r = "xe_add_rtz1(sa, sb)"; break;
@@ -1323,7 +1323,7 @@ struct Gen {
     for (const Instruction& ins : cf.instructions) {
       switch (ins.kind) {
         case Instruction::Kind::kAlu:
-          rtz_ = SlotRtz(ins.address);  // 0.7.1
+          rtz_ = SlotRtz(ins.address);  // 0.7.0
           EmitAlu(ins.alu);
           rtz_ = 0;
           break;
@@ -1473,7 +1473,7 @@ std::string CommonPrelude(bool is_vertex_shader) {
 Translation TranslateToHlsl(const Program& program, const HlslOptions& options) {
   Translation out;
   Gen g(program, options, out);
-  RoundingMarks rtz_marks;  // 0.7.1 (as dxbc_gen.cpp TranslateToDxbc)
+  RoundingMarks rtz_marks;  // 0.7.0 (as dxbc_gen.cpp TranslateToDxbc)
   if (program.is_vertex_shader && options.vs_round_toward_zero && !options.vs_round_toward_zero_everywhere) {
     rtz_marks = MarkRoundingSensitive(program);
     g.rtz_marks = &rtz_marks;
@@ -1563,7 +1563,7 @@ Translation TranslateToHlsl(const Program& program, const HlslOptions& options) 
     s += CommonPrelude(program.is_vertex_shader); // retain existing SDR shader-cache keys
   }
   if (g.memexport) s += kPreludeMemexport;
-  if (g.used_rtz) s += kPreludeRtz;  // 0.7.1: only where used (every other shader's text, and cache key, unchanged)
+  if (g.used_rtz) s += kPreludeRtz;  // 0.7.0: only where used (every other shader's text, and cache key, unchanged)
   out.memexport = g.memexport;
   out.memexport_stream_constants.assign(g.stream_constants.begin(), g.stream_constants.end());
   // Resources this shader uses (binding contract in notes/39).

@@ -275,9 +275,9 @@ class ShaderCache {
   void SetPsR21(bool on) { ps_r21_ = on; }          // speed study: false = vertex shaders only (Edge b13a0478d)
   void SetCanaryDecode(bool on) { canary_decode_ = on; }  // patch 0041
   void SetMulscTowardZero(bool on) { mulsc_toward_zero_ = on; }   // patch 0087
-  // 0.7.0 / 0.7.1: vertex-shader rounding toward zero. hardware = the SPIR-V made from our DXBC carries the
+  // 0.7.0: vertex-shader rounding toward zero. hardware = the SPIR-V made from our DXBC carries the
   // RoundingModeRTZ execution mode (Vulkan device with shaderRoundingModeRTZFloat32: no software rounding in the DXBC);
-  // everywhere = the 0.7.0 software form on every add / mul / mad / dot (measurement).
+  // everywhere = the first test form on every add / mul / mad / dot (measurement).
   void SetVsTowardZero(bool on, bool hardware = false, bool everywhere = false) {
     vs_toward_zero_ = on;
     vs_toward_zero_hw_ = on && hardware;
@@ -400,7 +400,7 @@ class ShaderCache {
   bool async_ps_ = false;  // --gow2_renderer_ps_translate_async (0.7.0)
   bool async_vs_ = false, draw_call_ = false;  // --gow2_renderer_vs_translate_async (0.7.0); inside GetDraw
   bool vs_toward_zero_ = false;  // --gow2_renderer_vs_round_toward_zero (0.7.0)
-  bool vs_toward_zero_hw_ = false, vs_toward_zero_all_ = false;  // 0.7.1 (SetVsTowardZero)
+  bool vs_toward_zero_hw_ = false, vs_toward_zero_all_ = false;  // 0.7.0 (SetVsTowardZero)
   bool vs_interp_on_ = false, vs_interp_tried_ = false;  // 0.7.0 step 6 (caller's thread only)
   gpu::ShaderHandle vs_interp_ = 0;
   std::unordered_map<uint64_t, std::unique_ptr<VsInterp>> vs_interp_programs_;  // null = not interpretable

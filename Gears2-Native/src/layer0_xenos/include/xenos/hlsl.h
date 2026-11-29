@@ -77,14 +77,14 @@ struct HlslOptions {
   bool canary_tfetch1d_xy = false;
   // mulsc_round_toward_zero - Canary's experimental mulsc rounding (3390fc2, its switch off by default there too).
   bool mulsc_round_toward_zero = false;
-  // 0.7.0 / 0.7.1: vertex-shader sums and products rounded toward zero, as the Xenos ALU - in software, only the
+  // 0.7.0: vertex-shader sums and products rounded toward zero, as the Xenos ALU - in software, only the
   // results that can reach the position's Z / W, a0, a vertex fetch index, a memory export or a floor / trunc / frc
   // (ucode::MarkRoundingSensitive; both translators, so the DXIL twin positions match the DXBC ones bit for bit).
   bool vs_round_toward_zero = false;
-  // 0.7.1 (Vulkan): the SPIR-V made from this DXBC carries ExecutionMode RoundingModeRTZ (the device has
+  // 0.7.0 (Vulkan): the SPIR-V made from this DXBC carries ExecutionMode RoundingModeRTZ (the device has
   // shaderRoundingModeRTZFloat32), so the DXBC has no software rounding; the HLSL path ignores it (keeps software).
   bool vs_round_toward_zero_hw = false;
-  // 0.7.1 (measurement): software rounding on EVERY add / mul / mad / dot, the 0.7.0 form (2x shader size, b2400j).
+  // 0.7.0 (measurement): software rounding on EVERY add / mul / mad / dot, the first test form (2x shader size, b2400j).
   bool vs_round_toward_zero_everywhere = false;
   // memexport_f16_nan_zero - NaN becomes 0 before a float16 memory export (Canary 3ff230d's rule); was -131008.
   bool memexport_f16_nan_zero = false;
