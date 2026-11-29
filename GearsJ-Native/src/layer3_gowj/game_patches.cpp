@@ -1431,3 +1431,47 @@ extern "C" void sub_82DB38F8(PPCContext& ctx, uint8_t* base) {
   }
   __imp__sub_82DB38F8(ctx, base);
 }
+
+// ---- 0.7.0: the load crash in sub_82941098 (open since 9 Nov, ~1 in 12 loads on every build) ----------------------
+// sub_82941098 is a TSet<FString> FindId (hash buckets at +52 / inline +48, size +56, 32-byte elements at +0, next
+// index at +24, FString compare sub_82D9DC48), reached on the main thread during a load from sub_822BB950 <- sub_8298C6F8
+// (crash c-Judgment-C-4: read of guest 0x4AD78924 inside the bucket walk = elements another thread had just
+// reallocated). The writer is not identified yet. Until it is: the lookup runs under SEH; a fault restores the guest
+// registers it started with and returns "not found" (-1), as an empty set does - the load goes on instead of the game
+// closing. Logged (first 8). --gowj_find_guard=false = the game's own (a fault ends the game).
+REXCVAR_DEFINE_BOOL(gowj_find_guard, true, "Judgment",
+                    "Catch the rare load crash in the engine's string-set lookup (sub_82941098): a lookup that reads "
+                    "memory being moved returns not found instead of closing the game. false = the game's own");
+extern "C" void __imp__sub_82941098(PPCContext& ctx, uint8_t* base);
+namespace {
+bool GowjFindGuarded(PPCContext& ctx, uint8_t* base) {
+#if defined(_MSC_VER)
+  __try {
+    __imp__sub_82941098(ctx, base);
+    return true;
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    return false;
+  }
+#else
+  __imp__sub_82941098(ctx, base);
+  return true;
+#endif
+}
+}  // namespace
+extern "C" void sub_82941098(PPCContext& ctx, uint8_t* base) {
+  if (!REXCVAR_GET(gowj_find_guard)) return __imp__sub_82941098(ctx, base);
+  // the integer registers, lr, ctr, xer and the cr fields: everything this function and its two callees change
+  constexpr size_t kSnap = offsetof(PPCContext, fpscr);
+  alignas(64) uint8_t snap[kSnap];
+  std::memcpy(snap, &ctx, kSnap);
+  const uint32_t out = ctx.r3.u32;
+  if (GowjFindGuarded(ctx, base)) return;
+  std::memcpy(&ctx, snap, kSnap);
+  uint8_t* p = base + out;  // the result: an index, -1 = not found (big-endian)
+  p[0] = p[1] = p[2] = p[3] = 0xFF;
+  ctx.r3.u64 = out;
+  static std::atomic<int> told{0};
+  if (told.fetch_add(1) < 8)
+    REXLOG_WARN("gowj_find_guard: the string-set lookup sub_82941098 read memory that was being moved (set {:08X}) - "
+                "returned not found instead of crashing", static_cast<uint32_t>(ctx.r4.u32));
+}
