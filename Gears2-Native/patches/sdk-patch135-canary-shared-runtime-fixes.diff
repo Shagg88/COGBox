@@ -1,0 +1,257 @@
+diff --git a/include/rex/system/xtypes.h b/include/rex/system/xtypes.h
+index 42f2a223..c3dc7c83 100644
+--- a/include/rex/system/xtypes.h
++++ b/include/rex/system/xtypes.h
+@@ -72,7 +72,9 @@ typedef uint32_t X_STATUS;
+ #define X_STATUS_INVALID_PARAMETER_3 ((X_STATUS)0xC00000F1L)
+ #define X_STATUS_DLL_NOT_FOUND ((X_STATUS)0xC0000135L)
+ #define X_STATUS_ENTRYPOINT_NOT_FOUND ((X_STATUS)0xC0000139L)
+-#define X_STATUS_SEMAPHORE_LIMIT_EXCEEDED ((X_STATUS)0xC000012BL)
++// COGBox patch 135: NT's value is 0xC0000047 (RtlNtStatusToDosError maps it to ERROR_TOO_MANY_POSTS); 0xC000012B is
++// another status, so a release past the limit reached the title as the wrong error (Xenia Canary d42411ec2).
++#define X_STATUS_SEMAPHORE_LIMIT_EXCEEDED ((X_STATUS)0xC0000047L)
+ #define X_STATUS_MAPPED_ALIGNMENT ((X_STATUS)0xC0000220L)
+ #define X_STATUS_NOT_FOUND ((X_STATUS)0xC0000225L)
+ #define X_STATUS_DRIVER_ORDINAL_NOT_FOUND ((X_STATUS)0xC0000262L)
+diff --git a/src/core/utf8.cpp b/src/core/utf8.cpp
+index 4fcfd7b5..939995b8 100644
+--- a/src/core/utf8.cpp
++++ b/src/core/utf8.cpp
+@@ -46,7 +46,8 @@ uint32_t lower_ascii(const uint32_t c) {
+ }
+ 
+ uint32_t upper_ascii(const uint32_t c) {
+-  return c >= 'A' && c <= 'Z' ? c + 32 : c;
++  // COGBox patch 135: raise a-z (this lowered A-Z, as lower_ascii does; Xenia Canary 19c23eb11).
++  return c >= 'a' && c <= 'z' ? c - 32 : c;
+ }
+ 
+ bool equal_ascii_case(const uint32_t l, const uint32_t r) {
+diff --git a/src/filesystem/entry.cpp b/src/filesystem/entry.cpp
+index 163c2579..83b8277b 100644
+--- a/src/filesystem/entry.cpp
++++ b/src/filesystem/entry.cpp
+@@ -152,7 +152,10 @@ X_STATUS Entry::Rename(const std::filesystem::path& file_path) {
+   const std::string guest_path = rex::string::utf8_join_guest_paths(path_parts);
+   absolute_path_ = rex::string::utf8_join_guest_paths(device_->mount_path(), guest_path);
+   path_ = guest_path;
+-  name_ = rex::path_to_utf8(file_path.filename());
++  // COGBox patch 135: the name is the guest path's last part. filename() splits on '\\' only where the host does
++  // (Windows), so elsewhere the whole guest path became the name and the entry could not be found by it (Xenia Canary
++  // 669c9709d).
++  name_ = path_parts.empty() ? rex::path_to_utf8(file_path.filename()) : std::string(path_parts.back());
+   return X_STATUS_SUCCESS;
+ }
+ 
+diff --git a/src/filesystem/virtual_file_system.cpp b/src/filesystem/virtual_file_system.cpp
+index ac6a521b..408b24d0 100644
+--- a/src/filesystem/virtual_file_system.cpp
++++ b/src/filesystem/virtual_file_system.cpp
+@@ -258,7 +258,9 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
+     if (!parent_entry) {
+       *out_action = FileAction::kDoesNotExist;
+       NotifyFileOpenFailed(path);  // patch 52
+-      return X_STATUS_NO_SUCH_FILE;
++      // COGBox patch 135: a missing folder on the way is PATH_NOT_FOUND, as NT reports it (XAPI: ERROR_PATH_NOT_FOUND);
++      // NO_SUCH_FILE is not what the console returns for a create / open (Xenia Canary e91faca1c).
++      return X_STATUS_OBJECT_PATH_NOT_FOUND;
+     }
+ 
+     auto file_name = rex::string::utf8_find_name_from_guest_path(path);
+@@ -298,7 +300,8 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
+       if (!entry) {
+         *out_action = FileAction::kDoesNotExist;
+         NotifyFileOpenFailed(path);  // patch 52
+-        return X_STATUS_NO_SUCH_FILE;
++        // COGBox patch 135: the folder is there, the file is not: NAME_NOT_FOUND (Xenia Canary e91faca1c).
++        return X_STATUS_OBJECT_NAME_NOT_FOUND;
+       }
+       break;
+     case FileDisposition::kCreate:
+diff --git a/src/kernel/xam/xam_user.cpp b/src/kernel/xam/xam_user.cpp
+index 5a130a45..f1e5b896 100644
+--- a/src/kernel/xam/xam_user.cpp
++++ b/src/kernel/xam/xam_user.cpp
+@@ -844,6 +844,17 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
+ 
+   const auto* ks = REX_KERNEL_STATE();
+ 
++  // COGBox patch 135: the list starts at the title's offset - it was ignored, so a title reading the achievements a page
++  // at a time got the first page every time (Xenia Canary 263e91b01 / 603355ae5).
++  uint32_t skipped = 0;
++  auto append = [&e, &skipped, offset](const XStaticAchievementEnumerator::AchievementDetails& item) {
++    if (skipped < offset) {
++      ++skipped;
++      return;
++    }
++    e->AppendItem(item);
++  };
++
+   // COGBox SDK patch 127 (GitHub #439): another title's achievements - its unlocked ones from its own unlock file.
+   if (title_id != 0 && title_id != ks->title_id()) {
+     const std::string spec = REXCVAR_GET(xam_other_title_achievements);
+@@ -875,7 +886,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
+               auto item = XStaticAchievementEnumerator::AchievementDetails{
+                   id, u"", u"", u"", 0, 0, {static_cast<uint32_t>(ft & 0xFFFF'FFFF), static_cast<uint32_t>(ft >> 32)},
+                   kAchievedFlags};
+-              e->AppendItem(item);
++              append(item);
+               ++n;
+             }
+           } else if (const auto* list = table["unlocked"].as_array()) {   // the older list form
+@@ -883,7 +894,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
+               if (auto v = node.value<int64_t>(); v && *v) {
+                 auto item = XStaticAchievementEnumerator::AchievementDetails{
+                     static_cast<uint32_t>(*v), u"", u"", u"", 0, 0, {0, 0}, kAchievedFlags};
+-                e->AppendItem(item);
++                append(item);
+                 ++n;
+               }
+           }
+@@ -913,7 +924,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
+           {0, 0},
+           info.flags};
+       fill_unlock(item, info.id, ks);
+-      e->AppendItem(item);
++      append(item);
+     }
+   } else {
+     const util::XdbfGameData db = ks->title_xdbf();
+@@ -931,7 +942,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
+             {0, 0},
+             entry.flags};
+         fill_unlock(item, entry.id, ks);
+-        e->AppendItem(item);
++        append(item);
+       }
+     }
+   }
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_debug.cpp b/src/kernel/xboxkrnl/xboxkrnl_debug.cpp
+index bfa16b0f..50800d3c 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_debug.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_debug.cpp
+@@ -148,9 +148,13 @@ void RtlRaiseException_entry(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
+ }
+ 
+ void KeBugCheckEx_entry(u32 code, u32 param1, u32 param2, u32 param3, u32 param4) {
+-  REXKRNL_DEBUG("*** STOP: 0x{:08X} (0x{:08X}, 0x{:08X}, 0x{:08X}, 0x{:08X})", code, param1, param2,
++  // COGBox patch 135: the stop code is an error, written out before the break - at debug level it never reached a
++  // player's log, so a crash report did not say the title had stopped itself or why (Xenia Canary b0a387c6e; its
++  // dialog and suspended thread are not taken).
++  REXKRNL_ERROR("*** STOP: 0x{:08X} (0x{:08X}, 0x{:08X}, 0x{:08X}, 0x{:08X})", code, param1, param2,
+                 param3, param4);
+   fflush(stdout);
++  rex::FlushLogging();
+   rex::debug::Break();
+   assert_always();
+ }
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_strings.cpp b/src/kernel/xboxkrnl/xboxkrnl_strings.cpp
+index b67878af..1f1a70cc 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_strings.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_strings.cpp
+@@ -262,6 +262,9 @@ REX_HOOK_RAW(__imp___vsnprintf) {
+     }
+   } else {
+     std::memcpy(buffer, data.str().c_str(), buffer_count);
++    // COGBox patch 135: output cut short returns -1, as _snprintf above and the console's CRT do - the full length
++    // told the caller it all fit (Xenia Canary dfa70b367).
++    count = -1;
+   }
+   ctx.r3.u64 = count;
+ }
+@@ -328,6 +331,7 @@ REX_HOOK_RAW(__imp___vsnwprintf) {
+   } else {
+     rex::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
+                                buffer_count);
++    count = -1;  // COGBox patch 135: cut short, as _snwprintf (Xenia Canary dfa70b367)
+   }
+   ctx.r3.u64 = count;
+ }
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_threading.cpp b/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
+index 9b0452cd..f85b1d48 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
+@@ -952,15 +952,18 @@ u32 NtWaitForMultipleObjectsEx_entry(u32 count, mapped_u32 handles, u32 wait_typ
+                                       timeout_ptr ? &timeout : nullptr);
+ }
+ 
+-u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 alertable,
+-                                           u32 r6, mapped_u64 timeout_ptr) {
++// COGBox patch 135: the arguments are (signal, wait, wait mode, alertable, timeout), as NtWaitForSingleObjectEx has them.
++// Read as (signal, wait, alertable, ...), the wait mode (UserMode = 1) made every wait alertable and the title's own
++// alertable flag was never looked at (Xenia Canary e23376afc).
++u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 wait_mode,
++                                           u32 alertable, mapped_u64 timeout_ptr) {
+   X_STATUS result = X_STATUS_SUCCESS;
+ 
+   auto signal_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(signal_handle);
+   auto wait_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(wait_handle);
+   if (signal_object && wait_object) {
+     uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
+-    result = XObject::SignalAndWait(signal_object.get(), wait_object.get(), 3, 1, alertable,
++    result = XObject::SignalAndWait(signal_object.get(), wait_object.get(), 3, wait_mode, alertable,
+                                     timeout_ptr ? &timeout : nullptr);
+   } else {
+     result = X_STATUS_INVALID_HANDLE;
+diff --git a/src/system/kernel_state.cpp b/src/system/kernel_state.cpp
+index 82e31c91..3c0f3bad 100644
+--- a/src/system/kernel_state.cpp
++++ b/src/system/kernel_state.cpp
+@@ -63,7 +63,9 @@ uint32_t LocalPlayersSignedInMask();  // xam_user.cpp (Gears2-Native SDK patch 2
+ 
+ namespace rex::system {
+ 
+-constexpr uint32_t kDeferredOverlappedDelayMillis = 100;
++// COGBox patch 135: 25 ms, not 100 - every deferred XAM request (content create / enumerate, UI) waited 100 ms, which
++// added up in loads that make many of them (Xenia Canary 8d2d80dfd).
++constexpr uint32_t kDeferredOverlappedDelayMillis = 25;
+ 
+ // This is a global object initialized with the XboxkrnlModule.
+ // It references the current kernel state object that all kernel methods should
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+index 7c549b95..4213e96c 100644
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -1528,7 +1528,10 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t
+   alignment = rex::round_up(alignment, page_size_);
+   uint32_t page_count = get_page_count(size, page_size_, page_size_shift_);
+   low_address = std::max(heap_base_, rex::align(low_address, alignment));
+-  high_address = std::min(heap_base_ + (heap_size_ - 1), rex::align(high_address, alignment));
++  // COGBox patch 135: the ceiling is the caller's own, not rounded up to the alignment. The search below needs only the
++  // page holding high_address (it aligns the base itself); rounding up let a window that ends off an alignment boundary
++  // get a block reaching past its end, and rounding 0xFFFFxxxx up wrapped to 0 (Xenia Canary 87c241127).
++  high_address = std::min(heap_base_ + (heap_size_ - 1), high_address);
+   if (high_address < low_address) {
+     REXSYS_ERROR("BaseHeap::Alloc invalid requested range");
+     return false;
+diff --git a/src/system/xtimer.cpp b/src/system/xtimer.cpp
+index 495a88b4..16400e2f 100644
+--- a/src/system/xtimer.cpp
++++ b/src/system/xtimer.cpp
+@@ -42,11 +42,6 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
+                           uint32_t routine_arg, bool resume) {
+   using rex::chrono::WinSystemClock;
+   using rex::chrono::XSystemClock;
+-  // Caller is checking for STATUS_TIMER_RESUME_IGNORED.
+-  if (resume) {
+-    return X_STATUS_TIMER_RESUME_IGNORED;
+-  }
+-
+   period_ms = chrono::Clock::ScaleGuestDurationMillis(period_ms);
+   WinSystemClock::time_point due_tp;
+   if (due_time < 0) {
+@@ -98,7 +93,13 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
+         timer_->SetRepeatingAt(due_tp, std::chrono::milliseconds(period_ms), std::move(callback));
+   }
+ 
+-  return result ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
++  if (!result) {
++    return X_STATUS_UNSUCCESSFUL;
++  }
++  // COGBox patch 135: a request to wake the system is not supported, but the timer is still armed, as NT does - the
++  // informational status only tells the caller the resume part was dropped. The old early return left a timer set with
++  // resume = TRUE never armed at all (Xenia Canary d680f5a49).
++  return resume ? X_STATUS_TIMER_RESUME_IGNORED : X_STATUS_SUCCESS;
+ }
+ 
+ X_STATUS XTimer::Cancel() {

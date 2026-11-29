@@ -355,6 +355,16 @@ Gears 3 and Judgment use the same runtime.
   behaviour, c3b4393c0); a splatted count keeps the old whole-vector shift. Syntax-checked on Linux clang (no new
   errors / warnings); the vsl / vsr change checked against a byte model on 200,000 random vectors. Apply it in the SDK
   root (`git apply`) after 132 (it also applies on 0.7.0's SDK alone). Report: agentG/REPORT.md.
+- `sdk-patch135-canary-shared-runtime-fixes.diff` (0.7.0, after 134; the runtime; NOT BUILT yet): fixes from the commits Xenia Canary and
+  Xenia Edge share, rewritten for this SDK (agent S1; `COGBox patch 135` comments name the Canary hash). X_STATUS_SEMAPHORE_LIMIT_EXCEEDED is
+  0xC0000047 (d42411ec2); a timer set with resume is armed, then answers TIMER_RESUME_IGNORED - it was never armed (d680f5a49);
+  NtSignalAndWaitForSingleObjectEx reads its arguments in the right order (e23376afc); _vsnprintf / _vsnwprintf return -1 when cut short
+  (dfa70b367); KeBugCheckEx logs its STOP code and flushes the log (b0a387c6e, part); deferred XAM completions after 25 ms, not 100 (8d2d80dfd);
+  BaseHeap::AllocRange keeps the caller's ceiling (87c241127); a missing folder / file opens as OBJECT_PATH_NOT_FOUND / OBJECT_NAME_NOT_FOUND
+  instead of NO_SUCH_FILE (e91faca1c, part); Entry::Rename takes the last part of the guest path (669c9709d); upper_ascii raises a-z
+  (19c23eb11); XamUserCreateAchievementEnumerator honours its starting index (263e91b01 / 603355ae5). Left with reasons (audio pacing, thread
+  scheduling, save signing - XeKeysConsolePrivateKeySign / SignatureVerification return FALSE; needs a save trace first): agentS1/table.md.
+  Apply in the SDK root (`git apply`) after 134; patch 136 applies after it.
 - `sdk-patch136-vmaxfp-vminfp-nan.diff` (0.7.0, after 134 / 135; the CODE GENERATOR, games must be regenerated; NOT BUILT yet): vmaxfp /
   vminfp (and the 128 forms) return the NaN operand quieted (vA first, then vB) as the console does - the x86 max / min returned the
   second operand whenever either was NaN (found by Xenia Canary 7ff152a5a; our own form: one max / min, then the NaN lanes selected).
