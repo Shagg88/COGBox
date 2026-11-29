@@ -416,12 +416,16 @@ void DecodeCtx1(const uint8_t* block, uint8_t* out) {
   std::memcpy(&d0, block, 4);
   std::memcpy(&d1, block + 4, 4);
   const uint32_t r0 = (d0 >> 8) & 0xFF, g0 = d0 & 0xFF, r1 = d0 >> 24, g1 = (d0 >> 16) & 0xFF;
-  const uint32_t wh = Weights(d1), wl = ~wh;
-  for (uint32_t i = 0; i < 16; ++i) {
-    const uint32_t a = (wl >> (2 * i)) & 3, b = (wh >> (2 * i)) & 3;
-    out[2 * i] = uint8_t((a * r0 + b * r1) / 3);
-    out[2 * i + 1] = uint8_t((a * g0 + b * g1) / 3);
+  // 0.7.0 (speed; the idea of Xenia Edge 240446ae3): the two weights of a texel always add up to 3, so its 2-bit high
+  // weight b picks one of four colours, ((3 - b) * c0 + b * c1) / 3 - made once per block, then looked up per texel
+  // (the same bytes as the per-texel sums and divisions before).
+  uint8_t pal[4][2];
+  for (uint32_t b = 0; b < 4; ++b) {
+    pal[b][0] = uint8_t(((3 - b) * r0 + b * r1) / 3);
+    pal[b][1] = uint8_t(((3 - b) * g0 + b * g1) / 3);
   }
+  const uint32_t wh = Weights(d1);
+  for (uint32_t i = 0; i < 16; ++i) std::memcpy(out + 2 * i, pal[(wh >> (2 * i)) & 3], 2);
 }
 
 // One 4x4 DXT3A block (8 bytes, endian-swapped as 32-bit words) -> 16 R8 texels.
