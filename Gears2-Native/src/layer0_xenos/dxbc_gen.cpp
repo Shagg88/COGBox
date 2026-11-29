@@ -400,6 +400,60 @@ struct Gen {
     a.OpMovC(R(d, kX), S1(r, 0), S1(r, 1), prod);
     rule_bits |= 2u;
   }
+  // 0.7.0 --gow2_renderer_vs_round_toward_zero: the Xenos ALU rounds every sum and product toward zero. d (mask) holds
+  // the host result s and e its exact error (s + e = the true value); s was rounded away from zero exactly when e is
+  // non-zero with the opposite sign, and then one step back on the magnitude (bits - 1) is the toward-zero result. A
+  // zero s (the SM3 zero rule, or an exact zero) and Inf / NaN errors (comparisons false) are left as they are.
+  void StepTowardZero(uint32_t d, uint32_t e, uint32_t mask) {
+    Scope sc(*this);
+    const uint32_t t = Push(), u = Push(), v = Push();
+    a.OpXOr(R(t, mask), S(e), S(d));
+    a.OpILT(R(t, mask), S(t), LI(0));                      // signs differ
+    a.OpLT(R(u, mask), S(e), LF(0.0f));
+    a.OpLT(R(v, mask), LF(0.0f), S(e));
+    a.OpOr(R(u, mask), S(u), S(v));                        // e non-zero and not NaN
+    a.OpAnd(R(t, mask), S(t), S(u));
+    a.OpNE(R(u, mask), S(d), LF(0.0f));
+    a.OpAnd(R(t, mask), S(t), S(u));
+    a.OpIAdd(R(u, mask), S(d), LI(-1));
+    a.OpMovC(R(d, mask), S(t), S(u), S(d));
+  }
+  // d (mask) = x + y rounded toward zero (Knuth's two-sum gives the exact error of the host sum).
+  void AddTowardZero(uint32_t d, const Src& x, const Src& y, uint32_t mask) {
+    Scope sc(*this);
+    const uint32_t b = Push(), e = Push();
+    a.OpAdd(R(d, mask), x, y);
+    a.OpAdd(R(b, mask), S(d), -x);
+    a.OpAdd(R(e, mask), S(d), -S(b));
+    a.OpAdd(R(e, mask), x, -S(e));
+    a.OpAdd(R(b, mask), y, -S(b));
+    a.OpAdd(R(e, mask), S(e), S(b));
+    StepTowardZero(d, e, mask);
+  }
+  // d (mask) holds Mul(x, y) (the zero rule applied): rounded toward zero. The exact error of the product from a
+  // Veltkamp split (4097) and a Dekker sum, as MulTowardZero (DXBC's mad may not stay fused).
+  void MulTowardZeroV(uint32_t d, const Src& x, const Src& y, uint32_t mask) {
+    Scope sc(*this);
+    const uint32_t xh = Push(), xl = Push(), yh = Push(), yl = Push(), r = Push(), q = Push();
+    a.OpMul(R(xh, mask), x, LF(4097.0f));
+    a.OpAdd(R(xl, mask), S(xh), -x);
+    a.OpAdd(R(xh, mask), S(xh), -S(xl));
+    a.OpAdd(R(xl, mask), x, -S(xh));
+    a.OpMul(R(yh, mask), y, LF(4097.0f));
+    a.OpAdd(R(yl, mask), S(yh), -y);
+    a.OpAdd(R(yh, mask), S(yh), -S(yl));
+    a.OpAdd(R(yl, mask), y, -S(yh));
+    a.OpMul(R(r, mask), S(xh), S(yh));
+    a.OpAdd(R(r, mask), S(r), -S(d));
+    a.OpMul(R(q, mask), S(xh), S(yl));
+    a.OpAdd(R(r, mask), S(r), S(q));
+    a.OpMul(R(q, mask), S(xl), S(yh));
+    a.OpAdd(R(r, mask), S(r), S(q));
+    a.OpMul(R(q, mask), S(xl), S(yl));
+    a.OpAdd(R(r, mask), S(r), S(q));
+    StepTowardZero(d, r, mask);
+  }
+  bool Rtz() const { return opt.vs_round_toward_zero && p.is_vertex_shader; }
   // xe_sat / xe_sat4.
   void Sat(uint32_t d, const Src& v, uint32_t mask) {
     if (opt.dxbc_canary_minmax) {  // patch 0059: DXBC saturate (NaN -> 0), as Canary
@@ -736,6 +790,18 @@ struct Gen {
     Scope sc(*this);
     const uint32_t m = Push();
     Mul(m, x, y, (1u << n) - 1);
+    if (Rtz()) {  // 0.7.0: each product and each running sum toward zero
+      MulTowardZeroV(m, x, y, (1u << n) - 1);
+      const uint32_t acc = Push();
+      a.OpMov(R(acc, kX), S1(m, 0));
+      for (uint32_t i = 1; i < n; ++i) {
+        AddTowardZero(d, S1(acc, 0), S1(m, i), kX);
+        a.OpMov(R(acc, kX), S1(d, 0));
+      }
+      if (add_c) AddTowardZero(d, S1(acc, 0), add_c->SelectFromSwizzled(0), kX);
+      else a.OpMov(R(d, kX), S1(acc, 0));
+      return;
+    }
     a.OpAdd(R(d, kX), LF(0.0f), S1(m, 0));
     for (uint32_t i = 1; i < n; ++i) a.OpAdd(R(d, kX), S(d, Src::kXXXX), S1(m, i));
     if (add_c) a.OpAdd(R(d, kX), S(d, Src::kXXXX), add_c->SelectFromSwizzled(0));  // 0060: keeps an operand's swizzle
@@ -982,8 +1048,14 @@ struct Gen {
     Scope sc(*this);
     const uint32_t t = Push(), u = Push();
     switch (al.vector_opcode) {
-      case AluVectorOpcode::kAdd: a.OpAdd(R(vr, m), v0, v1); break;
-      case AluVectorOpcode::kMul: Mul(vr, v0, v1, m); break;
+      case AluVectorOpcode::kAdd:
+        if (Rtz()) AddTowardZero(vr, v0, v1, m);
+        else a.OpAdd(R(vr, m), v0, v1);
+        break;
+      case AluVectorOpcode::kMul:
+        Mul(vr, v0, v1, m);
+        if (Rtz()) MulTowardZeroV(vr, v0, v1, m);
+        break;
       case AluVectorOpcode::kMax: MaxMin(vr, v0, v1, m, true); break;
       case AluVectorOpcode::kMin: MaxMin(vr, v0, v1, m, false); break;
       case AluVectorOpcode::kSeq:
@@ -1010,6 +1082,11 @@ struct Gen {
       case AluVectorOpcode::kFloor: a.OpRoundNI(R(vr, m), v0); break;
       case AluVectorOpcode::kMad:
         Mul(t, v0, v1, m);
+        if (Rtz()) {  // not fused: the product rounded, then the sum
+          MulTowardZeroV(t, v0, v1, m);
+          AddTowardZero(vr, S(t), v2, m);
+          break;
+        }
         a.OpAdd(R(vr, m), S(t), v2);
         break;
       case AluVectorOpcode::kCndEq:
@@ -1111,14 +1188,22 @@ struct Gen {
     bool sets_ps = true;
     switch (al.scalar_opcode) {
       case AluScalarOpcode::kAdds: case AluScalarOpcode::kAddsc0: case AluScalarOpcode::kAddsc1:
-        a.OpAdd(R(e, kX), sa, sb);
+        if (Rtz()) AddTowardZero(e, sa, sb, kX);
+        else a.OpAdd(R(e, kX), sa, sb);
         break;
-      case AluScalarOpcode::kAddsPrev: a.OpAdd(R(e, kX), sa, ps); break;
+      case AluScalarOpcode::kAddsPrev:
+        if (Rtz()) AddTowardZero(e, sa, ps, kX);
+        else a.OpAdd(R(e, kX), sa, ps);
+        break;
       case AluScalarOpcode::kMuls: case AluScalarOpcode::kMulsc0: case AluScalarOpcode::kMulsc1:
         Mul(e, sa, sb, kX);
-        if (opt.mulsc_round_toward_zero && al.scalar_opcode != AluScalarOpcode::kMuls) MulTowardZero(e, sa, sb);
+        if (Rtz()) MulTowardZero(e, sa, sb);
+        else if (opt.mulsc_round_toward_zero && al.scalar_opcode != AluScalarOpcode::kMuls) MulTowardZero(e, sa, sb);
         break;
-      case AluScalarOpcode::kMulsPrev: Mul(e, sa, ps, kX); break;
+      case AluScalarOpcode::kMulsPrev:
+        Mul(e, sa, ps, kX);
+        if (Rtz()) MulTowardZero(e, sa, ps);
+        break;
       case AluScalarOpcode::kMulsPrev2: {
         // xe_muls_prev2: -FLT_MAX when ps == -FLT_MAX, ps or b is Inf / NaN, or !(b > 0); else xe_mul1(a, ps).
         a.OpEq(R(c, kX), ps, LU(0xFF7FFFFFu));
@@ -1198,9 +1283,13 @@ struct Gen {
         MaxMin(e, sa, sb, kX, true);
         break;
       case AluScalarOpcode::kSubs: case AluScalarOpcode::kSubsc0: case AluScalarOpcode::kSubsc1:
-        a.OpAdd(R(e, kX), sa, -sb);
+        if (Rtz()) AddTowardZero(e, sa, -sb, kX);
+        else a.OpAdd(R(e, kX), sa, -sb);
         break;
-      case AluScalarOpcode::kSubsPrev: a.OpAdd(R(e, kX), sa, -ps); break;
+      case AluScalarOpcode::kSubsPrev:
+        if (Rtz()) AddTowardZero(e, sa, -ps, kX);
+        else a.OpAdd(R(e, kX), sa, -ps);
+        break;
       case AluScalarOpcode::kSetpEq:
       case AluScalarOpcode::kSetpNe:
       case AluScalarOpcode::kSetpGt:

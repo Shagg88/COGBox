@@ -77,6 +77,8 @@ struct HlslOptions {
   bool canary_tfetch1d_xy = false;
   // mulsc_round_toward_zero - Canary's experimental mulsc rounding (3390fc2, its switch off by default there too).
   bool mulsc_round_toward_zero = false;
+  // 0.7.0: every vertex-shader sum and product rounded toward zero, as the Xenos ALU (DXBC back end only).
+  bool vs_round_toward_zero = false;
   // memexport_f16_nan_zero - NaN becomes 0 before a float16 memory export (Canary 3ff230d's rule); was -131008.
   bool memexport_f16_nan_zero = false;
   // Patch 0088 (Vulkan, measurement): false = the SPIR-V made from our DXBC has no NoContraction, so the driver may

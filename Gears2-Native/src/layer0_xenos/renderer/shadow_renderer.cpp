@@ -586,6 +586,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     cache_->SetPsNoAlphaWarm(REXCVAR_GET(gow2_renderer_ps_no_alpha_variant));  // review 19 Nov #11
     cache_->SetCanaryDecode(REXCVAR_GET(gow2_renderer_canary_decode));  // patch 0041
     cache_->SetMulscTowardZero(REXCVAR_GET(gow2_renderer_mulsc_round_toward_zero));      // patch 0087
+    cache_->SetVsTowardZero(REXCVAR_GET(gow2_renderer_vs_round_toward_zero));            // 0.7.0
     cache_->SetMemexportF16NanZero(REXCVAR_GET(gow2_renderer_memexport_f16_nan_zero));  // patch 0087
     cache_->SetSpirvPrecise(REXCVAR_GET(gow2_renderer_vulkan_precise));                 // patch 0088
     cache_->SetPsRefactoring(REXCVAR_GET(gow2_renderer_ps_refactoring));                // patch 0095

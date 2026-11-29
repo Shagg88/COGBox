@@ -59,6 +59,7 @@ REXCVAR_DECLARE(bool, gow2_renderer_recipe_translate_async);  // r070
 REXCVAR_DECLARE(bool, gow2_renderer_ps_translate_async);  // 0.7.0 (Xenia Edge rule)
 REXCVAR_DECLARE(bool, gow2_renderer_ps_placeholder);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_rect_list_depth_clamp);  // 0.7.0
+REXCVAR_DECLARE(bool, gow2_renderer_vs_round_toward_zero);  // 0.7.0
 REXCVAR_DECLARE(int32_t, gow2_renderer_chapter_hold_max_ms);
 REXCVAR_DECLARE(int32_t, gow2_renderer_play_hold_draws);
 REXCVAR_DECLARE(bool, gow2_renderer_shader_precreate);

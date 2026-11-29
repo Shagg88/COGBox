@@ -265,6 +265,7 @@ class ShaderCache {
   void SetPsR21(bool on) { ps_r21_ = on; }          // speed study: false = vertex shaders only (Edge b13a0478d)
   void SetCanaryDecode(bool on) { canary_decode_ = on; }  // patch 0041
   void SetMulscTowardZero(bool on) { mulsc_toward_zero_ = on; }   // patch 0087
+  void SetVsTowardZero(bool on) { vs_toward_zero_ = on; }  // 0.7.0
   void SetMemexportF16NanZero(bool on) { f16_nan_zero_ = on; }    // patch 0087
   void SetSpirvPrecise(bool on) { spirv_precise_ = on; }          // patch 0088 (measurement)
   void SetPsRefactoring(bool on) { ps_refactoring_ = on; }        // patch 0095
@@ -361,7 +362,8 @@ class ShaderCache {
   void HlslTail(GuestShader& ref, const ucode::Program& program, const hlsl::HlslOptions& options, std::string override_hlsl,
                 bool pcss, uint32_t tess_quad_segments, bool warm, std::chrono::steady_clock::time_point t0,
                 size_t dword_count);
-  bool async_ps_ = false;  // --gow2_renderer_ps_translate_async (0.7.0)
+  bool async_ps_ = false;
+  bool vs_toward_zero_ = false;  // --gow2_renderer_vs_round_toward_zero (0.7.0)  // --gow2_renderer_ps_translate_async (0.7.0)
   uint64_t async_ps_queued_ = 0, async_ps_done_ = 0, async_ps_fallbacks_ = 0;
   double async_ps_ms_ = 0.0;
   // 0.7.0 publish order (the idea of Xenia Edge 7ac465fd6): background pixel shaders become ready in the order the draws
