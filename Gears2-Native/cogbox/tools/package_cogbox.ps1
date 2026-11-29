@@ -125,6 +125,20 @@ foreach ($p in $ports) {
 # overlays (<COGBox>\prompts\keyboard\*.overlay, job 629) - no game data, our own lists and drawings.
 $recipeSrc = Join-Path $launcher 'recipes'   # the copies the launcher uses on this PC (same files as work\recipes)
 foreach ($g in 'gow2', 'gow3', 'gowj', 'gow1') { if (-not (Test-Path (Join-Path $recipeSrc "recipes-$g.rcp"))) { $problems += "missing recipe pack: $recipeSrc\recipes-$g.rcp" } }
+# 0.7.0 (Shagg 28 Nov 18:13: the test packages and this folder still held the 29 Oct packs, not the checked 0.7.0 ones): the
+# four packs must be exactly the ones named in recipe-packs.sha256 beside this script (one '<sha256>  recipes-<exe>.rcp' line
+# each; today the b2397x packs, sweep-1127\recipes-2397x-20261127-114523). A new pack set means a new list, committed.
+$packList = Join-Path (Split-Path -Parent $PSCommandPath) 'recipe-packs.sha256'
+if (-not (Test-Path -LiteralPath $packList)) { $problems += "missing $packList (the recipe packs this release may ship)" }
+else {
+  $packWant = @{}
+  foreach ($ln in @(Get-Content -LiteralPath $packList)) { if ($ln -match '^\s*([0-9a-fA-F]{64})\s+\*?(recipes-[a-z0-9]+\.rcp)\s*$') { $packWant[$Matches[2]] = $Matches[1].ToLower() } }
+  foreach ($g in 'gow2', 'gow3', 'gowj', 'gow1') {
+    $n = "recipes-$g.rcp"; $f = Join-Path $recipeSrc $n
+    if (-not $packWant.ContainsKey($n)) { $problems += "recipe-packs.sha256 does not name $n"; continue }
+    if (Test-Path -LiteralPath $f) {
+      $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
+      if ($h -ne $packWant[$n]) { $problems += "recipe pack $f is not the one recipe-packs.sha256 names (sha256 $h) - an old pack would ship" } } } }
 $promptSrc = Join-Path $launcher 'prompts\keyboard'
 if (-not @(Get-ChildItem -LiteralPath $promptSrc -Filter *.overlay -File -ErrorAction SilentlyContinue).Count) { $problems += "no keyboard prompt overlays in $promptSrc" }
 # 0.3.7 (PR #117): the controller prompt glyphs (Kenney, CC0). Every port looks next to its exe, then one and two folders
