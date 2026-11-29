@@ -1,5 +1,5 @@
 From a2b9a282df58b318d6d7650c8b73747409ba1013 Mon Sep 17 00:00:00 2001
-From: Shagg <shagg.dev88@gmail.com>
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
 Date: Sun, 15 Nov 2026 17:02:01 -0800
 Subject: [PATCH] patch106 (GitHub #329, reviews r78 / r79 / r82): Gears 3
  saves - recent runs' keys and --cogbox_save_adopt_key converted with a check;

@@ -1,4 +1,4 @@
-From: Shagg <shagg.dev88@gmail.com>
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
 Subject: [PATCH] patch104 (GitHub #245): Xbox One / Series impulse triggers - InputSystem::SetTriggerRumble (--pad_trigger_rumble, off by default)
 
 SDL_RumbleGamepadTriggers on the SDL pads of one player that report SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN (others:

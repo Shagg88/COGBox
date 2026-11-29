@@ -1,4 +1,4 @@
-From: Shagg <shagg.dev88@gmail.com>
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
 Subject: [PATCH] patch102 (GitHub #288, test only): --cpu_count_override - act as a PC with fewer logical processors
 
 diff --git a/src/core/threading.cpp b/src/core/threading.cpp

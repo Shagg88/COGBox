@@ -1,4 +1,4 @@
-From: Shagg <shagg.dev88@gmail.com>
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
 Subject: [PATCH] patch99 (GitHub #305): short key / mouse taps kept until the game's own read (mnk_tap_latch_ms), with review r14 fixes
 
 diff --git a/include/rex/input/input_driver.h b/include/rex/input/input_driver.h
