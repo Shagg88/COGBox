@@ -980,6 +980,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     if (transfer_mixed_bpp_) REXLOG_INFO("gow2_renderer: EDRAM transfers between 32bpp and 64bpp targets on (patch 0005)");
     draw_colour_ = REXCVAR_GET(gow2_renderer_colour);
     ps_placeholder_ = REXCVAR_GET(gow2_renderer_ps_placeholder);  // 0.7.0
+    rect_list_depth_clamp_ = REXCVAR_GET(gow2_renderer_rect_list_depth_clamp);  // 0.7.0
     clamp_next_base_ = REXCVAR_GET(gow2_renderer_clamp_next_base);
     {
       const std::string alt = REXCVAR_GET(gow2_renderer_alt_rule);
@@ -10646,7 +10647,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         default: break;
       }
     }
-    d.depth_clip = ps.raster.depth_clip;
+    // 0.7.0: the Xenos draws a rectangle list whole and clamps its depth to 0...1 instead of clipping it at the Z planes
+    // (found by Xenia Edge 62a3fc714) - host depth clamp for rectangle lists (D3D12 DepthClipEnable off; Vulkan depthClamp
+    // where the device has it, otherwise clipped as before).
+    d.depth_clip = ps.raster.depth_clip && !(rect_list_depth_clamp_ && prim == 0x08);
     d.depth_enable = ds.depth_enable;
     d.depth_write = ds.depth_write;
     d.depth_func = gpu::CompareFunc(uint8_t(ds.depth_func));
@@ -12650,6 +12654,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         d.vs = vsg->handle;
         d.ps = psg ? psg->handle : 0;
         d.gs = (r.flags & 2) ? (vsg->dxbc ? rect_gs_dxbc_ : rect_gs_) : 0;
+        if ((r.flags & 2) && rect_list_depth_clamp_) d.depth_clip = false;  // 0.7.0: as the draw (rect lists clamp)
         if ((r.flags & 2) && !d.gs) {
           ++no_gs;
           continue;
@@ -12710,6 +12715,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         d.vs = vsg->handle;
         d.ps = psg ? psg->handle : 0;
         d.gs = (r.flags & 2) ? (vsg->dxbc ? rect_gs_dxbc_ : rect_gs_) : 0;
+        if ((r.flags & 2) && rect_list_depth_clamp_) d.depth_clip = false;  // 0.7.0: as the draw (rect lists clamp)
         if (!(r.flags & 2) || d.gs) {
           if (!backlog) backend_->SetPipelineBacklog(true);
           backlog = true;
@@ -13232,6 +13238,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         d.vs = vsg->handle;
         d.ps = psg ? psg->handle : 0;
         d.gs = (r.flags & 2) ? (vsg->dxbc ? rect_gs_dxbc_ : rect_gs_) : 0;
+        if ((r.flags & 2) && rect_list_depth_clamp_) d.depth_clip = false;  // 0.7.0: as the draw (rect lists clamp)
         if ((r.flags & 2) && !d.gs) {
           ++rcp_n_.no_gs;
           continue;
@@ -15602,6 +15609,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   double shader_wait_left_ms_ = 0.0;    // what is left of it this frame
   bool draw_colour_ = true;    // --gow2_renderer_colour
   bool ps_placeholder_ = true;  // --gow2_renderer_ps_placeholder (0.7.0)
+  bool rect_list_depth_clamp_ = true;  // --gow2_renderer_rect_list_depth_clamp (0.7.0)
   bool clamp_next_base_ = true;  // --gow2_renderer_clamp_next_base
   int alt_mode_ = 0;           // --gow2_renderer_alt_rule: 0 off, 2 always
   bool alt_active_ = false;
