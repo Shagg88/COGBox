@@ -634,6 +634,17 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
                         : "NOT supported by this device / backend; standard positions kept (patch 0089)");
       else if (msaa_positions_mode_ == 2)
         REXLOG_INFO("gow2_renderer: MSAA sample positions: canary_off - standard positions, no viewport sample correction");
+      if (msaa_positions_mode_ == 1 && msaa_positions_ok_) {
+        // Review B: the backend clears an MSAA depth target under the pattern last given for its sample count, and knew
+        // none until the first MSAA draw - a depth target cleared before that draw was cleared under the standard
+        // pattern and then drawn under the Xenos one (D3D12: the pattern must be the one of the last clear). Both
+        // patterns are given once here (Edge clears each new MSAA depth target under its pattern at creation).
+        static constexpr int8_t kX4[4][2] = {{-2, -2}, {2, 2}, {-6, 6}, {6, -6}};
+        static constexpr int8_t kX2[2][2] = {{4, -4}, {-4, 4}};
+        backend_->SetSamplePositions(4, kX4);
+        backend_->SetSamplePositions(2, kX2);
+        backend_->SetSamplePositions(0, nullptr);
+      }
     }
     cache_->SetTexNumFormat(REXCVAR_GET(gow2_renderer_tex_num_format));  // patch 0040
     tex_post_constants_ = REXCVAR_GET(gow2_renderer_tex_num_format) && REXCVAR_GET(gow2_renderer_tex_post_constants);
