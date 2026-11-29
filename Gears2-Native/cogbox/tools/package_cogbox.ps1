@@ -430,15 +430,23 @@ public static class CogBoxPack {
 # 0.6.6 (review #6): a one- or two-letter name used to skip both the replacement and the check. A short name can't be
 # searched for alone (it is in every program by chance), so it is searched for as the folder the compiler writes:
 # Users\<name>\ and Users/<name>/ - the same number of letters swapped in, as for longer names.
+# 0.7.0 (review A S11): a longer name is matched only as a folder too (\<name>\ and /<name>/), never bare - a bare match
+# rewrote unrelated text that merely contains those letters (for example a web address in Dear ImGui) and could touch
+# bytes of programs other people built. Signed programs (Microsoft's D3D12 runtime, NVIDIA's DLLs) are never rewritten.
 $pairs = @()
-if ($un -and $un.Length -ge 3) { $pairs += ,@($un, ('user' + ('1' * 40)).Substring(0, $un.Length)) }
+if ($un -and $un.Length -ge 3) {
+  $r = ('user' + ('1' * 40)).Substring(0, $un.Length)
+  foreach ($sep in '\', '/') { $pairs += ,@("$sep$un$sep", "$sep$r$sep") }
+}
 elseif ($un) {
   $r = ('u' * $un.Length)
   foreach ($sep in '\', '/') { $pairs += ,@("Users$sep$un$sep", "Users$sep$r$sep") }
 }
 if ($pairs.Count) {
-  # NVIDIA's signed DLLs are never rewritten (a changed byte breaks the signature the port checks)
+  # NVIDIA's signed DLLs are never rewritten (a changed byte breaks the signature the port checks); nor any signed file
   foreach ($f in @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' -and $_.Name -notmatch $slPattern })) {
+    $sig = $null; try { $sig = (Get-AuthenticodeSignature -LiteralPath $f.FullName -ErrorAction Stop).Status } catch { }
+    if ("$sig" -eq 'Valid') { continue }
     $b = [IO.File]::ReadAllBytes($f.FullName); $n = 0
     foreach ($enc in @([Text.Encoding]::ASCII, [Text.Encoding]::Unicode)) {
       foreach ($pr in $pairs) { $n += [CogBoxPack]::Swap($b, $enc.GetBytes($pr[0].ToLower()), $enc.GetBytes($pr[0].ToUpper()), $enc.GetBytes($pr[1])) }
