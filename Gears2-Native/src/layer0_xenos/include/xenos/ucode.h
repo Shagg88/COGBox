@@ -268,4 +268,24 @@ const char* IssueKindName(Issue::Kind kind);
 // D3D-style disassembly, byte-identical to the SDK's Shader::ucode_disassembly().
 std::string Disassemble(const Program& program);
 
+// ---- 0.7.1: vertex-shader results that need the Xenos rounding (toward zero) -----------------------------------
+// The Xenos ALU rounds every sum and product toward zero. Rounding to nearest instead matters where a last-bit
+// difference changes the outcome by a whole step: the position's Z and W (the near / far planes clip exactly, so a
+// vertex on a plane is dropped one ulp past it), the address register a0, a vertex fetch index, a memory export, and
+// the operands of floor / trunc / frc. The idea of rounding only what reaches those is Xenia Edge's (043a7cb40,
+// narrowed to position Z / W in 0558d6242); this backward data-flow pass is our own.
+// Per instruction slot: bits 0-3 = the components of the vector result (as the result writes them) that can reach one
+// of those uses, bit 4 = the scalar result (ps) can. Conservative: a predicated or conditional write never hides an
+// earlier one, relative (aL) register addressing means any register, a call returns to after every call site, and a
+// result that reaches through a conditional path at all is marked. Predicates are not data: a value that only decides
+// p0 is not followed.
+struct RoundingMarks {
+  std::vector<uint8_t> slots;  // indexed by Instruction::address
+  uint32_t vector_results = 0, scalar_results = 0;  // how many slots have a marked vector / scalar result
+  uint8_t At(uint32_t address) const { return address < slots.size() ? slots[address] : 0; }
+  bool Any() const { return vector_results || scalar_results; }
+};
+inline constexpr uint8_t kRoundScalar = 0x10;
+RoundingMarks MarkRoundingSensitive(const Program& program);
+
 }  // namespace xenos::ucode

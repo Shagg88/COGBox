@@ -812,4 +812,258 @@ std::string Disassemble(const Program& p) {
   return out;
 }
 
+// ---- 0.7.1: MarkRoundingSensitive (ucode.h) -------------------------------------------------------------------------
+// Backward over the control flow graph: what is "live" at a point is what may still reach a rounding-sensitive use
+// (position Z / W, a0, a vertex fetch index, a memory export, a floor / trunc / frc operand) from there. Our own code
+// (MIT); the idea of following the results to those uses is Xenia Edge's (043a7cb40 / 0558d6242).
+namespace {
+
+constexpr uint32_t kRoundRegisters = 128;
+
+struct RoundLive {
+  uint8_t reg[kRoundRegisters] = {};  // components (bits 0-3) of r# that may reach a sensitive use
+  bool ps = false;                    // the previous scalar result may
+  bool operator==(const RoundLive& o) const { return ps == o.ps && std::equal(reg, reg + kRoundRegisters, o.reg); }
+  void Join(const RoundLive& o) {
+    for (uint32_t i = 0; i < kRoundRegisters; ++i) reg[i] |= o.reg[i];
+    ps = ps || o.ps;
+  }
+  // aL-relative addressing may mean any register.
+  uint32_t Get(uint32_t index, Addressing addressing, uint32_t mask) const {
+    if (addressing == Addressing::kAbsolute) return index < kRoundRegisters ? reg[index] & mask : 0;
+    uint32_t any = 0;
+    for (uint8_t r : reg) any |= r;
+    return any & mask;
+  }
+  void Use(uint32_t index, Addressing addressing, uint32_t mask) {
+    if (!mask) return;
+    if (addressing != Addressing::kAbsolute) {
+      for (uint8_t& r : reg) r |= uint8_t(mask);
+    } else if (index < kRoundRegisters) {
+      reg[index] |= uint8_t(mask);
+    }
+  }
+  // A write that certainly happens hides what the register held (a relative one may be any register: nothing hidden).
+  void Overwrite(uint32_t index, Addressing addressing, uint32_t mask) {
+    if (addressing == Addressing::kAbsolute && index < kRoundRegisters) reg[index] &= uint8_t(~mask);
+  }
+};
+
+// The register components an operand reads for its components `want` (bit i = operand component i).
+uint32_t RoundOperandComponents(const Operand& op, uint32_t want) {
+  uint32_t m = 0;
+  const uint32_t n = std::max(1u, op.component_count);
+  for (uint32_t i = 0; i < 4; ++i)
+    if ((want >> i) & 1u) m |= 1u << (uint32_t(op.components[std::min(i, n - 1)]) & 3u);
+  return m;
+}
+void RoundUseOperand(RoundLive& live, const Operand& op, uint32_t want) {
+  if (op.source == Source::kRegister) live.Use(op.index, op.addressing, RoundOperandComponents(op, want));
+}
+
+// The vector result's components that carry the operation's value (an export's constant 0 / 1 writes do not).
+uint32_t RoundVectorValueComponents(const Result& r) {
+  if (r.target == Target::kRegister) return r.write_mask & 0xFu;
+  uint32_t m = 0;
+  for (uint32_t i = 0; i < 4; ++i)
+    if (((r.write_mask >> i) & 1u) && r.components[i] != Swizzle::k0 && r.components[i] != Swizzle::k1) m |= 1u << i;
+  return m;
+}
+// Of the components `comps` a result writes, those that may reach a sensitive use after this slot.
+uint32_t RoundReaching(const RoundLive& after, const Result& r, uint32_t comps) {
+  switch (r.target) {
+    case Target::kRegister: return after.Get(r.index, r.addressing, comps);
+    case Target::kPosition: return comps & 0b1100u;  // Z and W: clipped exactly at the near / far planes
+    case Target::kExportAddress:
+    case Target::kExportData: return comps;
+    default: return 0;
+  }
+}
+
+bool RoundPerComponent(AluVectorOpcode op) {
+  switch (op) {
+    case AluVectorOpcode::kAdd: case AluVectorOpcode::kMul: case AluVectorOpcode::kMax: case AluVectorOpcode::kMin:
+    case AluVectorOpcode::kSeq: case AluVectorOpcode::kSgt: case AluVectorOpcode::kSge: case AluVectorOpcode::kSne:
+    case AluVectorOpcode::kFrc: case AluVectorOpcode::kTrunc: case AluVectorOpcode::kFloor: case AluVectorOpcode::kMad:
+    case AluVectorOpcode::kCndEq: case AluVectorOpcode::kCndGe: case AluVectorOpcode::kCndGt: case AluVectorOpcode::kMaxA:
+      return true;
+    default: return false;
+  }
+}
+// The operand components operand i of the vector op reads to make the result components `need`.
+uint32_t RoundVectorOperandWant(AluVectorOpcode op, uint32_t i, uint32_t need) {
+  if (!need) return 0;
+  if (RoundPerComponent(op)) return need;
+  switch (op) {
+    case AluVectorOpcode::kDp4: return 0xFu;
+    case AluVectorOpcode::kDp3: return 0x7u;
+    case AluVectorOpcode::kDp2Add: return i < 2 ? 0x3u : 0x1u;
+    default: return 0xFu;  // cube, max4, dst, setp / kill: all of every operand (conservative)
+  }
+}
+bool RoundVectorChangesState(AluVectorOpcode op) {
+  return (op >= AluVectorOpcode::kSetpEqPush && op <= AluVectorOpcode::kKillNe) || op == AluVectorOpcode::kMaxA;
+}
+bool RoundScalarReadsPs(AluScalarOpcode op) {
+  return op == AluScalarOpcode::kAddsPrev || op == AluScalarOpcode::kMulsPrev || op == AluScalarOpcode::kMulsPrev2 ||
+         op == AluScalarOpcode::kSubsPrev || op == AluScalarOpcode::kRetainPrev;
+}
+// Scalar ops whose operand is itself a sensitive use (a0, or rounded to a whole number).
+bool RoundScalarOperandIsSink(AluScalarOpcode op) {
+  return op == AluScalarOpcode::kFrcs || op == AluScalarOpcode::kTruncs || op == AluScalarOpcode::kFloors ||
+         op == AluScalarOpcode::kMaxAs || op == AluScalarOpcode::kMaxAsf;
+}
+
+// One ALU slot, backward: `live` is what is live after it on entry and before it on return; returns its marks.
+uint8_t RoundAluBackward(const Alu& al, RoundLive& live) {
+  const Result& v = al.vector_result;
+  const Result& s = al.scalar_result;
+  // The same conditions as the translators' EmitAlu.
+  const bool do_vector = !al.IsVectorOpDefaultNop() && (v.write_mask != 0 || RoundVectorChangesState(al.vector_opcode));
+  const bool do_scalar = al.scalar_opcode != AluScalarOpcode::kRetainPrev || s.write_mask != 0;
+  const bool sets_ps = do_scalar && al.scalar_opcode != AluScalarOpcode::kRetainPrev;
+  const uint32_t vector_values = RoundVectorValueComponents(v);
+  const uint32_t vector_need = do_vector ? RoundReaching(live, v, vector_values) : 0;
+  const bool scalar_need =
+      do_scalar && ((s.write_mask && RoundReaching(live, s, s.write_mask & 0xFu) != 0) || (sets_ps && live.ps));
+  // Operand components the vector op itself hands to a sensitive use (per operand component).
+  uint32_t vector_want = vector_need;
+  uint32_t vector_sink0_w = 0;
+  if (do_vector) {
+    switch (al.vector_opcode) {
+      case AluVectorOpcode::kFrc: case AluVectorOpcode::kTrunc: case AluVectorOpcode::kFloor:
+        vector_want |= vector_values;
+        break;
+      case AluVectorOpcode::kMaxA: vector_sink0_w = 0b1000u; break;  // a0 from W of the first operand
+      default: break;
+    }
+  }
+  // Both operations read their operands before either writes; a predicated slot may not write at all.
+  if (!al.predicated) {
+    if (v.target == Target::kRegister && v.write_mask) live.Overwrite(v.index, v.addressing, v.write_mask & 0xFu);
+    if (s.target == Target::kRegister && s.write_mask) live.Overwrite(s.index, s.addressing, s.write_mask & 0xFu);
+    if (sets_ps) live.ps = false;
+  }
+  if (do_vector) {
+    for (uint32_t i = 0; i < al.vector_operand_count && i < 3; ++i) {
+      uint32_t want = RoundVectorOperandWant(al.vector_opcode, i, vector_want);
+      if (i == 0) want |= vector_sink0_w;
+      RoundUseOperand(live, al.vector_operands[i], want);
+    }
+  }
+  if (do_scalar && (scalar_need || RoundScalarOperandIsSink(al.scalar_opcode))) {
+    for (uint32_t i = 0; i < al.scalar_operand_count && i < 2; ++i)
+      RoundUseOperand(live, al.scalar_operands[i], (1u << std::clamp(al.scalar_operands[i].component_count, 1u, 4u)) - 1);
+    if (RoundScalarReadsPs(al.scalar_opcode)) live.ps = true;
+  }
+  return uint8_t(vector_need | (scalar_need ? kRoundScalar : 0));
+}
+
+void RoundExecBackward(const ControlFlow& cf, RoundLive& live, RoundingMarks& marks) {
+  for (size_t k = cf.instructions.size(); k-- > 0;) {
+    const Instruction& in = cf.instructions[k];
+    switch (in.kind) {
+      case Instruction::Kind::kAlu: {
+        const uint8_t m = RoundAluBackward(in.alu, live);
+        if (in.address >= marks.slots.size()) marks.slots.resize(in.address + 1, 0);
+        marks.slots[in.address] |= m;
+        break;
+      }
+      case Instruction::Kind::kVertexFetch: {
+        const VertexFetch& f = in.vfetch;
+        if (!f.predicated && f.result.target == Target::kRegister)
+          live.Overwrite(f.result.index, f.result.addressing, f.result.write_mask & 0xFu);
+        // The vertex index (a mini fetch reuses the address its full fetch computed).
+        if (!f.mini) RoundUseOperand(live, f.address, 0b0001u);
+        break;
+      }
+      case Instruction::Kind::kTextureFetch: {
+        const TextureFetch& f = in.tfetch;
+        if (f.has_result && !f.predicated && f.result.target == Target::kRegister)
+          live.Overwrite(f.result.index, f.result.addressing, f.result.write_mask & 0xFu);
+        break;
+      }
+    }
+  }
+}
+
+bool RoundIsExec(CfOpcode op) {
+  switch (op) {
+    case CfOpcode::kExec: case CfOpcode::kExecEnd: case CfOpcode::kCondExec: case CfOpcode::kCondExecEnd:
+    case CfOpcode::kCondExecPred: case CfOpcode::kCondExecPredEnd: case CfOpcode::kCondExecPredClean:
+    case CfOpcode::kCondExecPredCleanEnd:
+      return true;
+    default: return false;
+  }
+}
+
+}  // namespace
+
+RoundingMarks MarkRoundingSensitive(const Program& program) {
+  RoundingMarks marks;
+  if (!program.is_vertex_shader) return marks;
+  const std::vector<ControlFlow>& cfs = program.control_flow;
+  const size_t n = cfs.size();
+  // Control flow index -> position in the list.
+  std::vector<int32_t> at;
+  for (size_t k = 0; k < n; ++k) {
+    if (cfs[k].index >= at.size()) at.resize(cfs[k].index + 1, -1);
+    at[cfs[k].index] = int32_t(k);
+  }
+  const auto position = [&](uint32_t index) { return index < at.size() ? at[index] : -1; };
+  std::vector<std::vector<uint32_t>> next(n);
+  std::vector<uint32_t> after_calls, returns;
+  for (size_t k = 0; k < n; ++k) {
+    const ControlFlow& cf = cfs[k];
+    bool falls_through = true;
+    const auto to = [&](int32_t p) {
+      if (p >= 0) next[k].push_back(uint32_t(p));
+    };
+    switch (cf.opcode) {
+      case CfOpcode::kLoopStart:  // skips the loop when the count is 0
+      case CfOpcode::kLoopEnd:    // back to the body
+        to(position(cf.target));
+        break;
+      case CfOpcode::kCondCall:
+        to(position(cf.target));
+        if (k + 1 < n) after_calls.push_back(uint32_t(k + 1));
+        break;
+      case CfOpcode::kReturn: returns.push_back(uint32_t(k)); break;  // (outside a call it is skipped: falls through)
+      case CfOpcode::kCondJmp:
+        to(position(cf.target));
+        falls_through = cf.branch_type != ControlFlow::ExecType::kUnconditional;
+        break;
+      default:
+        if (RoundIsExec(cf.opcode)) falls_through = !(cf.exec_end && cf.exec_type == ControlFlow::ExecType::kUnconditional);
+        break;
+    }
+    if (falls_through && k + 1 < n) next[k].push_back(uint32_t(k + 1));
+  }
+  for (uint32_t r : returns) next[r].insert(next[r].end(), after_calls.begin(), after_calls.end());
+
+  std::vector<RoundLive> live_in(n);
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (size_t k = n; k-- > 0;) {
+      RoundLive live;
+      for (uint32_t s : next[k]) live.Join(live_in[s]);
+      const ControlFlow& cf = cfs[k];
+      if (RoundIsExec(cf.opcode)) {
+        const RoundLive skipped = live;
+        RoundExecBackward(cf, live, marks);
+        if (cf.exec_type != ControlFlow::ExecType::kUnconditional) live.Join(skipped);  // the block may not run
+      }
+      if (!(live == live_in[k])) {
+        live_in[k] = live;
+        changed = true;
+      }
+    }
+  }
+  for (uint8_t m : marks.slots) {
+    if (m & 0xFu) ++marks.vector_results;
+    if (m & kRoundScalar) ++marks.scalar_results;
+  }
+  return marks;
+}
+
 }  // namespace xenos::ucode
