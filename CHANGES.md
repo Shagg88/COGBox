@@ -63,6 +63,17 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   against 25%). No speed difference in the warm A/B; `--gow2_renderer_canary_r21=true` turns it back on.
 - **Idle work-queue thread** (Gears 2, Gears 3, Judgment): sleeps 1 ms when its queue is empty instead of yielding in a loop
   that kept a CPU core busy.
+- **Gears 1 waits**: a thread that keeps yielding (Sleep(0) back to back) for over 2 ms sleeps 1 ms per look instead, so a
+  long wait (loading, waiting on another thread) no longer keeps a CPU core busy (`--gow1_idle_sleep=false` = as before).
+- **Shadow detail Performance+** (Gears 2, Gears 3, Judgment; experimental): as Performance, and at most 12 to 20 object
+  shadows drawn a frame (boma's Smart Shadow Cuts; in Gears 3 also its shadow-cache part). Can lift the frame rate a lot
+  in busy scenes; some objects lose their shadow.
+- **Judgment load crash** (about 1 in 12 loads): the engine's string-set lookup that read memory being moved now returns
+  "not found" and the load goes on, instead of the game closing (logged; `--gowj_find_guard=false` = as before). The cause
+  is not found yet.
+- **Gears 1 top-and-bottom split screen** (#510): two players with the game's own top-and-bottom split use the upscaled
+  picture instead of true 1080p lines (also when the launcher's Players is 2 and one plays).
+- **Updates**: an update that can't finish is rolled back and the launcher starts again as it was.
 - **Real occlusion (strict queries) under Wine / Proton**, the same queries as on Windows, woken by the GPU's
   completion event as on Windows (`COGBOX_WINE_OCCLUSION_POLL=1` in the environment checks every ~1 ms instead);
   `COGBOX_WINE_OCCLUSION=0` in the environment (Steam launch options: `COGBOX_WINE_OCCLUSION=0 %command%`)
