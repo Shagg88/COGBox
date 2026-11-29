@@ -76,6 +76,26 @@ REXCVAR_DEFINE_BOOL(gow2_pause_fullscreen, false, "Gears2",
                     "GitHub #420)");
 
 namespace {
+// Review A (R1): the 25 Nov fix for "the game stopped at start when the update folder went away mid-scan" covered one
+// loop. A range-for over fs::directory_iterator throws from its increment, and directory_entry::is_regular_file() /
+// is_directory() without an error code throw when an entry's status cannot be read (a junction or cloud placeholder
+// whose target is gone, a network or USB folder that drops). Every scan here now reads the folder with error codes:
+// what could be read is returned, an unreadable entry counts as neither a file nor a folder.
+static std::vector<std::filesystem::directory_entry> ReadFolder(const std::filesystem::path& dir) {
+  std::vector<std::filesystem::directory_entry> entries;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) entries.push_back(*it);
+  return entries;
+}
+static bool IsFileEntry(const std::filesystem::directory_entry& e) {
+  std::error_code ec;
+  return e.is_regular_file(ec) && !ec;
+}
+static bool IsFolderEntry(const std::filesystem::directory_entry& e) {
+  std::error_code ec;
+  return e.is_directory(ec) && !ec;
+}
+
 // 0.7.0 (28 Nov reviews): every file this writes for the game's view is written whole - to <name>.new, closed and
 // checked, then renamed over the old one; a failed write or close removes the .new and leaves the old file as it was.
 static bool WriteWholeFile(const std::filesystem::path& path, const void* data, size_t size) {
@@ -1037,17 +1057,17 @@ void InstallModOverlay(rex::Runtime* runtime, std::map<std::string, std::filesys
   int devices = 0;
   for (auto& [top, map] : byTop) {
     fs::path topdir;
-    for (const auto& e : fs::directory_iterator(game, ec))
-      if (e.is_directory() && ModLower(rex::path_to_utf8(e.path().filename())) == top) topdir = e.path();
+    for (const auto& e : ReadFolder(game))
+      if (IsFolderEntry(e) && ModLower(rex::path_to_utf8(e.path().filename())) == top) topdir = e.path();
     if (topdir.empty()) {
       REXLOG_WARN("ue3_mods: the game has no folder '{}' - {} file(s) there skipped", top, map.size());
       continue;
     }
     // the table of contents: replaced files get their new size and MD5, added files a new line
-    for (const auto& e : fs::directory_iterator(topdir, ec)) {
+    for (const auto& e : ReadFolder(topdir)) {
       const std::string tname = rex::path_to_utf8(e.path().filename());
       const std::string tl = ModLower(tname);
-      if (!e.is_regular_file() || tl.find("toc") == std::string::npos || tl.size() < 4 || tl.substr(tl.size() - 4) != ".txt") continue;
+      if (!IsFileEntry(e) || tl.find("toc") == std::string::npos || tl.size() < 4 || tl.substr(tl.size() - 4) != ".txt") continue;
       const auto edited = map.find(tl);   // the config edits' copy of this table of contents, when they made one
       std::ifstream in(edited != map.end() ? edited->second : e.path(), std::ios::binary);
       std::string text((std::istreambuf_iterator<char>(in)), {}), outText;
@@ -1139,8 +1159,8 @@ void AddPackagePatch(rex::Runtime* runtime, std::map<std::string, std::filesyste
   const fs::path dir = runtime->game_data_root() / fs::path(rel);
   std::error_code ec;
   std::string real;
-  for (const auto& e : fs::directory_iterator(dir, ec))
-    if (e.is_regular_file() && ModLower(rex::path_to_utf8(e.path().filename())) == ModLower(patches[0].file))
+  for (const auto& e : ReadFolder(dir))
+    if (IsFileEntry(e) && ModLower(rex::path_to_utf8(e.path().filename())) == ModLower(patches[0].file))
       real = rex::path_to_utf8(e.path().filename());
   if (real.empty()) {
     REXLOG_WARN("{}: {} not found in {} - the game's own is used", what, patches[0].file, dir.string());
@@ -1230,9 +1250,9 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   }
   fs::create_directories(out_dir, ec);
   std::vector<std::string> names;
-  for (const auto& e : fs::directory_iterator(src_dir, ec)) {
+  for (const auto& e : ReadFolder(src_dir)) {
     const std::string n = e.path().filename().string();
-    if (e.is_regular_file() && n.size() > 14 && n.rfind("Coalesced_", 0) == 0 && n.ends_with(".bin")) names.push_back(n);
+    if (IsFileEntry(e) && n.size() > 14 && n.rfind("Coalesced_", 0) == 0 && n.ends_with(".bin")) names.push_back(n);
   }
   if (names.empty()) {
     REXLOG_WARN("ue3_ini_edits: no Coalesced_*.bin in {}", src_dir.string());
@@ -1331,9 +1351,9 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
     top = top.substr(0, top.find('\\'));
     const fs::path topdir = runtime->game_data_root() / rex::to_path(top);
     if (!top.empty() && fs::is_directory(topdir, ec))
-      for (const auto& e : fs::directory_iterator(topdir, ec)) {
+      for (const auto& e : ReadFolder(topdir)) {
         const std::string tl = ModLower(rex::path_to_utf8(e.path().filename()));
-        if (e.is_regular_file() && tl.find("toc") != std::string::npos && tl.ends_with(".txt")) with_toc = true;
+        if (IsFileEntry(e) && tl.find("toc") != std::string::npos && tl.ends_with(".txt")) with_toc = true;
       }
   }
   if (with_toc && mods.empty()) {
