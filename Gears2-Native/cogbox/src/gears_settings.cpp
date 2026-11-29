@@ -439,9 +439,13 @@ std::vector<Option> make_options(Game g) {
              "The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the "
              "game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay.", 0),
         "dynshadows");
-    // GitHub #113's "Character detail (LOD)" (SkeletalMeshLODBias) was removed in 0.6.0 (Shagg): Highest halved Gears 3's
-    // frame rate (the game thread skins every character at full detail) for detail only seen far away. The game's own
-    // LOD is always used; a saved MeshLod value is ignored.
+    // GitHub #113's "Character detail (LOD)" (SkeletalMeshLODBias) was removed in 0.6.0 (Shagg): Highest (-3) halved Gears 3's
+    // frame rate (every character animated and skinned at full detail) for detail only seen far away. 0.7.0 (Shagg 29 Nov:
+    // "Research LOD for 0.7.0, if it's too costly then we'll just leave it out"): back with ONE step only (-1, never
+    // measured before), off by default, Gears 2 / 3 / Judgment; a saved 2 (Highest) counts as 1. Kept only if the
+    // test round's busy-scene A/B costs little.
+    add(choice("MeshLod", "Character detail (LOD)", Tab::Graphics, PG, { "Original", "Higher (one step)" }, 0,
+               "Keeps characters' more detailed models (hair, faces, armour) one step further away, for high resolutions. Experimental: costs CPU time in crowded scenes (0.5's Highest halved Gears 3's frame rate). Original = the game's own.", 0), "meshlod");
     // Motion blur: no PS1 tooltip.
     // GitHub #179: Gears 1 through Canary's TU5 patches (illusion, boma) - gow1_no_motion_blur / gow1_no_gaussian_blur
     add(make("MotionBlur", "Motion blur", Tab::Graphics, Kind::Bool, PG, 1, "The blur of fast movement (the game's own setting).", 370),
@@ -1116,6 +1120,8 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (g == Game::Gears1) return no("Gears 1's engine (2006) has no setting for this.");
     } else if (f == "shadowdetail") {   // 0.6.4: [SystemSettings] shadow sizes (Gears 1's 2006 engine has none there)
         if (g == Game::Gears1) return no("Gears 1's engine (2006) has no shadow-size setting.");
+    } else if (f == "meshlod") {   // 0.7.0: GitHub #113 again, one step
+        if (g == Game::Gears1) return no("Gears 1's engine (2006) is not offered this (its character LOD was never tested).");
     } else if (f == "drawdist") {
         if (g == Game::Gears2) return no(not_yet(0, "its config has no draw-distance setting"));
         if (g == Game::Gears1) return no("Gears 1's engine (2006) has no draw-distance setting.");
@@ -2632,6 +2638,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         }
         int dd = std::max(0, std::min(2, s.i("DrawDist")));
         if (avail("DrawDist") && dd > 0) ini.push_back(ei + "|SystemSettings|MaxDrawDistanceScale=" + k_drawScale[dd]);
+        if (avail("MeshLod") && s.i("MeshLod") > 0)   // GitHub #113, 0.7.0: one step only (a saved Highest = one step)
+            ini.push_back(ei + "|SystemSettings|SkeletalMeshLODBias=-1");
         int sh = std::max(0, std::min(2, s.i("Shake")));
         if (avail("Shake") && sh > 0) {   // PS1 889-896
             std::string v = k_shakeValue[sh];

@@ -2039,3 +2039,5 @@ by {1} = par {1}
 {1} textures also in {2} (this one wins) = {1} textures aussi dans {2} (celle-ci l'emporte)
 {1} textures also in {2} ({2} wins) = {1} textures aussi dans {2} ({2} l'emporte)
 {1} things to fix before packaging: = {1} points à corriger avant l'empaquetage :
+Higher (one step) = Plus élevé (un niveau)
+Keeps characters' more detailed models (hair, faces, armour) one step further away, for high resolutions. Experimental: costs CPU time in crowded scenes (0.5's Highest halved Gears 3's frame rate). Original = the game's own. = Garde les modèles détaillés des personnages (cheveux, visages, armure) un niveau plus loin, pour les hautes résolutions. Expérimental : coûte du temps processeur dans les scènes chargées (le Maximum de la 0.5 divisait par deux la fréquence d'images de Gears 3). Original : celui du jeu.

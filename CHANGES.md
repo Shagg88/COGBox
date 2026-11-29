@@ -84,6 +84,9 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   system-only notifications reach only system listeners; a host error while checking a mod file no longer ends the game;
   the host's window on guest physical memory stays writable when the game protects an alias page
   (`--cogbox_raw_physical_writable=false` = as before).
+- **Character detail (LOD) is back, one step only** (Gears 2, Gears 3, Judgment; experimental, off by default, GitHub
+  #113): "Higher (one step)" keeps characters' detailed models one step further away. 0.5's "Highest" (three steps)
+  halved Gears 3's frame rate and stays gone.
 - **Updates** check every file of the release (CONTENTS.sha256, programs and data), not only the programs, before an
   interrupted update counts as finished.
 - **Real occlusion (strict queries) under Wine / Proton**, the same queries as on Windows, woken by the GPU's

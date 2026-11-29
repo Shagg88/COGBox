@@ -2041,3 +2041,5 @@ by {1} = 作者：{1}
 {1} textures also in {2} (this one wins) = {1} 个纹理也在 {2} 中（此模组胜出）
 {1} textures also in {2} ({2} wins) = {1} 个纹理也在 {2} 中（{2} 胜出）
 {1} things to fix before packaging: = 打包前需要修正 {1} 处：
+Higher (one step) = 更高（一级）
+Keeps characters' more detailed models (hair, faces, armour) one step further away, for high resolutions. Experimental: costs CPU time in crowded scenes (0.5's Highest halved Gears 3's frame rate). Original = the game's own. = 将角色更精细的模型（头发、面部、护甲）多保留一级距离，适合高分辨率。实验性：在人多的场景中消耗 CPU 时间（0.5 的“最高”曾让 Gears 3 的帧率减半）。原版：游戏自身的设置。

@@ -2038,3 +2038,5 @@ by {1} = 제작: {1}
 {1} textures also in {2} (this one wins) = 텍스처 {1}개가 {2}에도 있음 (이쪽이 우선)
 {1} textures also in {2} ({2} wins) = 텍스처 {1}개가 {2}에도 있음 ({2}이(가) 우선)
 {1} things to fix before packaging: = 패키징 전에 고칠 것 {1}개:
+Higher (one step) = 높음 (한 단계)
+Keeps characters' more detailed models (hair, faces, armour) one step further away, for high resolutions. Experimental: costs CPU time in crowded scenes (0.5's Highest halved Gears 3's frame rate). Original = the game's own. = 캐릭터의 더 정밀한 모델(머리카락, 얼굴, 갑옷)을 한 단계 더 먼 거리까지 유지합니다. 고해상도용. 실험적: 붐비는 장면에서 CPU 시간이 듭니다(0.5의 최고는 Gears 3의 프레임 속도를 절반으로 줄였습니다). 원본: 게임 기본값.

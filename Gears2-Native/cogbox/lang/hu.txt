@@ -1940,3 +1940,5 @@ by {1} = készítette: {1}
 {1} textures also in {2} (this one wins) = {1} textúra a(z) {2} modban is megvan (ez nyer)
 {1} textures also in {2} ({2} wins) = {1} textúra a(z) {2} modban is megvan ({2} nyer)
 {1} things to fix before packaging: = {1} javítandó dolog a csomagolás előtt:
+Higher (one step) = Magasabb (egy fokozat)
+Keeps characters' more detailed models (hair, faces, armour) one step further away, for high resolutions. Experimental: costs CPU time in crowded scenes (0.5's Highest halved Gears 3's frame rate). Original = the game's own. = A szereplők részletesebb modelljeit (haj, arc, páncél) egy fokozattal messzebbig megtartja, nagy felbontáshoz. Kísérleti: zsúfolt jelenetekben processzoridőbe kerül (a 0.5 Legmagasabb beállítása felére csökkentette a Gears 3 képkockasebességét). Eredeti: a játék sajátja.

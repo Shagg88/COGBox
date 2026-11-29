@@ -2043,3 +2043,5 @@ by {1} = автор: {1}
 {1} textures also in {2} (this one wins) = {1} текстур также в {2} (побеждает эта)
 {1} textures also in {2} ({2} wins) = {1} текстур также в {2} (побеждает {2})
 {1} things to fix before packaging: = {1} проблем нужно исправить перед упаковкой:
+Higher (one step) = Выше (на одну ступень)
+Keeps characters' more detailed models (hair, faces, armour) one step further away, for high resolutions. Experimental: costs CPU time in crowded scenes (0.5's Highest halved Gears 3's frame rate). Original = the game's own. = Сохраняет более детальные модели персонажей (волосы, лица, броня) на одну ступень дальше, для высоких разрешений. Экспериментально: в многолюдных сценах тратит время процессора (Максимум в 0.5 вдвое снижал частоту кадров Gears 3). Оригинал: как в игре.

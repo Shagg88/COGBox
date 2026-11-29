@@ -2041,3 +2041,5 @@ by {1} = 作者：{1}
 {1} textures also in {2} (this one wins) = {1}テクスチャが{2}にもあります（こちらが優先）
 {1} textures also in {2} ({2} wins) = {1}テクスチャが{2}にもあります（{2}が優先）
 {1} things to fix before packaging: = パッケージ化の前に直す点が{1}件あります：
+Higher (one step) = 高め（1段階）
+Keeps characters' more detailed models (hair, faces, armour) one step further away, for high resolutions. Experimental: costs CPU time in crowded scenes (0.5's Highest halved Gears 3's frame rate). Original = the game's own. = キャラクターの詳細なモデル（髪、顔、アーマー）を1段階遠くまで保ちます。高解像度向け。実験的：混雑した場面でCPU時間を使います（0.5の「最高」はGears 3のフレームレートを半分にしました）。オリジナル：ゲーム本来の設定。
