@@ -281,6 +281,7 @@ int main()
             std::map<std::string, double> m(r.begin(), r.end());
             CHECK(m["Api"] == 0 && m["WineApi"] == 0 && m["Fullscreen"] == 1 && m["FrameCap"] == 3 && m["PromptStyle"] == 4 && m.count("Mnk") && m["Mnk"] == 0);
             CHECK(m["AAMode"] == 1);   // no FSR-on-Vulkan files in this environment -> SMAA
+            CHECK(m["Resolution"] == 8 && m["AspectRatio"] == 0 && m["ShadowDetail"] == 2);   // 0.7.0: 800p, 16:10, Performance shadows
             for (const auto &kv : r) {
                 const gs::Option *o = gs::find_option((gs::Game)g, kv.first);
                 CHECK(o != nullptr);   // every id is a real option in every game
@@ -296,6 +297,8 @@ int main()
         CHECK(ps && ps->choices.size() == 6 && ps->choices[4] == "Steam Deck / Steam Controller" && ps->choices[1] == "Xbox One" &&
               ps->choices[5] == "Original");
         CHECK(cap && cap->choices[3] == "60" && cap->choices[1] == "40");
+        const gs::Option *res = gs::find_option(gs::Game::Gears2, "Resolution");
+        CHECK(res && res->choices.size() > 8 && res->choices[8] == "800p (Steam Deck)");   // 0.7.0: the Deck's recommended resolution
         CHECK(fs_ && fs_->choices[1] == "Borderless fullscreen" && fs_->choices[2] == "Exclusive fullscreen");
     }
 

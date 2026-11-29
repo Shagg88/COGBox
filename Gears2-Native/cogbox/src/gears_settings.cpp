@@ -1660,7 +1660,12 @@ std::vector<std::pair<std::string, double>> proton_recommended(Game g, const Env
     v.push_back({ "FrameGen", 0 });
     if (env.steam_deck) {
         v.push_back({ "Fullscreen", 1 });   // borderless: the Deck's own 1280x800 screen
-        v.push_back({ "Resolution", 0 });   // 1x (720p), shown on the 1280x800 screen
+        // 0.7.0 (Shagg 29 Nov: "get it up to date with 0.7.0"): the Deck's own 800 lines (true 1280x800, the 16:10 picture
+        // from Aspect ratio Auto) instead of 720p stretched; about a quarter more GPU work, which Shadow detail
+        // Performance (fewer, smaller shadow maps) wins back in shadow-heavy scenes
+        v.push_back({ "Resolution", 8 });   // 800p (Steam Deck)
+        v.push_back({ "AspectRatio", 0 });  // Auto = 16:10 on the Deck's screen
+        v.push_back({ "ShadowDetail", 2 }); // Performance (Gears 2 / 3 / Judgment; Gears 1 has no shadow-size setting)
         v.push_back({ "FrameCap", 3 });     // 60 (40 with a 40 Hz screen: the row's tooltip)
         v.push_back({ "PromptStyle", 4 });  // Steam Deck buttons
         v.push_back({ "Mnk", 0 });          // the controller, not keyboard and mouse
