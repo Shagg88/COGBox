@@ -303,3 +303,34 @@ Gears 3 and Judgment use the same runtime.
   generator is built from the tree = 074 + 109 / 110 / 111 + this patch's system.cpp. One independent review. Apply it in
   the SDK root (`git apply`) after 109 / 110 / 111. Runtime 075 = 074 + 131 (the runtime half: format.h and
   xboxkrnl_rtl.cpp).
+- `sdk-patch132-edge-kernel-fixes.diff` (0.7.0, after 131; the runtime = runtime 076; NOT BUILT yet): kernel / XAM / file-system / memory fixes
+  found by Xenia Edge, rewritten for this SDK (each with its Edge hash in a `COGBox patch 132` comment). Events and
+  timers: KeSetEvent / KeResetEvent / NtSetEvent return the previous state (always 1; b2ce3a184); NtCancelTimer writes
+  a one-byte BOOLEAN and leaves it for a bad handle (b7a263799); a timer due in the past fires at once (3cd22b4f4 /
+  e88555c35) and an expiry takes its own arming by value (86327a3e7); a WaitAll naming one object twice fails
+  (d74048dc8); a host-thread APC insert leaves the target's IRQL alone (1c45c0164); RtlInitializeCriticalSection*
+  drops a stale stashed event (2f0520106); notify listeners keep one entry per notification, read in area order,
+  auto-reset (a573178da). Files: NtOpenFile takes its options from the 6th argument (887beea69); a failed open leaves
+  handle and information 0 (df7a2250c); `\??\` and `\System??\` are stripped from file, rename and symbolic-link names
+  (b42d204e0 d4c0f95a2 1689b263d 3de73d379); offsets are checked as NT does - async without offset, -2, append,
+  negative (90f47ed85 cb81e3530 6f3029303) - and the file pointer ends after what was read or written; the IOSB count
+  goes before its status, and a PENDING read always gets its APC (beb3230fe); the file wait event is manual-reset
+  (8a027ef4f); completion packets only for requests with an APC context (a4858cee1); FILE_BASIC_INFORMATION's
+  attributes are a ULONG (8a179c7af); failed information calls leave the IOSB (98acc1411); a growing allocation keeps
+  the size (9266d7e25); content volumes report characteristics 2 (cf3dff81c); NtQueryFullAttributesFile refreshes the
+  size and returns NAME / PATH_NOT_FOUND (33f3a47ce cae364ee8); directory listings give the write time as the access
+  time (657546ab0); the package thumbnail is not listed (ed0e06112); a closed package releases only its own files (a
+  failed root lookup released every open file; 3e4a82b60); VFS mounts match on component boundaries and symlink
+  lookups are locked (9daef643e 3fbbc60f9); disc images: truncated reads fail, entries take the volume time
+  (711df2f76 26b1e0e91). Memory: NtAllocateVirtualMemory zeroes only newly committed pages, sizes base-less regions
+  to the page size on a 64 KB boundary, commits an unaligned block's tail page, leaves pages on MEM_RESET; decommit
+  takes the pages starting inside the range (ae424604c 5fbcaaf4f 523c47f8a 9a2b8c349); 0x90000000 has its own backing
+  (4c6f8927d). Kernel data: XboxKrnlBaseVersion exported (e2c9177c6); the time stamp bundle's InterruptTime and
+  SystemTime are kept current (2df54e4eb); XAM overlapped result written last (8c8c550ae); RtlCopyUnicodeString no
+  longer copies twice the length, TLS slots padded like the bitmap, select sets capped at 64 (38428daa0); named
+  objects keep their name while a handle lives (e159288f7); XeCryptAesCbc runs whole blocks only (566a58ebf); XMA output buffer
+  of 0 blocks no longer divides by zero (681f684dd); XamUserGetName with length 0 and XamPartyGetUserList's empty
+  list (ee2ce83e3 61dc2608a). Behind `--cogbox_xam_edge_semantics` only: InternalContext 0 at completion (69f2d6207),
+  XamContentGetThumbnail size only for a size query (989756282), XamContentGetCreator clears the flag first
+  (35c0b7c4e). Syntax-checked on Linux clang (0 new errors / warnings); not built or run on Windows yet. Apply it in
+  the SDK root (`git apply`) after 131. Report: agentK/REPORT.md.

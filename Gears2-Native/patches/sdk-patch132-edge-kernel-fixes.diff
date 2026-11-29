@@ -1,0 +1,1692 @@
+diff --git a/include/rex/filesystem/devices/disc_image_device.h b/include/rex/filesystem/devices/disc_image_device.h
+index 21832129..7f0885a9 100644
+--- a/include/rex/filesystem/devices/disc_image_device.h
++++ b/include/rex/filesystem/devices/disc_image_device.h
+@@ -77,6 +77,7 @@ class DiscImageDevice : public Device {
+     size_t root_sector;  // Offset (sector) of root.
+     size_t root_offset;  // Offset (bytes) of root.
+     size_t root_size;    // Size (bytes) of root.
++    uint64_t volume_time;  // COGBox patch 132: the volume's creation FILETIME, every entry's time (zeroed with the state)
+   } ParseState;
+ 
+   Error Verify(ParseState* state);
+diff --git a/include/rex/system/info/file.h b/include/rex/system/info/file.h
+index ef0a9ad5..9280b681 100644
+--- a/include/rex/system/info/file.h
++++ b/include/rex/system/info/file.h
+@@ -65,7 +65,10 @@ struct X_FILE_BASIC_INFORMATION {
+   be<uint64_t> last_access_time;
+   be<uint64_t> last_write_time;
+   be<uint64_t> change_time;
+-  be<uint64_t> attributes;
++  // COGBox patch 132: a ULONG and padding - read as 64 bits, the "attributes" were the padding (found by Xenia Edge
++  // 8a179c7af).
++  be<uint32_t> attributes;
++  be<uint32_t> padding;
+ };
+ static_assert_size(X_FILE_BASIC_INFORMATION, 0x28);
+ 
+diff --git a/include/rex/system/util/string_utils.h b/include/rex/system/util/string_utils.h
+index e2b04705..bfd55113 100644
+--- a/include/rex/system/util/string_utils.h
++++ b/include/rex/system/util/string_utils.h
+@@ -38,6 +38,33 @@ inline std::string TranslateAnsiPath(const memory::Memory* memory,
+   return rex::string::trim_string(std::string(TranslateAnsiString(memory, ansi_string)));
+ }
+ 
++// COGBox patch 132: a name under the DOS devices directory - "\??\game:\x", or "\System??\game:\x" in any case - is
++// the bare name "game:\x". Was: only some callers dropped "\??\" (and after IsValidPath, which refuses '?'), none
++// "\System??\" (found by Xenia Edge b42d204e0, d4c0f95a2, 1689b263d, 3de73d379). Bytes, not UTF-8: a guest name need
++// not be valid UTF-8. Returns whether a prefix was dropped.
++inline bool StripDosDevicesPrefix(std::string& path) {
++  constexpr std::string_view kDosDevices = "\\??\\";
++  constexpr std::string_view kSystemDosDevices = "\\system??\\";  // compared without case
++  if (path.compare(0, kDosDevices.size(), kDosDevices) == 0) {
++    path.erase(0, kDosDevices.size());
++    return true;
++  }
++  if (path.size() < kSystemDosDevices.size()) {
++    return false;
++  }
++  for (size_t i = 0; i < kSystemDosDevices.size(); ++i) {
++    char c = path[i];
++    if (c >= 'A' && c <= 'Z') {
++      c = static_cast<char>(c - 'A' + 'a');
++    }
++    if (c != kSystemDosDevices[i]) {
++      return false;
++    }
++  }
++  path.erase(0, kSystemDosDevices.size());
++  return true;
++}
++
+ inline std::string_view TranslateAnsiStringAddress(const memory::Memory* memory,
+                                                    uint32_t guest_address) {
+   if (!guest_address) {
+diff --git a/include/rex/system/xam/content_manager.h b/include/rex/system/xam/content_manager.h
+index a4bceae2..03ba911a 100644
+--- a/include/rex/system/xam/content_manager.h
++++ b/include/rex/system/xam/content_manager.h
+@@ -127,6 +127,8 @@ class ContentPackage {
+   const XCONTENT_AGGREGATE_DATA& GetPackageContentData() const { return content_data_; }
+ 
+   const std::filesystem::path& package_path() const { return package_path_; }
++  // COGBox patch 132: the package's own mount, \Device\Content\N\ (ends in a separator).
++  const std::string& device_path() const { return device_path_; }
+ 
+   uint32_t GetPackageLicense() const { return license_; }
+ 
+@@ -178,7 +180,7 @@ class ContentManager {
+   // patch 57: the package folder a request resolves to (trace)
+   std::filesystem::path PackagePathFor(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) { return ResolvePackagePath(xuid, data); }
+   X_RESULT TruncateContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
+-  void CloseOpenedFilesFromContent(const std::string_view root_name);
++  void CloseOpenedFilesFromContent(const ContentPackage& package);  // patch 132: by the package's mount
+ 
+   // Returns the host filesystem path for an open content package, or empty.
+   std::filesystem::path GetOpenPackagePath(const std::string_view root_name) const;
+diff --git a/include/rex/system/xfile.h b/include/rex/system/xfile.h
+index 6063f3cc..26da7266 100644
+--- a/include/rex/system/xfile.h
++++ b/include/rex/system/xfile.h
+@@ -96,6 +96,8 @@ class XFile : public XObject {
+   X_STATUS ReadScatter(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
+                        uint32_t* out_bytes_read, uint32_t apc_context);
+ 
++  // COGBox patch 132: the offset that makes Write append (FILE_WRITE_TO_END_OF_FILE; found by Xenia Edge cb81e3530).
++  static constexpr uint64_t kAppendOffset = uint64_t(1) << 63;
+   X_STATUS Write(uint32_t buffer_guess_address, uint32_t buffer_length, uint64_t byte_offset,
+                  uint32_t* out_bytes_written, uint32_t apc_context);
+ 
+diff --git a/include/rex/system/xnotifylistener.h b/include/rex/system/xnotifylistener.h
+index 39a2a7b2..4621ce61 100644
+--- a/include/rex/system/xnotifylistener.h
++++ b/include/rex/system/xnotifylistener.h
+@@ -62,6 +62,9 @@ class XNotifyListener : public XObject {
+   rex::thread::WaitHandle* GetWaitHandle() override { return wait_handle_.get(); }
+ 
+  private:
++  void StoreNotification(XNotificationID id, uint32_t data);                                     // patch 132
++  void TakeNotification(std::vector<std::pair<XNotificationID, uint32_t>>::iterator it);  // patch 132
++
+   std::unique_ptr<rex::thread::Event> wait_handle_;
+   rex::thread::global_critical_region global_critical_region_;
+   std::vector<std::pair<XNotificationID, uint32_t>> notifications_;
+diff --git a/include/rex/system/xtimer.h b/include/rex/system/xtimer.h
+index c7ce93f7..399c93ab 100644
+--- a/include/rex/system/xtimer.h
++++ b/include/rex/system/xtimer.h
+@@ -41,12 +41,16 @@ class XTimer : public XObject {
+   X_STATUS SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine, uint32_t routine_arg,
+                     bool resume);
+   X_STATUS Cancel();
++  // COGBox patch 132: whether a notification timer is signaled, for NtCancelTimer (found by Xenia Edge b7a263799). A
++  // synchronization timer reports false: polling it would take its signal.
++  bool PeekSignaled();
+ 
+  protected:
+   rex::thread::WaitHandle* GetWaitHandle() override { return timer_.get(); }
+ 
+  private:
+   std::unique_ptr<rex::thread::Timer> timer_;
++  bool manual_reset_ = false;  // patch 132
+ 
+   XThread* callback_thread_ = nullptr;
+   uint32_t callback_routine_ = 0;
+diff --git a/include/rex/system/xtypes.h b/include/rex/system/xtypes.h
+index d0e8f677..e97b178f 100644
+--- a/include/rex/system/xtypes.h
++++ b/include/rex/system/xtypes.h
+@@ -51,9 +51,11 @@ typedef uint32_t X_STATUS;
+ #define X_STATUS_ACCESS_DENIED ((X_STATUS)0xC0000022L)
+ #define X_STATUS_BUFFER_TOO_SMALL ((X_STATUS)0xC0000023L)
+ #define X_STATUS_OBJECT_TYPE_MISMATCH ((X_STATUS)0xC0000024L)
++#define X_STATUS_INVALID_PARAMETER_MIX ((X_STATUS)0xC0000030L)  // COGBox patch 132
+ #define X_STATUS_OBJECT_NAME_INVALID ((X_STATUS)0xC0000033L)
+ #define X_STATUS_OBJECT_NAME_NOT_FOUND ((X_STATUS)0xC0000034L)
+ #define X_STATUS_OBJECT_NAME_COLLISION ((X_STATUS)0xC0000035L)
++#define X_STATUS_OBJECT_PATH_NOT_FOUND ((X_STATUS)0xC000003AL)  // COGBox patch 132
+ #define X_STATUS_INVALID_PAGE_PROTECTION ((X_STATUS)0xC0000045L)
+ #define X_STATUS_MUTANT_NOT_OWNED ((X_STATUS)0xC0000046L)
+ #define X_STATUS_THREAD_IS_TERMINATING ((X_STATUS)0xC000004BL)
+diff --git a/src/audio/xma_context.cpp b/src/audio/xma_context.cpp
+index 3548569d..cfb31eed 100644
+--- a/src/audio/xma_context.cpp
++++ b/src/audio/xma_context.cpp
+@@ -119,8 +119,12 @@ memory::RingBuffer XmaContext::PrepareOutputRingBuffer(XMA_CONTEXT_DATA* data) {
+   // Output buffers are in raw PCM samples, 256 bytes per block. The output buffer is a ring buffer: we write from the
+   // write offset to the read offset.
+   memory::RingBuffer output_rb(output_buffer, output_capacity);
+-  output_rb.set_read_offset(output_read_offset);
+-  output_rb.set_write_offset(output_write_offset);
++  // COGBox patch 132: the offsets wrap modulo the capacity - a title can set an output buffer of no blocks, and that
++  // divided by zero (a host crash) before anything checked it (found by Xenia Edge 681f684dd).
++  if (output_capacity) {
++    output_rb.set_read_offset(output_read_offset);
++    output_rb.set_write_offset(output_write_offset);
++  }
+   remaining_subframe_blocks_in_output_buffer_ =
+       static_cast<int32_t>(output_rb.write_count()) / kOutputBytesPerBlock;
+ 
+diff --git a/src/filesystem/devices/disc_image_device.cpp b/src/filesystem/devices/disc_image_device.cpp
+index 9d477349..2a218ea4 100644
+--- a/src/filesystem/devices/disc_image_device.cpp
++++ b/src/filesystem/devices/disc_image_device.cpp
+@@ -89,12 +89,16 @@ DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
+   }
+ 
+   // Read sector 32 to get FS state.
+-  if (state->size < state->game_offset + (32 * kXESectorSize)) {
++  if (state->size < state->game_offset + (32 * kXESectorSize) + 36) {  // patch 132: the fields read below
+     return Error::kErrorReadError;
+   }
+   uint8_t* fs_ptr = state->ptr + state->game_offset + (32 * kXESectorSize);
+   state->root_sector = memory::load<uint32_t>(fs_ptr + 20);
+   state->root_size = memory::load<uint32_t>(fs_ptr + 24);
++  // COGBox patch 132: GDFX entries have no times of their own; a console reports the volume's creation time (the
++  // FILETIME after the root's sector and size) for every file and folder - here they were all 1970. Titles compare
++  // cached copies against it (found by Xenia Edge 26b1e0e91).
++  state->volume_time = memory::load<uint64_t>(fs_ptr + 28);
+   state->root_offset = state->game_offset + (state->root_sector * kXESectorSize);
+   if (state->root_size < 13 || state->root_size > 32_MiB) {
+     return Error::kErrorDamagedFile;
+@@ -121,6 +125,9 @@ DiscImageDevice::Error DiscImageDevice::ReadAllEntries(ParseState* state,
+                                                        const uint8_t* root_buffer) {
+   auto root_entry = new DiscImageEntry(this, nullptr, "", mmap_.get());
+   root_entry->attributes_ = kFileAttributeDirectory;
++  root_entry->create_timestamp_ = state->volume_time;  // patch 132
++  root_entry->access_timestamp_ = state->volume_time;
++  root_entry->write_timestamp_ = state->volume_time;
+   root_entry_ = std::unique_ptr<Entry>(root_entry);
+ 
+   if (!ReadEntry(state, root_buffer, 0, root_entry)) {
+@@ -154,9 +161,9 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer, uint16
+   entry->allocation_size_ = rex::round_up(length, bytes_per_sector());
+ 
+   // Set to January 1, 1970 (UTC) in 100-nanosecond intervals
+-  entry->create_timestamp_ = 10000 * 11644473600000LL;
+-  entry->access_timestamp_ = 10000 * 11644473600000LL;
+-  entry->write_timestamp_ = 10000 * 11644473600000LL;
++  entry->create_timestamp_ = state->volume_time;  // patch 132 (was 1970 for every entry)
++  entry->access_timestamp_ = state->volume_time;
++  entry->write_timestamp_ = state->volume_time;
+ 
+   if (attributes & kFileAttributeDirectory) {
+     // Folder.
+diff --git a/src/filesystem/devices/disc_image_file.cpp b/src/filesystem/devices/disc_image_file.cpp
+index 313c9af4..0d603a2f 100644
+--- a/src/filesystem/devices/disc_image_file.cpp
++++ b/src/filesystem/devices/disc_image_file.cpp
+@@ -14,6 +14,8 @@
+ 
+ #include <algorithm>
+ 
++#include <rex/logging.h>
++
+ namespace rex::filesystem {
+ 
+ DiscImageFile::DiscImageFile(uint32_t file_access, DiscImageEntry* entry)
+@@ -32,6 +34,14 @@ X_STATUS DiscImageFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+   }
+   size_t real_offset = entry_->data_offset() + byte_offset;
+   size_t real_length = std::min(buffer.size(), entry_->data_size() - byte_offset);
++  // COGBox patch 132: a truncated image ends before the files it lists - the read went past the end of the mapping
++  // (found by Xenia Edge 711df2f76).
++  const size_t image_size = entry_->mmap()->size();
++  if (real_offset > image_size || real_length > image_size - real_offset) {
++    REXFS_ERROR("Disc image is cut short: '{}' needs bytes up to {:#x}, the image has {:#x}", entry_->path(),
++                real_offset + real_length, image_size);
++    return X_STATUS_END_OF_FILE;
++  }
+   std::memcpy(buffer.data(), entry_->mmap()->data() + real_offset, real_length);
+   *out_bytes_read = real_length;
+   return X_STATUS_SUCCESS;
+diff --git a/src/filesystem/devices/host_path_device.cpp b/src/filesystem/devices/host_path_device.cpp
+index f68b79a3..118c1098 100644
+--- a/src/filesystem/devices/host_path_device.cpp
++++ b/src/filesystem/devices/host_path_device.cpp
+@@ -116,6 +116,12 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
+ void HostPathDevice::PopulateEntry(HostPathEntry* parent_entry) {
+   auto child_infos = rex::filesystem::ListFiles(parent_entry->host_path());
+   for (auto& child_info : child_infos) {
++    // COGBox patch 132: the package thumbnail the content manager keeps beside a package's files is ours, not the
++    // package's (a console holds it in the STFS header) - listed, a title enumerating its save found it (found by
++    // Xenia Edge ed0e06112). It can still be opened by name.
++    if (child_info.type == rex::filesystem::FileInfo::Type::kFile && child_info.name == "__thumbnail.png") {
++      continue;
++    }
+     auto child = HostPathEntry::Create(this, parent_entry,
+                                        parent_entry->host_path() / child_info.name, child_info);
+     parent_entry->children_.push_back(std::unique_ptr<Entry>(child));
+diff --git a/src/filesystem/virtual_file_system.cpp b/src/filesystem/virtual_file_system.cpp
+index 7745e1ee..ac6a521b 100644
+--- a/src/filesystem/virtual_file_system.cpp
++++ b/src/filesystem/virtual_file_system.cpp
+@@ -95,6 +95,9 @@ bool VirtualFileSystem::UnregisterSymbolicLink(const std::string_view path) {
+ }
+ 
+ bool VirtualFileSystem::FindSymbolicLink(const std::string_view path, std::string& target) {
++  // COGBox patch 132: under the lock Register / Unregister take - NtOpenSymbolicLinkObject looked links up while
++  // another thread could change the map (found by Xenia Edge 3fbbc60f9).
++  auto global_lock = global_critical_region_.Acquire();
+   auto it = std::find_if(symlinks_.cbegin(), symlinks_.cend(), [&](const auto& s) {
+     return rex::string::utf8_starts_with_case(path, s.first);
+   });
+@@ -138,8 +141,15 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
+   }
+ 
+   // Find the device.
++  // COGBox patch 132: a mount path matches on a whole path component only - a device mounted at ...\Content also took
++  // ...\Content_Eng (found by Xenia Edge 9daef643e). A mount path ending in '\\' or ':' already ends on one.
+   auto it = std::find_if(devices_.cbegin(), devices_.cend(), [&](const auto& d) {
+-    return rex::string::utf8_starts_with_case(normalized_path, d->mount_path());
++    const std::string& mount = d->mount_path();
++    if (mount.empty() || !rex::string::utf8_starts_with_case(normalized_path, mount)) {
++      return false;
++    }
++    return mount.back() == '\\' || mount.back() == ':' || normalized_path.size() == mount.size() ||
++           normalized_path[mount.size()] == '\\';
+   });
+   if (it == devices_.cend()) {
+     REXFS_WARN("VFS: '{}' -> [no device]", path);
+diff --git a/src/kernel/xam/xam_content.cpp b/src/kernel/xam/xam_content.cpp
+index 8c98ee44..59764d36 100644
+--- a/src/kernel/xam/xam_content.cpp
++++ b/src/kernel/xam/xam_content.cpp
+@@ -387,6 +387,12 @@ u32 XamContentGetCreator_entry(u32 user_index, mapped_void content_data_ptr,
+                                mapped_void overlapped_ptr) {
+   auto result = X_ERROR_SUCCESS;
+ 
++  // COGBox patch 132, with patch 56's switch only: xam clears the flag before the lookup, so missing content reads
++  // "not the creator" rather than whatever the caller's variable held (found by Xenia Edge 35c0b7c4e).
++  if (REXCVAR_GET(cogbox_xam_edge_semantics) && is_creator_ptr) {
++    *is_creator_ptr = 0;
++  }
++
+   uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_DATA*>();
+ 
+@@ -430,7 +436,12 @@ u32 XamContentGetThumbnail_entry(u32 user_index, mapped_void content_data_ptr,
+   auto result =
+       REX_KERNEL_STATE()->content_manager()->GetContentThumbnail(xuid, content_data, &buffer);
+ 
+-  *buffer_size_ptr = uint32_t(buffer.size());
++  // COGBox patch 132, with patch 56's switch only: just a size query that succeeds writes the size back; a call with a
++  // buffer, or one that fails, leaves the size it was given (found by Xenia Edge 989756282, from the same October
++  // content series as patch 56).
++  if (!REXCVAR_GET(cogbox_xam_edge_semantics) || (result == X_ERROR_SUCCESS && !buffer_ptr)) {
++    *buffer_size_ptr = uint32_t(buffer.size());
++  }
+ 
+   if (result == X_ERROR_SUCCESS) {
+     // Write data, if we were given a pointer.
+diff --git a/src/kernel/xam/xam_net.cpp b/src/kernel/xam/xam_net.cpp
+index f1a26b95..a8b57137 100644
+--- a/src/kernel/xam/xam_net.cpp
++++ b/src/kernel/xam/xam_net.cpp
+@@ -1499,8 +1499,9 @@ struct host_set {
+   object_ref<XSocket> sockets[64];
+ 
+   void Load(const x_fd_set* guest_set) {
+-    assert_true(guest_set->fd_count < 64);
+-    this->count = guest_set->fd_count;
++    // COGBox patch 132: at most the 64 handles a set holds - a larger count overran sockets[] (found by Xenia Edge
++    // 38428daa0).
++    this->count = std::min<uint32_t>(guest_set->fd_count, 64);
+     for (uint32_t i = 0; i < this->count; ++i) {
+       auto socket_handle = static_cast<X_HANDLE>(guest_set->fd_array[i]);
+       if (socket_handle == -1) {
+diff --git a/src/kernel/xam/xam_party.cpp b/src/kernel/xam/xam_party.cpp
+index d75d65e2..116d0e23 100644
+--- a/src/kernel/xam/xam_party.cpp
++++ b/src/kernel/xam/xam_party.cpp
+@@ -9,6 +9,8 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <cstring>
++
+ #include <rex/kernel/xam/private.h>
+ #include <rex/hook.h>
+ #include <rex/types.h>
+@@ -23,6 +25,12 @@ namespace kernel {
+ namespace xam {
+ 
+ u32 XamPartyGetUserList_entry(u32 player_count, mapped_u32 party_list) {
++  // COGBox patch 132: titles read the user count from the list without checking the result, so it is an empty list
++  // (an XPARTY_USER_LIST: a count padded to 8 bytes and 32 users of 0x78 bytes), not whatever the buffer held (found
++  // by Xenia Edge 61dc2608a).
++  if (party_list) {
++    std::memset(static_cast<rex::be<uint32_t>*>(party_list), 0, 0xF08);
++  }
+   // 5345085D wants specifically this code to skip loading party data.
+   // This code is not documented in NT_STATUS code list
+   return 0x807D0003;
+diff --git a/src/kernel/xam/xam_user.cpp b/src/kernel/xam/xam_user.cpp
+index 77d73b0c..5a130a45 100644
+--- a/src/kernel/xam/xam_user.cpp
++++ b/src/kernel/xam/xam_user.cpp
+@@ -281,7 +281,10 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
+   }
+ 
+   const auto user_name = UserName(user_index);
+-  rex::string::copy_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
++  // COGBox patch 132: a buffer length of 0 takes the whole name and its terminator - it wrote nothing (found by
++  // Xenia Edge ee2ce83e3). A name is at most 16 bytes with the terminator.
++  const uint32_t copy_count = buffer_len ? std::min(buffer_len, uint32_t(16)) : uint32_t(16);
++  rex::string::copy_truncating(buffer, user_name, copy_count);
+   return X_E_SUCCESS;
+ }
+ 
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_crypt.cpp b/src/kernel/xboxkrnl/xboxkrnl_crypt.cpp
+index 765e0423..70ce99e0 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_crypt.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_crypt.cpp
+@@ -477,8 +477,11 @@ void XeCryptAesCbc_entry(ppc_ptr_t<XECRYPT_AES_STATE> state_ptr, mapped_void inp
+   const uint8_t* inp = inp_ptr.as<const uint8_t*>();
+   uint8_t* out = out_ptr.as<uint8_t*>();
+   uint8_t* feed = feed_ptr.as<uint8_t*>();
++  // COGBox patch 132: whole blocks only - a partial last block is left alone; it was run as a whole one, reading and
++  // writing past both buffers (found by Xenia Edge 566a58ebf). Sizes that are a multiple of 16 come out the same.
++  const uint32_t whole_size = inp_size & ~15u;
+   if (encrypt) {
+-    for (uint32_t i = 0; i < inp_size; i += 16) {
++    for (uint32_t i = 0; i < whole_size; i += 16) {
+       for (uint32_t j = 0; j < 16; ++j) {
+         feed[j] ^= inp[j];
+       }
+@@ -488,7 +491,7 @@ void XeCryptAesCbc_entry(ppc_ptr_t<XECRYPT_AES_STATE> state_ptr, mapped_void inp
+       out += 16;
+     }
+   } else {
+-    for (uint32_t i = 0; i < inp_size; i += 16) {
++    for (uint32_t i = 0; i < whole_size; i += 16) {
+       // In case inp == out.
+       uint8_t tmp[16];
+       std::memcpy(tmp, inp, 16);
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io.cpp b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+index eba84f36..65514584 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -12,6 +12,8 @@
+ // Disable warnings about unused parameters for kernel functions
+ #pragma GCC diagnostic ignored "-Wunused-parameter"
+ 
++#include <atomic>
++
+ #include <rex/filesystem/device.h>
+ #include <rex/kernel/xboxkrnl/private.h>
+ #include <rex/logging.h>
+@@ -101,6 +103,35 @@ static bool IsValidPath(const std::string_view s, bool is_pattern) {
+   return true;
+ }
+ 
++// COGBox patch 132: the offset an NtReadFile / NtReadFileScatter / NtWriteFile works at, as NT does (found by Xenia
++// Edge 90f47ed85, 6f3029303, cb81e3530). No offset, or FILE_USE_FILE_POINTER_POSITION, means the file pointer - and
++// only a synchronous handle has one; a write at FILE_WRITE_TO_END_OF_FILE appends; any other offset with the top bit
++// set is refused. Was: an async handle read at its position, -2 was read as an offset, nothing was refused.
++// False = STATUS_INVALID_PARAMETER.
++static bool PickFileOffset(const XFile& file, const mapped_u64& offset_ptr, bool writing, uint64_t& offset) {
++  constexpr uint64_t kUseFilePointer = ~uint64_t(1);  // -2
++  constexpr uint64_t kWriteToEnd = ~uint64_t(0);      // -1, only for a write
++  const uint64_t asked = offset_ptr ? static_cast<uint64_t>(*offset_ptr) : kUseFilePointer;
++  if (asked == kUseFilePointer) {
++    offset = uint64_t(-1);  // XFile: the current position
++    return file.is_synchronous();
++  }
++  if (writing && asked == kWriteToEnd) {
++    offset = XFile::kAppendOffset;
++    return true;
++  }
++  offset = asked;
++  return (asked >> 63) == 0;
++}
++
++// COGBox patch 132: count before status, so a thread polling the status sees the count that goes with it (found by
++// Xenia Edge beb3230fe).
++static void FillIoStatus(X_IO_STATUS_BLOCK* iosb, X_STATUS status, uint32_t information) {
++  iosb->information = information;
++  std::atomic_thread_fence(std::memory_order_release);
++  iosb->status = status;
++}
++
+ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
+                        ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attrs,
+                        ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, mapped_u64 allocation_size_ptr,
+@@ -124,6 +155,10 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
+ 
+   // Compute path, possibly attrs relative.
+   auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
++  // patch 132: \??\ and \System??\ name the DOS devices; a name relative to a directory handle is never under them.
++  if (object_attrs->root_directory == 0xFFFFFFFD || object_attrs->root_directory == 0) {
++    util::StripDosDevicesPrefix(target_path);
++  }
+   REXKRNL_IMPORT_TRACE(
+       "NtCreateFile", "path={} access={:#x} attrs={:#x} share={:#x} disp={:#x} options={:#x}",
+       target_path, (uint32_t)desired_access, (uint32_t)file_attributes, (uint32_t)share_access,
+@@ -152,7 +187,9 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
+       (create_options & CreateOptions::FILE_NON_DIRECTORY_FILE) != 0, &vfs_file, &file_action);
+   object_ref<XFile> file = nullptr;
+ 
+-  X_HANDLE handle = X_INVALID_HANDLE_VALUE;
++  // COGBox patch 132: a failed open leaves the handle and the information 0 (was -1 and the action; found by Xenia
++  // Edge df7a2250c).
++  X_HANDLE handle = 0;
+   if (XSUCCEEDED(result)) {
+     // If true, desired_access SYNCHRONIZE flag must be set.
+     bool synchronous = (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_ALERT) ||
+@@ -165,7 +202,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
+ 
+   if (io_status_block) {
+     io_status_block->status = result;
+-    io_status_block->information = (uint32_t)file_action;
++    io_status_block->information = XSUCCEEDED(result) ? uint32_t(file_action) : 0u;  // patch 132
+   }
+ 
+   *handle_out = handle;
+@@ -181,11 +218,15 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
+   return result;
+ }
+ 
++// COGBox patch 132: NtOpenFile(handle, access, attributes, iosb, ShareAccess, OpenOptions). The share mode (r7) was
++// taken as the options, so no NtOpenFile handle was ever synchronous and FILE_SHARE_READ read as FILE_DIRECTORY_FILE
++// (found by Xenia Edge 887beea69).
+ u32 NtOpenFile_entry(mapped_u32 handle_out, u32 desired_access,
+                      ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attributes,
+-                     ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 open_options) {
++                     ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 share_access, u32 open_options) {
+   return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
+-                            0, 0, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
++                            0, share_access,
++                            static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
+                             open_options);
+ }
+ 
+@@ -210,27 +251,31 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
+   }
+ 
+   auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
++  uint64_t resolved_offset = uint64_t(-1);
+   if (!file) {
+     result = X_STATUS_INVALID_HANDLE;
++  } else if (XSUCCEEDED(result) && !PickFileOffset(*file, byte_offset_ptr, false, resolved_offset)) {
++    result = X_STATUS_INVALID_PARAMETER;  // patch 132
+   }
+ 
+   if (XSUCCEEDED(result)) {
+     if (true || file->is_synchronous()) {
+       // Synchronous.
+       uint32_t bytes_read = 0;
+-      result = file->Read(buffer.guest_address(), buffer_length,
+-                          byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
+-                          &bytes_read, apc_context.guest_address());
++      result = file->Read(buffer.guest_address(), buffer_length, resolved_offset, &bytes_read,
++                          apc_context.guest_address());
+       if (io_status_block) {
+-        io_status_block->status = result;
+-        io_status_block->information = bytes_read;
++        FillIoStatus(io_status_block, result, bytes_read);  // patch 132
+       }
++      // patch 132: a caller told PENDING (async handle, anything but END_OF_FILE) gets its APC even when the read
++      // failed - nothing else tells it the read is over (found by Xenia Edge beb3230fe).
++      const bool reports_pending = !file->is_synchronous() && result != X_STATUS_END_OF_FILE;
+ 
+       // Queue the APC callback. It must be delivered via the APC mechanism even
+       // though were are completing immediately.
+       // Low bit probably means do not queue to IO ports.
+       if ((uint32_t)apc_routine_ptr & ~1) {
+-        if (apc_context && result == X_STATUS_SUCCESS) {
++        if (apc_context && (result == X_STATUS_SUCCESS || reports_pending)) {
+           auto thread = XThread::GetCurrentThread();
+           uint32_t apc_routine = static_cast<uint32_t>(apc_routine_ptr) & ~1u;
+           uint32_t apc_ctx = apc_context.guest_address();
+@@ -246,7 +291,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
+         }
+       }
+ 
+-      if (!file->is_synchronous() && result != X_STATUS_END_OF_FILE) {
++      if (reports_pending) {
+         result = X_STATUS_PENDING;
+       }
+ 
+@@ -318,27 +363,30 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
+   }
+ 
+   auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
++  uint64_t resolved_offset = uint64_t(-1);
+   if (!file) {
+     result = X_STATUS_INVALID_HANDLE;
++  } else if (XSUCCEEDED(result) && !PickFileOffset(*file, byte_offset_ptr, false, resolved_offset)) {
++    result = X_STATUS_INVALID_PARAMETER;  // patch 132
+   }
+ 
+   if (XSUCCEEDED(result)) {
+     if (true || file->is_synchronous()) {
+       // Synchronous.
+       uint32_t bytes_read = 0;
+-      result = file->ReadScatter(segment_array.guest_address(), length,
+-                                 byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
+-                                 &bytes_read, apc_context.guest_address());
++      result = file->ReadScatter(segment_array.guest_address(), length, resolved_offset, &bytes_read,
++                                 apc_context.guest_address());
+       if (io_status_block) {
+-        io_status_block->status = result;
+-        io_status_block->information = bytes_read;
++        FillIoStatus(io_status_block, result, bytes_read);  // patch 132
+       }
+ 
+       // Queue the APC callback. It must be delivered via the APC mechanism even
+       // though were are completing immediately.
+       // Low bit probably means do not queue to IO ports.
+       if ((uint32_t)apc_routine_ptr & ~1) {
+-        if (apc_context) {
++        // COGBox patch 132: as NtReadFile - the APC comes when the caller is told PENDING (an async handle) or the
++        // read succeeded, not for a failed read on a synchronous handle (found by Xenia Edge 8c8c550ae).
++        if (apc_context && (!file->is_synchronous() || result == X_STATUS_SUCCESS)) {
+           auto thread = XThread::GetCurrentThread();
+           thread->EnqueueApc(static_cast<uint32_t>(apc_routine_ptr) & ~1u,
+                              apc_context.guest_address(), io_status_block.guest_address(), 0);
+@@ -403,8 +451,11 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
+ 
+   // Grab file.
+   auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
++  uint64_t resolved_offset = uint64_t(-1);
+   if (!file) {
+     result = X_STATUS_INVALID_HANDLE;
++  } else if (XSUCCEEDED(result) && !PickFileOffset(*file, byte_offset_ptr, true, resolved_offset)) {
++    result = X_STATUS_INVALID_PARAMETER;  // patch 132
+   }
+ 
+   // Execute write.
+@@ -413,13 +464,11 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
+     if (true || file->is_synchronous()) {
+       // Synchronous request.
+       uint32_t bytes_written = 0;
+-      result = file->Write(buffer.guest_address(), buffer_length,
+-                           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
+-                           &bytes_written, apc_context.guest_address());
++      result = file->Write(buffer.guest_address(), buffer_length, resolved_offset, &bytes_written,
++                           apc_context.guest_address());
+ 
+       if (io_status_block) {
+-        io_status_block->status = result;
+-        io_status_block->information = static_cast<uint32_t>(bytes_written);
++        FillIoStatus(io_status_block, result, bytes_written);  // patch 132
+       }
+ 
+       // Queue the APC callback. It must be delivered via the APC mechanism even
+@@ -523,8 +572,8 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
+     return X_STATUS_INVALID_HANDLE;
+   }
+ 
+-  // COGBox patch 80 (Edge d287b30): the whole 64-bit timeout (a relative one is negative; as 32 bits it never expired)
+-  uint64_t timeout_ticks = timeout ? static_cast<uint64_t>(*timeout)
++  // COGBox patch 80 (Edge d287b30): the whole 64-bit timeout (a relative one is negative; as 32 bits it never expired)
++  uint64_t timeout_ticks = timeout ? static_cast<uint64_t>(*timeout)
+                                    : static_cast<uint64_t>(std::numeric_limits<int64_t>::min());
+   XIOCompletion::IONotification notification;
+   if (port->WaitForNotification(timeout_ticks, &notification)) {
+@@ -562,6 +611,9 @@ u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
+   }
+ 
+   auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
++  if (!root_file) {
++    util::StripDosDevicesPrefix(target_path);  // patch 132
++  }
+ 
+   // Enforce that the path is ASCII.
+   if (!IsValidPath(target_path, false)) {
+@@ -572,6 +624,9 @@ u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
+   auto entry = REX_KERNEL_FS()->ResolvePath(target_path);
+   if (entry) {
+     // Found.
++    // COGBox patch 132: the size on disk, not the one cached at the entry's last refresh - a file grown through an
++    // open handle reported its old size (found by Xenia Edge 33f3a47ce; NtQueryInformationFile already refreshes).
++    entry->update();
+     file_info->creation_time = entry->create_timestamp();
+     file_info->last_access_time = entry->access_timestamp();
+     file_info->last_write_time = entry->write_timestamp();
+@@ -584,8 +639,15 @@ u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
+     return X_STATUS_SUCCESS;
+   }
+ 
+-  REXKRNL_IMPORT_RESULT("NtQueryFullAttributesFile", "X_STATUS_NO_SUCH_FILE");
+-  return X_STATUS_NO_SUCH_FILE;
++  // COGBox patch 132: a missing last component is OBJECT_NAME_NOT_FOUND and a missing folder or link before it
++  // OBJECT_PATH_NOT_FOUND, the split an open makes (ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND to the title); it was
++  // always NO_SUCH_FILE (found by Xenia Edge cae364ee8).
++  const auto base_path = rex::string::utf8_find_base_guest_path(target_path);
++  const X_STATUS missing_status = !base_path.empty() && !REX_KERNEL_FS()->ResolvePath(base_path)
++                                      ? X_STATUS_OBJECT_PATH_NOT_FOUND
++                                      : X_STATUS_OBJECT_NAME_NOT_FOUND;
++  REXKRNL_IMPORT_RESULT("NtQueryFullAttributesFile", "{:#x}", missing_status);
++  return missing_status;
+ }
+ 
+ u32 NtQueryDirectoryFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine,
+@@ -653,7 +715,11 @@ u32 NtOpenSymbolicLinkObject_entry(mapped_u32 handle_out,
+ 
+   auto object_name = REX_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
+ 
+-  auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
++  // COGBox patch 132: the prefix goes before the check (IsValidPath refuses '?', so every \??\X: open failed), and the
++  // name is canonical so \??\D:\ finds D: (found by Xenia Edge 1689b263d / d4c0f95a2).
++  auto target_path = rex::string::utf8_canonicalize_guest_path(
++      util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name));
++  util::StripDosDevicesPrefix(target_path);
+ 
+   // Enforce that the path is ASCII.
+   if (!IsValidPath(target_path, false)) {
+@@ -664,10 +730,6 @@ u32 NtOpenSymbolicLinkObject_entry(mapped_u32 handle_out,
+     assert_always();
+   }
+ 
+-  if (rex::string::utf8_starts_with(target_path, "\\??\\")) {
+-    target_path = target_path.substr(4);  // Strip the full qualifier
+-  }
+-
+   std::string link_path;
+   if (!REX_KERNEL_FS()->FindSymbolicLink(target_path, link_path)) {
+     return X_STATUS_NO_SUCH_FILE;
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp b/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp
+index 035eaf69..a677e097 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp
+@@ -12,9 +12,11 @@
+ // Disable warnings about unused parameters for kernel functions
+ #pragma GCC diagnostic ignored "-Wunused-parameter"
+ 
++#include <rex/filesystem.h>
+ #include <rex/filesystem/device.h>
+ #include <rex/kernel/xboxkrnl/private.h>
+ #include <rex/logging.h>
++#include <rex/math.h>
+ #include <rex/memory.h>
+ #include <rex/hook.h>
+ #include <rex/types.h>
+@@ -184,6 +186,12 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
+       out_length = sizeof(*info);
+       break;
+     }
++    case XFileBasicInformation:
++      // COGBox patch 132: the file system sets it but does not answer a query - fail without the assert (found by
++      // Xenia Edge 98acc1411).
++      status = X_STATUS_INVALID_PARAMETER;
++      out_length = 0;
++      break;
+     default: {
+       // Unsupported, for now.
+       assert_always();
+@@ -193,7 +201,8 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
+     }
+   }
+ 
+-  if (io_status_block_ptr) {
++  // COGBox patch 132: a failed query leaves the status block as the caller had it (found by Xenia Edge 98acc1411).
++  if (io_status_block_ptr && XSUCCEEDED(status)) {
+     io_status_block_ptr->status = status;
+     io_status_block_ptr->information = out_length;
+   }
+@@ -249,12 +258,20 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
+   }
+ 
+   X_STATUS result = X_STATUS_SUCCESS;
+-  uint32_t out_length;
+ 
+   switch (info_class) {
+     case XFileBasicInformation: {
+       auto info = info_ptr.as<X_FILE_BASIC_INFORMATION*>();
+ 
++      // COGBox patch 132: of the attributes the file system keeps only the directory bit, which a file can't take;
++      // nothing else reaches the disk. Was: the entry's cached attributes were set to the padding (a folder lost its
++      // directory bit) and a read-only device failed the call for them (found by Xenia Edge 8a179c7af).
++      if ((info->attributes & rex::filesystem::kFileAttributeDirectory) &&
++          !(file->entry()->attributes() & rex::filesystem::kFileAttributeDirectory)) {
++        result = X_STATUS_INVALID_PARAMETER;
++        break;
++      }
++
+       bool basic_result = true;
+       if (info->creation_time) {
+         basic_result &= file->entry()->SetCreateTimestamp(info->creation_time);
+@@ -268,19 +285,16 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
+         basic_result &= file->entry()->SetWriteTimestamp(info->last_write_time);
+       }
+ 
+-      basic_result &= file->entry()->SetAttributes(info->attributes);
+       if (!basic_result) {
+         result = X_STATUS_UNSUCCESSFUL;
+       }
+ 
+-      out_length = sizeof(*info);
+       break;
+     }
+     case XFileDispositionInformation: {
+       auto info = info_ptr.as<X_FILE_DISPOSITION_INFORMATION*>();
+       bool delete_on_close = info->delete_file ? true : false;
+       file->entry()->SetForDeletion(delete_on_close);
+-      out_length = 0;
+       REXKRNL_WARN("NtSetInformationFile set deleting flag for {} on close to: {}", file->name(),
+                    delete_on_close);
+       break;
+@@ -288,12 +302,12 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
+     case XFilePositionInformation: {
+       auto info = info_ptr.as<X_FILE_POSITION_INFORMATION*>();
+       file->set_position(info->current_byte_offset);
+-      out_length = sizeof(*info);
+       break;
+     }
+     case XFileRenameInformation: {
+       auto info = info_ptr.as<X_FILE_RENAME_INFORMATION*>();
+       auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), &info->ansi_string);
++      util::StripDosDevicesPrefix(target_path);  // COGBox patch 132 (found by Xenia Edge 3de73d379 / d4c0f95a2)
+       if (!IsValidPath(target_path, false)) {
+         return X_STATUS_OBJECT_NAME_INVALID;
+       }
+@@ -304,22 +318,34 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
+       }
+ 
+       result = file->Rename(target_file_path);
+-      out_length = sizeof(*info);
+       break;
+     }
+     case XFileAllocationInformation: {
+       auto info = info_ptr.as<X_FILE_ALLOCATION_INFORMATION*>();
+-      result = file->SetLength(info->allocation_size);
+-      out_length = sizeof(*info);
+-
+-      // Update the file entry information.
++      // COGBox patch 132: an allocation reserves room, it doesn't add data - rounded up to whole allocation units,
++      // a larger one leaves the size alone and only a smaller one cuts the file to it. It set the file's LENGTH to the
++      // allocation, so a file pre-allocated larger than its data grew zero bytes on the end. A handle without write
++      // access is refused (found by Xenia Edge 9266d7e25).
++      if (!(file->file_access() &
++            (rex::filesystem::FileAccess::kGenericWrite | rex::filesystem::FileAccess::kFileWriteData))) {
++        result = X_STATUS_ACCESS_DENIED;
++        break;
++      }
++      const uint64_t unit = uint64_t(file->device()->sectors_per_allocation_unit()) *
++                            file->device()->bytes_per_sector();
++      const uint64_t allocation =
++          unit ? rex::round_up(uint64_t(info->allocation_size), unit, false) : uint64_t(info->allocation_size);
+       file->entry()->update();
++      if (allocation < file->entry()->size()) {
++        result = file->SetLength(size_t(allocation));
++        // Update the file entry information.
++        file->entry()->update();
++      }
+       break;
+     }
+     case XFileEndOfFileInformation: {
+       auto info = info_ptr.as<X_FILE_END_OF_FILE_INFORMATION*>();
+       result = file->SetLength(info->end_of_file);
+-      out_length = sizeof(*info);
+ 
+       // Update the files rex::filesystem::Entry information
+       file->entry()->update();
+@@ -330,7 +356,6 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
+       auto info = info_ptr.as<X_FILE_COMPLETION_INFORMATION*>();
+       auto handle = uint32_t(info->handle);
+       auto key = uint32_t(info->key);
+-      out_length = sizeof(*info);
+       auto port = REX_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
+       if (!port) {
+         result = X_STATUS_INVALID_HANDLE;
+@@ -342,13 +367,14 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
+     default:
+       // Unsupported, for now.
+       assert_always();
+-      out_length = 0;
+       break;
+   }
+ 
+-  if (io_status_block) {
++  // COGBox patch 132: a failed set leaves the status block alone; a successful one reports 0 bytes (it reported
++  // the size of the input; found by Xenia Edge 98acc1411).
++  if (io_status_block && XSUCCEEDED(result)) {
+     io_status_block->status = result;
+-    io_status_block->information = out_length;
++    io_status_block->information = 0;
+   }
+   // patch 57: every set-information on a save file (does the title cut a checkpoint shorter after rewriting it?)
+   if (REXCVAR_GET(cogbox_save_trace) && rex::system::SaveTracePath(file->path())) {
+@@ -443,7 +469,10 @@ u32 NtQueryVolumeInformationFile_entry(u32 file_handle,
+       auto info = info_ptr.as<X_FILE_FS_DEVICE_INFORMATION*>();
+       REXKRNL_WARN("Stub XFileFsDeviceInformation!");
+       info->device_type = FILE_DEVICE_UNKNOWN;
+-      info->characteristics = 0;
++      // COGBox patch 132: a content package volume reports 2 (meaning unknown; a title deletes a package it reopens
++      // unless it sees exactly 2), anything else 0 (found by Xenia Edge cf3dff81c).
++      info->characteristics =
++          rex::string::utf8_starts_with(file->device()->mount_path(), "\\Device\\Content\\") ? 2 : 0;
+       out_length = sizeof(X_FILE_FS_DEVICE_INFORMATION);
+       break;
+     }
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+index 8ff5c775..85445abe 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_memory.cpp
+@@ -12,7 +12,9 @@
+ // Disable warnings about unused parameters for kernel functions
+ #pragma GCC diagnostic ignored "-Wunused-parameter"
+ 
++#include <algorithm>
+ #include <cstring>
++#include <vector>
+ 
+ #include <rex/assert.h>
+ #include <rex/kernel/xboxkrnl/private.h>
+@@ -60,6 +62,35 @@ uint32_t FromXdkProtectFlags(uint32_t protect) {
+   return result;
+ }
+ 
++// COGBox patch 132: the [start, start + size) pieces of a range that are not committed yet - the pages an
++// NtAllocateVirtualMemory commit has to zero (found by Xenia Edge ae424604c).
++struct GuestRun {
++  uint32_t start;
++  uint32_t size;
++};
++static std::vector<GuestRun> UncommittedPieces(memory::BaseHeap* heap, uint32_t start, uint32_t size) {
++  std::vector<GuestRun> pieces;
++  const uint64_t end = uint64_t(start) + size;
++  uint64_t at = start;
++  while (at < end) {
++    memory::HeapAllocationInfo info = {};
++    uint64_t step = heap->page_size();
++    if (heap->QueryRegionInfo(uint32_t(at), &info) && info.region_size) {
++      step = info.region_size;
++    }
++    step = std::min(step, end - at);
++    if (!(info.state & memory::kMemoryAllocationCommit)) {
++      if (!pieces.empty() && uint64_t(pieces.back().start) + pieces.back().size == at) {
++        pieces.back().size += uint32_t(step);
++      } else {
++        pieces.push_back({uint32_t(at), uint32_t(step)});
++      }
++    }
++    at += step;
++  }
++  return pieces;
++}
++
+ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_ptr,
+                                   u32 alloc_type, u32 protect_bits, u32 debug_memory) {
+   uint32_t input_base = base_addr_ptr ? static_cast<uint32_t>(*base_addr_ptr) : 0;
+@@ -129,9 +160,22 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+   // For some reason, some games pass in negative sizes.
+   uint32_t adjusted_size =
+       int32_t(*region_size_ptr) < 0 ? -int32_t(region_size_ptr.value()) : region_size_ptr.value();
+-  // Use 64KB allocation granularity when no base address is specified,
+-  // matching Xbox 360 behavior. With a base address, use the heap's page size.
+-  adjusted_size = rex::round_up(adjusted_size, adjusted_base ? page_size : 64 * 1024);
++  // COGBox patch 132: sized to the page size also without a base - the region is placed on a 64 KB boundary (below),
++  // but a reservation of three 4 KB pages covers and reports 0x3000 bytes (was 0x10000; found by Xenia Edge
++  // 5fbcaaf4f).
++  const uint32_t requested_size = adjusted_size;
++  adjusted_size = rex::round_up(adjusted_size, page_size);
++  // COGBox patch 132: a commit into reserved memory covers every page the range runs into - the size was rounded up
++  // without the base's offset in its page, so an unaligned block's last page stayed uncommitted (found by Xenia Edge
++  // 523c47f8a). Edge also rounds the start up (a range starting mid-page leaves that page alone); here it stays
++  // rounded down, which only commits a page the title would otherwise fault on.
++  if (adjusted_base && !(alloc_type & X_MEM_RESERVE)) {
++    const uint64_t end = rex::round_up(uint64_t(*base_addr_ptr) + requested_size, uint64_t(page_size));
++    if (end > 0xFFFFFFFFull) {
++      return X_STATUS_INVALID_PARAMETER;
++    }
++    adjusted_size = uint32_t(end - adjusted_base);
++  }
+ 
+   // Allocate.
+   uint32_t allocation_type = 0;
+@@ -142,14 +186,18 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+     allocation_type |= memory::kMemoryAllocationCommit;
+   }
+   if (alloc_type & X_MEM_RESET) {
+-    REXKRNL_ERROR("X_MEM_RESET not implemented");
+-    assert_always();
++    // COGBox patch 132: MEM_RESET (only ever alone, checked above) leaves the pages, and the base and size, as they
++    // are - it only says their data may be dropped. It went on into AllocFixed with no allocation type (found by
++    // Xenia Edge 9a2b8c349, the MEM_RESET part).
++    return adjusted_base ? X_STATUS_SUCCESS : X_STATUS_INVALID_PARAMETER;
+   }
+   uint32_t protect = FromXdkProtectFlags(protect_bits);
+   uint32_t address = 0;
+   memory::BaseHeap* heap;
+-  memory::HeapAllocationInfo prev_alloc_info = {};
+-  bool was_commited = false;
++  // patch 132: only the pages this call commits are zeroed (the first page decided for the whole range: a range
++  // growing from a committed start was not zeroed past it, and one with a new first page wiped committed data).
++  const bool zero_new_pages = (alloc_type & X_MEM_COMMIT) && !(alloc_type & X_MEM_NOZERO);
++  std::vector<GuestRun> zero_pieces;
+ 
+   if (adjusted_base != 0) {
+     heap = REX_KERNEL_MEMORY()->LookupHeap(adjusted_base);
+@@ -160,8 +208,9 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+       // Specified the wrong page size for the wrong heap.
+       return X_STATUS_ACCESS_DENIED;
+     }
+-    was_commited = heap->QueryRegionInfo(adjusted_base, &prev_alloc_info) &&
+-                   (prev_alloc_info.state & memory::kMemoryAllocationCommit) != 0;
++    if (zero_new_pages) {
++      zero_pieces = UncommittedPieces(heap, adjusted_base, adjusted_size);  // before AllocFixed marks them
++    }
+ 
+     if (heap->AllocFixed(adjusted_base, adjusted_size, page_size, allocation_type, protect)) {
+       address = adjusted_base;
+@@ -169,26 +218,25 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
+   } else {
+     bool top_down = !!(alloc_type & X_MEM_TOP_DOWN);
+     heap = REX_KERNEL_MEMORY()->LookupHeapByType(false, page_size);
+-    heap->Alloc(adjusted_size, page_size, allocation_type, protect, top_down, &address);
++    // patch 132 (5fbcaaf4f): a region starts on a 64 KB boundary whatever its page size.
++    heap->Alloc(adjusted_size, 64 * 1024, allocation_type, protect, top_down, &address);
++    if (zero_new_pages && address) {
++      zero_pieces.push_back({address, adjusted_size});
++    }
+   }
+   if (!address) {
+     // Failed - assume no memory available.
+     return X_STATUS_NO_MEMORY;
+   }
+ 
+-  // Zero memory, if needed.
+-  if (address && !(alloc_type & X_MEM_NOZERO)) {
+-    if (alloc_type & X_MEM_COMMIT) {
+-      if (!(protect & memory::kMemoryProtectWrite)) {
+-        heap->Protect(address, adjusted_size,
+-                      memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
+-      }
+-      if (!was_commited) {
+-        REX_KERNEL_MEMORY()->Zero(address, adjusted_size);
+-      }
+-      if (!(protect & memory::kMemoryProtectWrite)) {
+-        heap->Protect(address, adjusted_size, protect);
+-      }
++  // Zero memory, if needed (patch 132: the newly committed pieces only).
++  for (const GuestRun& piece : zero_pieces) {
++    if (!(protect & memory::kMemoryProtectWrite)) {
++      heap->Protect(piece.start, piece.size, memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
++    }
++    REX_KERNEL_MEMORY()->Zero(piece.start, piece.size);
++    if (!(protect & memory::kMemoryProtectWrite)) {
++      heap->Protect(piece.start, piece.size, protect);
+     }
+   }
+   // Stash back.
+@@ -276,8 +324,18 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
+     // If zero, we may need to query size (free whole region).
+     assert_not_zero(region_size_value);
+ 
+-    region_size_value = rex::round_up(region_size_value, heap->page_size());
+-    result = heap->Decommit(base_addr_value, region_size_value);
++    // COGBox patch 132: the pages that start inside the range, as on the console - the page an unaligned base sits
++    // in (shared with the block before) stays, the one the end runs into goes (it was the other way round; found by
++    // Xenia Edge 523c47f8a).
++    const uint64_t page = heap->page_size();
++    const uint64_t first = rex::round_up(uint64_t(base_addr_value), page, false);
++    const uint64_t end = rex::round_up(uint64_t(base_addr_value) + region_size_value, page, false);
++    if (end > 0xFFFFFFFFull) {
++      return X_STATUS_INVALID_PARAMETER;
++    }
++    base_addr_value = uint32_t(first);
++    region_size_value = end > first ? uint32_t(end - first) : 0;
++    result = !region_size_value || heap->Decommit(base_addr_value, region_size_value);
+   } else {
+     result = heap->Release(base_addr_value, &region_size_value);
+   }
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_module.cpp b/src/kernel/xboxkrnl/xboxkrnl_module.cpp
+index dcb3af63..a4df4b50 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_module.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_module.cpp
+@@ -181,22 +181,35 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
+   memory::store_and_swap<uint8_t>(lpXboxKrnlVersion + 6, 0x80);
+   memory::store_and_swap<uint8_t>(lpXboxKrnlVersion + 7, 0x00);
+ 
++  // XboxKrnlBaseVersion (8b): COGBox patch 132 - the kernel the updates apply to, 2.0.1888.0 whatever XboxKrnlVersion
++  // says; it was never exported (found by Xenia Edge e2c9177c6).
++  uint32_t pXboxKrnlBaseVersion = memory_->SystemHeapAlloc(8);
++  auto lpXboxKrnlBaseVersion = memory_->TranslateVirtual(pXboxKrnlBaseVersion);
++  export_resolver_->SetVariableMapping("xboxkrnl.exe", 0x0157, pXboxKrnlBaseVersion);
++  memory::store_and_swap<uint16_t>(lpXboxKrnlBaseVersion + 0, 2);
++  memory::store_and_swap<uint16_t>(lpXboxKrnlBaseVersion + 2, 0);
++  memory::store_and_swap<uint16_t>(lpXboxKrnlBaseVersion + 4, 1888);
++  memory::store_and_swap<uint16_t>(lpXboxKrnlBaseVersion + 6, 0);
++
+   // KeTimeStampBundle (24b)
+   // This must be updated during execution, at 1ms intevals.
+   // We setup a system timer here to do that.
+   uint32_t pKeTimeStampBundle = memory_->SystemHeapAlloc(24);
+   auto lpKeTimeStampBundle = memory_->TranslateVirtual(pKeTimeStampBundle);
+   export_resolver_->SetVariableMapping("xboxkrnl.exe", 0x00AD, pKeTimeStampBundle);
+-  memory::store_and_swap<uint64_t>(lpKeTimeStampBundle + 0, 0);
+-  memory::store_and_swap<uint64_t>(lpKeTimeStampBundle + 8, 0);
+-  memory::store_and_swap<uint32_t>(lpKeTimeStampBundle + 16,
+-                                   chrono::Clock::QueryGuestUptimeMillis());
++  // COGBox patch 132: InterruptTime (+0, 100 ns since boot) and SystemTime (+8, FILETIME) are kept current with
++  // TickCount (+16); they stayed 0 forever (found by Xenia Edge 2df54e4eb / Canary's UpdateKeTimestampBundle).
++  // InterruptTime comes from the guest uptime, so it moves in 1 ms steps like TickCount.
++  auto fill_time_stamp_bundle = [lpKeTimeStampBundle]() {
++    const uint32_t uptime_ms = chrono::Clock::QueryGuestUptimeMillis();
++    memory::store_and_swap<uint64_t>(lpKeTimeStampBundle + 0, uint64_t(uptime_ms) * 10000);
++    memory::store_and_swap<uint64_t>(lpKeTimeStampBundle + 8, chrono::Clock::QueryGuestSystemTime());
++    memory::store_and_swap<uint32_t>(lpKeTimeStampBundle + 16, uptime_ms);
++  };
++  fill_time_stamp_bundle();
+   memory::store_and_swap<uint32_t>(lpKeTimeStampBundle + 20, 0);
+-  timestamp_timer_ = rex::thread::HighResolutionTimer::CreateRepeating(
+-      std::chrono::milliseconds(1), [lpKeTimeStampBundle]() {
+-        memory::store_and_swap<uint32_t>(lpKeTimeStampBundle + 16,
+-                                         chrono::Clock::QueryGuestUptimeMillis());
+-      });
++  timestamp_timer_ =
++      rex::thread::HighResolutionTimer::CreateRepeating(std::chrono::milliseconds(1), fill_time_stamp_bundle);
+ 
+   // Wire kernel object type variables to KernelGuestGlobals.
+   // KernelGuestGlobals is allocated in KernelState ctor, which runs before this.
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_ob.cpp b/src/kernel/xboxkrnl/xboxkrnl_ob.cpp
+index 74e2951c..5b790427 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_ob.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_ob.cpp
+@@ -178,9 +178,7 @@ u32 ObCreateSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr,
+   auto target = rex::string::utf8_canonicalize_guest_path(
+       util::TranslateAnsiPath(REX_KERNEL_MEMORY(), target_ptr));
+ 
+-  if (rex::string::utf8_starts_with(path, u8"\\??\\")) {
+-    path = path.substr(4);  // Strip the full qualifier
+-  }
++  util::StripDosDevicesPrefix(path);  // COGBox patch 132: also \System??\ (found by Xenia Edge d4c0f95a2)
+ 
+   if (!REX_KERNEL_FS()->RegisterSymbolicLink(path, target)) {
+     return X_STATUS_UNSUCCESSFUL;
+@@ -190,7 +188,11 @@ u32 ObCreateSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr,
+ }
+ 
+ u32 ObDeleteSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr) {
+-  auto path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), path_ptr);
++  // COGBox patch 132: the name as ObCreateSymbolicLink registers it - a \??\X: delete never matched (found by Xenia
++  // Edge 1689b263d).
++  auto path = rex::string::utf8_canonicalize_guest_path(
++      util::TranslateAnsiPath(REX_KERNEL_MEMORY(), path_ptr));
++  util::StripDosDevicesPrefix(path);
+   if (!REX_KERNEL_FS()->UnregisterSymbolicLink(path)) {
+     return X_STATUS_UNSUCCESSFUL;
+   }
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+index cb5f8e0a..1dbe4d1c 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+@@ -193,13 +193,18 @@ void RtlCopyUnicodeString_entry(ppc_ptr_t<X_UNICODE_STRING> destination,
+     return;
+   }
+ 
+-  auto length = std::min(destination->maximum_length, source->length);
++  // COGBox patch 132: the lengths are in bytes - twice the length was copied, past the destination's buffer - and the
++  // copy is terminated after its last character when there is room (found by Xenia Edge 38428daa0).
++  const uint16_t length = std::min(destination->maximum_length, source->length);
+   if (length > 0) {
+     auto dst_buf = REX_KERNEL_MEMORY()->TranslateVirtual(destination->pointer);
+     auto src_buf = REX_KERNEL_MEMORY()->TranslateVirtual(source->pointer);
+-    std::memcpy(dst_buf, src_buf, length * 2);
++    std::memcpy(dst_buf, src_buf, length);
+   }
+   destination->length = length;
++  if (length + 2 <= destination->maximum_length) {
++    REX_KERNEL_MEMORY()->TranslateVirtual<uint16_t*>(destination->pointer)[length / 2] = 0;
++  }
+ }
+ 
+ // https://msdn.microsoft.com/en-us/library/ff562969
+@@ -358,7 +363,25 @@ static bool CsLockTryAcquire(X_RTL_CRITICAL_SECTION* cs) {
+   return rex::thread::atomic_cas(-1, 0, reinterpret_cast<int32_t*>(&cs->lock_count));
+ }
+ 
++// COGBox patch 132: a section initialized again - or in memory that held another section - kept the host event
++// stashed in its header, and with it any signal no waiter took (two owners at once). The stashed event, if it is
++// this section's, is let go, and the wait list starts empty as on the console (found by Xenia Edge 2f0520106).
++static void ForgetCriticalSectionEvent(X_RTL_CRITICAL_SECTION* cs, uint32_t cs_ptr) {
++  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
++  if (cs->header.wait_list_flink == kXObjSignature) {
++    const uint32_t handle = cs->header.wait_list_blink;
++    auto stashed = REX_KERNEL_OBJECTS()->LookupObject<XObject>(handle);
++    if (stashed && stashed->guest_object() == cs_ptr) {
++      REX_KERNEL_OBJECTS()->ReleaseHandle(handle);
++    }
++  }
++  const uint32_t empty_list = cs_ptr + uint32_t(offsetof(X_DISPATCH_HEADER, wait_list_flink));
++  cs->header.wait_list_flink = empty_list;
++  cs->header.wait_list_blink = empty_list;
++}
++
+ void xeRtlInitializeCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cs_ptr) {
++  ForgetCriticalSectionEvent(cs, cs_ptr);  // patch 132
+   cs->header.type = 1;      // EventSynchronizationObject (auto reset)
+   cs->header.absolute = 0;  // spin count div 256
+   cs->header.signal_state = 0;
+@@ -381,6 +404,7 @@ X_STATUS xeRtlInitializeCriticalSectionAndSpinCount(X_RTL_CRITICAL_SECTION* cs,
+     spin_count_div_256 = 255;
+   }
+ 
++  ForgetCriticalSectionEvent(cs, cs_ptr);  // patch 132
+   cs->header.type = 1;  // EventSynchronizationObject (auto reset)
+   cs->header.absolute = spin_count_div_256;
+   cs->header.signal_state = 0;
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_threading.cpp b/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
+index a8224965..9b0452cd 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
+@@ -820,20 +820,17 @@ u32 NtSetTimerEx_entry(u32 timer_handle, mapped_u64 due_time_ptr,
+   return result;
+ }
+ 
+-u32 NtCancelTimer_entry(u32 timer_handle, mapped_u32 current_state_ptr) {
+-  X_STATUS result = X_STATUS_SUCCESS;
+-
++// COGBox patch 132: CurrentState is a BOOLEAN - one byte (a 32-bit 0 clobbered the three after it) with the state
++// before the cancel - and an invalid handle leaves it alone (found by Xenia Edge b7a263799).
++u32 NtCancelTimer_entry(u32 timer_handle, mapped_u8 current_state_ptr) {
+   auto timer = REX_KERNEL_OBJECTS()->LookupObject<XTimer>(timer_handle);
+-  if (timer) {
+-    result = timer->Cancel();
+-  } else {
+-    result = X_STATUS_INVALID_HANDLE;
++  if (!timer) {
++    return X_STATUS_INVALID_HANDLE;
+   }
+   if (current_state_ptr) {
+-    *current_state_ptr = 0;
++    *current_state_ptr = timer->PeekSignaled() ? 1 : 0;
+   }
+-
+-  return result;
++  return timer->Cancel();
+ }
+ 
+ uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_t processor_mode,
+@@ -928,6 +925,18 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles
+     objects.push_back(std::move(object));
+   }
+ 
++  // COGBox patch 132: a wait for all (type 0) may not name one object twice, by any handle - the console fails it
++  // (a wait for any may); the host wait failed it its own way (found by Xenia Edge d74048dc8).
++  if (wait_type == 0) {
++    for (size_t i = 0; i < objects.size(); ++i) {
++      for (size_t j = i + 1; j < objects.size(); ++j) {
++        if (objects[i].get() == objects[j].get()) {
++          return X_STATUS_INVALID_PARAMETER_MIX;
++        }
++      }
++    }
++  }
++
+   auto result = XObject::WaitMultiple(count, reinterpret_cast<XObject**>(objects.data()), wait_type,
+                                       6, wait_mode, alertable, timeout_ptr);
+   if (alertable && result == X_STATUS_USER_APC) {
+@@ -1030,7 +1039,11 @@ uint32_t xeKeInsertQueueApc(XAPC* apc, uint32_t arg1, uint32_t arg2, uint32_t pr
+   }
+   auto* mem = rex::system::kernel_state()->memory();
+   auto target_thread = mem->TranslateVirtual<X_KTHREAD*>(thread_guest_pointer);
+-  auto old_irql = xeKeKfAcquireSpinLock(ctx, &target_thread->apc_lock);
++  // COGBox patch 132: a host thread (the dispatch / I/O thread, a timer callback) queues with the TARGET's context
++  // (XThread::EnqueueApc); raising and restoring that thread's IRQL here raced its own IRQL changes and could leave it
++  // at a raised IRQL. A host thread takes the lock without touching the IRQL (found by Xenia Edge 1c45c0164).
++  const bool change_irql = runtime::ThreadState::Get() != nullptr;
++  auto old_irql = xeKeKfAcquireSpinLock(ctx, &target_thread->apc_lock, change_irql);
+   uint32_t result;
+   if (!target_thread->may_queue_apcs || apc->enqueued) {
+     result = 0;
+@@ -1061,7 +1074,7 @@ uint32_t xeKeInsertQueueApc(XAPC* apc, uint32_t arg1, uint32_t arg2, uint32_t pr
+     apc->enqueued = 1;
+     result = 1;
+   }
+-  xeKeKfReleaseSpinLock(ctx, &target_thread->apc_lock, old_irql);
++  xeKeKfReleaseSpinLock(ctx, &target_thread->apc_lock, old_irql, change_irql);
+   return result;
+ }
+ 
+diff --git a/src/system/kernel_state.cpp b/src/system/kernel_state.cpp
+index df3dc439..82e31c91 100644
+--- a/src/system/kernel_state.cpp
++++ b/src/system/kernel_state.cpp
+@@ -13,6 +13,7 @@
+ #include <cstring>
+ #include <filesystem>
+ #include <array>
++#include <atomic>
+ #include <cstdio>
+ #include <ctime>
+ #include <vector>
+@@ -1188,9 +1189,13 @@ void KernelState::CompleteOverlappedEx(uint32_t overlapped_ptr, X_RESULT result,
+   auto ptr = memory()->TranslateVirtual(overlapped_ptr);
+   const bool edge = REXCVAR_GET(cogbox_xam_edge_semantics);  // patch 56
+   const uint32_t context_before = XOverlappedGetContext(ptr);
+-  XOverlappedSetResult(ptr, result);
++  // COGBox patch 132: the result goes last - a title polling it (XHasOverlappedIoCompleted) and then reading the
++  // length could see the result of a deferred request finished on the dispatch thread with the length still stale
++  // (found by Xenia Edge 8c8c550ae).
+   XOverlappedSetExtendedError(ptr, extended_error);
+   XOverlappedSetLength(ptr, length);
++  std::atomic_thread_fence(std::memory_order_release);
++  XOverlappedSetResult(ptr, result);
+   const bool has_routine = XOverlappedGetCompletionRoutine(ptr) != 0;
+   X_HANDLE event_handle = XOverlappedGetEvent(ptr);
+   bool event_set = false;
+@@ -1203,6 +1208,11 @@ void KernelState::CompleteOverlappedEx(uint32_t overlapped_ptr, X_RESULT result,
+     }
+   }
+   const X_HANDLE requester = TakeOverlappedThread(ptr, overlapped_ptr);
++  // COGBox patch 132, with patch 56's switch only: a finished request leaves InternalContext 0, whatever the title
++  // put there (found by Xenia Edge 69f2d6207). Off, the requester's handle stays there as before.
++  if (edge) {
++    XOverlappedSetContext(ptr, 0);
++  }
+   if (REXCVAR_GET(cogbox_save_trace))
+     REXSYS_INFO("cogbox_save_trace: overlapped {:08X} done result {:08X} ext {:08X} len {:#x} event {:08X}{} "
+                 "routine {} internal_context_before {:08X} requester {:08X}",
+diff --git a/src/system/util/object_table.cpp b/src/system/util/object_table.cpp
+index e33b7f0e..85c6a455 100644
+--- a/src/system/util/object_table.cpp
++++ b/src/system/util/object_table.cpp
+@@ -228,9 +228,19 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
+ 
+     REXSYS_NOISY_DEBUG("Removed handle:{:08X} for {}", handle, typeid(*object).name());
+ 
+-    // Remove object name from mapping to prevent naming collision.
++    // COGBox patch 132: the name stays with the object while it has another handle - it moves to that one if it
++    // was on the handle closed - and goes with its last. Closing either of two handles (a duplicate) dropped the
++    // name, so the next open by name missed a live object (found by Xenia Edge e159288f7).
+     if (!object->name().empty()) {
+-      RemoveNameMapping(object->name());
++      std::lock_guard<std::mutex> name_lock(name_mutex_);
++      auto it = name_table_.find(string::string_key_case(object->name()));
++      if (it != name_table_.end() && it->second == handle) {
++        if (!object->handles().empty()) {
++          it->second = object->handles().front();
++        } else {
++          name_table_.erase(it);
++        }
++      }
+     }
+     // Release now that the object has been removed from the table.
+     object->Release();
+diff --git a/src/system/xam/content_manager.cpp b/src/system/xam/content_manager.cpp
+index cbf2802b..f6c3f62c 100644
+--- a/src/system/xam/content_manager.cpp
++++ b/src/system/xam/content_manager.cpp
+@@ -553,7 +553,7 @@ ContentManager::FindOpenPackageByData(const XCONTENT_AGGREGATE_DATA& data) {
+ ContentPackage* ContentManager::DetachPackage(
+     std::unordered_map<string::string_key_case, ContentPackage*,
+                        string::string_key_case::Hash>::iterator it) {
+-  CloseOpenedFilesFromContent(it->first.view());
++  CloseOpenedFilesFromContent(*it->second);  // patch 132
+   ContentPackage* package = it->second;
+   open_packages_.erase(it);
+   return package;
+@@ -573,18 +573,23 @@ std::filesystem::path ContentManager::GetOpenPackagePath(const std::string_view
+   return it->second->package_path();
+ }
+ 
+-void ContentManager::CloseOpenedFilesFromContent(const std::string_view root_name) {
++// COGBox patch 132: the files closed are the ones on the package's own mount. They were picked by the root link's
++// target: when that lookup failed the prefix stayed "" - which every path starts with - and EVERY open file handle of
++// the title was released; a title that repointed or deleted its root link first lost files under the new target
++// (found by Xenia Edge 3e4a82b60). The mount ends in a separator, so package 1 doesn't take \Device\Content\10\.
++void ContentManager::CloseOpenedFilesFromContent(const ContentPackage& package) {
++  const std::string& device_path = package.device_path();
++  if (device_path.empty()) {
++    return;
++  }
+   // TODO(Gliniak): Cleanup this code to care only about handles
+   // related to provided content
+   const std::vector<object_ref<XFile>> all_files_handles =
+       kernel_state_->object_table()->GetObjectsByType<XFile>(XObject::Type::File);
+ 
+-  std::string resolved_path = "";
+-  kernel_state_->file_system()->FindSymbolicLink(std::string(root_name) + ':', resolved_path);
+-
+   for (const object_ref<XFile>& file : all_files_handles) {
+     std::string file_path = file->entry()->absolute_path();
+-    bool is_file_inside_content = rex::string::utf8_starts_with(file_path, resolved_path);
++    bool is_file_inside_content = rex::string::utf8_starts_with(file_path, device_path);
+ 
+     if (is_file_inside_content) {
+       file->ReleaseHandle();
+diff --git a/src/system/xevent.cpp b/src/system/xevent.cpp
+index c24fbd13..66ea707f 100644
+--- a/src/system/xevent.cpp
++++ b/src/system/xevent.cpp
+@@ -73,9 +73,17 @@ void XEvent::Query(uint32_t* out_type, uint32_t* out_state) {
+   }
+ }
+ 
++// COGBox patch 132: KeSetEvent / KeResetEvent / NtSetEvent return the state the event had before (was always 1; found
++// by Xenia Edge b2ce3a184). The host event is the state here, so it is polled; a poll takes an auto-reset event's
++// signal, and the Set or Reset right after it decides the state anyway.
++static int32_t PreviousSignalState(rex::thread::Event* event) {
++  return rex::thread::Wait(event, false, std::chrono::milliseconds(0)) == rex::thread::WaitResult::kSuccess ? 1 : 0;
++}
++
+ int32_t XEvent::Set(uint32_t priority_increment, bool wait) {
++  const int32_t previous = PreviousSignalState(event_.get());
+   event_->Set();
+-  return 1;
++  return previous;
+ }
+ 
+ int32_t XEvent::Pulse(uint32_t priority_increment, bool wait) {
+@@ -84,8 +92,9 @@ int32_t XEvent::Pulse(uint32_t priority_increment, bool wait) {
+ }
+ 
+ int32_t XEvent::Reset() {
++  const int32_t previous = PreviousSignalState(event_.get());  // patch 132
+   event_->Reset();
+-  return 1;
++  return previous;
+ }
+ 
+ void XEvent::Clear() {
+diff --git a/src/system/xfile.cpp b/src/system/xfile.cpp
+index 4179e8b2..e689e0b7 100644
+--- a/src/system/xfile.cpp
++++ b/src/system/xfile.cpp
+@@ -23,14 +23,17 @@
+ 
+ namespace rex::system {
+ 
++// COGBox patch 132: the handle's wait state is a notification (manual-reset) event as on NT, so every wait after a
++// completion returns; auto-reset let the first wait take it and a second wait on the same handle hung (found by Xenia
++// Edge 8a027ef4f). Requests complete inline here, so no request has to clear it first.
+ XFile::XFile(KernelState* kernel_state, rex::filesystem::File* file, bool synchronous)
+     : XObject(kernel_state, kObjectType), file_(file), is_synchronous_(synchronous) {
+-  async_event_ = rex::thread::Event::CreateAutoResetEvent(false);
++  async_event_ = rex::thread::Event::CreateManualResetEvent(false);
+   assert_not_null(async_event_);
+ }
+ 
+ XFile::XFile() : XObject(kObjectType) {
+-  async_event_ = rex::thread::Event::CreateAutoResetEvent(false);
++  async_event_ = rex::thread::Event::CreateManualResetEvent(false);  // patch 132
+   assert_not_null(async_event_);
+ }
+ 
+@@ -90,7 +93,7 @@ X_STATUS XFile::QueryDirectory(X_FILE_DIRECTORY_INFORMATION* out_info, size_t le
+   out_info->next_entry_offset = 0;
+   out_info->file_index = static_cast<uint32_t>(find_index_);
+   out_info->creation_time = entry->create_timestamp();
+-  out_info->last_access_time = entry->access_timestamp();
++  out_info->last_access_time = entry->write_timestamp();  // COGBox patch 132: FATX lists it so (Xenia Edge 657546ab0)
+   out_info->last_write_time = entry->write_timestamp();
+   out_info->change_time = entry->write_timestamp();
+   out_info->end_of_file = entry->size();
+@@ -170,10 +173,9 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
+                   buffer_length, true, true);
+             }
+ 
+-            if (byte_offset) {
+-              position_ = byte_offset;
+-            }
+-            position_ += bytes_read;
++            // COGBox patch 132: the file pointer ends after what was read - a read at offset 0 kept the old
++            // pointer and added the count (found by Xenia Edge 6f3029303).
++            position_ = byte_offset + bytes_read;
+           }
+         }
+       }
+@@ -223,12 +225,10 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, ui
+     }
+ 
+     uint32_t bytes_read = 0;
+-    result = ReadInternal(
+-        read_buffer, read_length,
+-        byte_offset
+-            ? ((byte_offset != -1 && byte_offset != -2) ? byte_offset + read_total : byte_offset)
+-            : -1,
+-        &bytes_read, apc_context, false);
++    // patch 132: only -1 is the file pointer; 0 is the start of the file (found by Xenia Edge 6f3029303).
++    result = ReadInternal(read_buffer, read_length,
++                          byte_offset != uint64_t(-1) ? byte_offset + read_total : byte_offset,
++                          &bytes_read, apc_context, false);
+ 
+     if (result != X_STATUS_SUCCESS) {
+       break;
+@@ -260,14 +260,20 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length, uin
+   if (byte_offset == uint64_t(-1)) {
+     // Write from current position.
+     byte_offset = position_;
++  } else if (byte_offset == kAppendOffset) {
++    // COGBox patch 132: append at the size on disk (the entry caches it) (found by Xenia Edge cb81e3530).
++    entry()->update();
++    byte_offset = entry()->size();
+   }
+ 
+   size_t bytes_written = 0;
+   X_STATUS result = file_->WriteSync(
+       std::span<const uint8_t>(memory()->TranslateVirtual(buffer_guest_address), buffer_length),
+       size_t(byte_offset), &bytes_written);
+-  if (XSUCCEEDED(result)) {
+-    position_ += bytes_written;
++  // patch 132: the file pointer ends after what was written (a write at an offset added the count to the old pointer);
++  // an empty write leaves it (found by Xenia Edge cb81e3530).
++  if (XSUCCEEDED(result) && buffer_length) {
++    position_ = byte_offset + bytes_written;
+   }
+ 
+   XIOCompletion::IONotification notify;
+@@ -363,6 +369,12 @@ object_ref<XFile> XFile::Restore(KernelState* kernel_state, stream::ByteStream*
+ }
+ 
+ void XFile::NotifyIOCompletionPorts(XIOCompletion::IONotification& notification) {
++  // COGBox patch 132: a request without an APC context posts no packet, as NT's - that is how an overlapped whose
++  // event has the low bit set asks for none; a request reporting through its event or APC alone queued one anyway
++  // (found by Xenia Edge a4858cee1).
++  if (!notification.apc_context) {
++    return;
++  }
+   std::lock_guard<std::mutex> lock(completion_port_lock_);
+ 
+   for (auto port : completion_ports_) {
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+index 7f7f4b5f..75ab5ba6 100644
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -355,10 +355,12 @@ static const struct {
+         0x0000000080000000ull,
+     },
+     //  (256mb) - xex 4k pages
++    // COGBox patch 132: its own backing - it shared the 0x80000000 range's, so a module in one heap overwrote one in
++    // the other (found by Xenia Edge 4c6f8927d). Backing 0x90000000-0x9FFFFFFF was unused.
+     {
+         0x90000000,
+         0x9FFFFFFF,
+-        0x0000000080000000ull,
++        0x0000000090000000ull,
+     },
+     //  (512mb) - physical 64k pages
+     {
+diff --git a/src/system/xnotifylistener.cpp b/src/system/xnotifylistener.cpp
+index eae10141..64497d9e 100644
+--- a/src/system/xnotifylistener.cpp
++++ b/src/system/xnotifylistener.cpp
+@@ -17,6 +17,20 @@
+ 
+ namespace rex::system {
+ 
++// COGBox patch 132: a listener as the console keeps one (found by Xenia Edge a573178da, from console runs). It holds
++// one entry per notification (area + number; the version does not count), and a repeat only replaces the data. Reads
++// go in area / number order, not arrival order. The wait state is auto-reset - a wait that sees it takes it - and a
++// read that leaves its area empty clears it. Was: every repeat queued, arrival order, manual reset (a wait +
++// XNotifyGetNext(id) loop spun while other notifications were pending).
++static uint32_t NotificationOrder(XNotificationID id) {
++  const XNotificationKey key(id);
++  return (uint32_t(key.mask_index) << 16) | key.local_id;
++}
++
++static uint32_t NotificationArea(XNotificationID id) {
++  return XNotificationKey(id).mask_index;
++}
++
+ XNotifyListener::XNotifyListener(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
+ 
+ XNotifyListener::~XNotifyListener() {}
+@@ -24,7 +38,7 @@ XNotifyListener::~XNotifyListener() {}
+ void XNotifyListener::Initialize(uint64_t mask, uint32_t max_version) {
+   assert_false(wait_handle_);
+ 
+-  wait_handle_ = rex::thread::Event::CreateManualResetEvent(false);
++  wait_handle_ = rex::thread::Event::CreateAutoResetEvent(false);  // patch 132
+   assert_not_null(wait_handle_);
+   mask_ = mask;
+   max_version_ = max_version;
+@@ -43,10 +57,36 @@ void XNotifyListener::EnqueueNotification(XNotificationID id, uint32_t data) {
+     return;
+   }
+   auto global_lock = global_critical_region_.Acquire();
+-  notifications_.push_back(std::pair<XNotificationID, uint32_t>(id, data));
++  StoreNotification(id, data);
+   wait_handle_->Set();
+ }
+ 
++// patch 132: kept sorted by NotificationOrder; a repeat overwrites the pending one.
++void XNotifyListener::StoreNotification(XNotificationID id, uint32_t data) {
++  const uint32_t order = NotificationOrder(id);
++  auto it = notifications_.begin();
++  while (it != notifications_.end() && NotificationOrder(it->first) < order) {
++    ++it;
++  }
++  if (it != notifications_.end() && NotificationOrder(it->first) == order) {
++    *it = {id, data};
++  } else {
++    notifications_.insert(it, {id, data});
++  }
++}
++
++// patch 132: removes one; the wait state clears when its area has none left.
++void XNotifyListener::TakeNotification(std::vector<std::pair<XNotificationID, uint32_t>>::iterator it) {
++  const uint32_t area = NotificationArea(it->first);
++  notifications_.erase(it);
++  for (const auto& pending : notifications_) {
++    if (NotificationArea(pending.first) == area) {
++      return;
++    }
++  }
++  wait_handle_->Reset();
++}
++
+ bool XNotifyListener::DequeueNotification(XNotificationID* out_id, uint32_t* out_data) {
+   auto global_lock = global_critical_region_.Acquire();
+   bool dequeued = false;
+@@ -55,10 +95,7 @@ bool XNotifyListener::DequeueNotification(XNotificationID* out_id, uint32_t* out
+     auto it = notifications_.begin();
+     *out_id = it->first;
+     *out_data = it->second;
+-    notifications_.erase(it);
+-    if (!notifications_.size()) {
+-      wait_handle_->Reset();
+-    }
++    TakeNotification(it);  // patch 132
+   }
+   return dequeued;
+ }
+@@ -70,15 +107,12 @@ bool XNotifyListener::DequeueNotification(XNotificationID id, uint32_t* out_data
+   }
+   bool dequeued = false;
+   for (auto it = notifications_.begin(); it != notifications_.end(); ++it) {
+-    if (it->first != id) {
++    if (NotificationOrder(it->first) != NotificationOrder(id)) {  // patch 132: any version of it
+       continue;
+     }
+     dequeued = true;
+     *out_data = it->second;
+-    notifications_.erase(it);
+-    if (!notifications_.size()) {
+-      wait_handle_->Reset();
+-    }
++    TakeNotification(it);  // patch 132
+     break;
+   }
+   return dequeued;
+@@ -114,7 +148,7 @@ object_ref<XNotifyListener> XNotifyListener::Restore(KernelState* kernel_state,
+     std::pair<XNotificationID, uint32_t> pair;
+     pair.first = stream->Read<uint32_t>();
+     pair.second = stream->Read<uint32_t>();
+-    notify->notifications_.push_back(pair);
++    notify->StoreNotification(pair.first, pair.second);  // patch 132
+   }
+ 
+   return object_ref<XNotifyListener>(notify);
+diff --git a/src/system/xthread.cpp b/src/system/xthread.cpp
+index 31dc35f8..592889a1 100644
+--- a/src/system/xthread.cpp
++++ b/src/system/xthread.cpp
+@@ -365,7 +365,9 @@ X_STATUS XThread::Create() {
+   uint32_t tls_slots = kDefaultTlsSlotCount;
+   uint32_t tls_extended_size = 0;
+   if (tls_header && tls_header->slot_count) {
+-    tls_slots = tls_header->slot_count;
++    // COGBox patch 132: padded to a multiple of 4 like the process's slot bitmap (SetProcessTLSVars), so every slot
++    // KeTlsAlloc hands out has storage - the last ones were past the block (found by Xenia Edge 38428daa0).
++    tls_slots = (static_cast<uint32_t>(tls_header->slot_count) + 3) & ~3u;
+     tls_extended_size = tls_header->data_size;
+   }
+ 
+diff --git a/src/system/xtimer.cpp b/src/system/xtimer.cpp
+index eabf0aeb..495a88b4 100644
+--- a/src/system/xtimer.cpp
++++ b/src/system/xtimer.cpp
+@@ -26,6 +26,7 @@ void XTimer::Initialize(uint32_t timer_type) {
+   switch (timer_type) {
+     case 0:  // NotificationTimer
+       timer_ = rex::thread::Timer::CreateManualResetTimer();
++      manual_reset_ = true;  // patch 132
+       break;
+     case 1:  // SynchronizationTimer
+       timer_ = rex::thread::Timer::CreateSynchronizationTimer();
+@@ -56,6 +57,13 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
+   } else {
+     due_tp = std::chrono::clock_cast<WinSystemClock>(XSystemClock::from_file_time(due_time));
+   }
++  // COGBox patch 132: an absolute due time that has passed (0, the 1601 epoch, means "now") fires at once. Cast
++  // across the clocks it came out as a negative FILETIME - which SetWaitableTimer takes as a relative wait - or
++  // overflowed the host clock, so the timer fired late or never (found by Xenia Edge 3cd22b4f4 / e88555c35).
++  const auto host_now = WinSystemClock::now();
++  if (due_tp < host_now) {
++    due_tp = host_now;
++  }
+ 
+   // Stash routine for callback.
+   callback_thread_ = XThread::GetCurrentThread();
+@@ -65,15 +73,20 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
+   // This callback will only be issued when the timer is fired.
+   std::function<void()> callback = nullptr;
+   if (callback_routine_) {
+-    callback = [this]() {
++    // COGBox patch 132: the expiry takes this arming's thread / routine / argument by value - reading the members, an
++    // expiry racing a SetTimer that re-armed the timer mixed the two (found by Xenia Edge 86327a3e7).
++    XThread* const apc_thread = callback_thread_;
++    const uint32_t apc_routine = callback_routine_;
++    const uint32_t apc_arg = callback_routine_arg_;
++    callback = [apc_thread, apc_routine, apc_arg]() {
+       // Queue APC to call back routine with (arg, low, high).
+       // It'll be executed on the thread that requested the timer.
+       uint64_t time = rex::chrono::Clock::QueryGuestSystemTime();
+       uint32_t time_low = static_cast<uint32_t>(time);
+       uint32_t time_high = static_cast<uint32_t>(time >> 32);
+-      REXSYS_DEBUG("XTimer enqueuing timer callback to {:08X}({:08X}, {:08X}, {:08X})",
+-                   callback_routine_, callback_routine_arg_, time_low, time_high);
+-      callback_thread_->EnqueueApc(callback_routine_, callback_routine_arg_, time_low, time_high);
++      REXSYS_DEBUG("XTimer enqueuing timer callback to {:08X}({:08X}, {:08X}, {:08X})", apc_routine, apc_arg,
++                   time_low, time_high);
++      apc_thread->EnqueueApc(apc_routine, apc_arg, time_low, time_high);
+     };
+   }
+ 
+@@ -92,4 +105,9 @@ X_STATUS XTimer::Cancel() {
+   return timer_->Cancel() ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
+ }
+ 
++bool XTimer::PeekSignaled() {
++  return manual_reset_ && rex::thread::Wait(timer_.get(), false, std::chrono::milliseconds(0)) ==
++                              rex::thread::WaitResult::kSuccess;
++}
++
+ }  // namespace rex::system
