@@ -163,13 +163,16 @@ struct Props {
     pauser = obj::PropertyOffset(worldInfo, "Pauser");
     cinematic = obj::PropertyOffset(playerController, "bCinematicMode");
     cinematicMask = obj::BoolMask(playerController, "bCinematicMode");
+    if (cinematicMask & (cinematicMask - 1)) { REXLOG_WARN("adaptive triggers: {} mask 0x{:X} is not one bit - layout? ignored", "cinematicMask", cinematicMask); cinematicMask = 0; }   // review r19 (Judgment's check, all four games)
     if (warPawn) {   // (Gears 1's PropertyOffset / BoolMask are not given class 0)
       sawing = obj::PropertyOffset(warPawn, "bChainsawing");
       sawingMask = obj::BoolMask(warPawn, "bChainsawing");
+      if (sawingMask & (sawingMask - 1)) { REXLOG_WARN("adaptive triggers: {} mask 0x{:X} is not one bit - layout? ignored", "sawingMask", sawingMask); sawingMask = 0; }   // review r19 (Judgment's check, all four games)
     }
     if (lancer) {
       sawRunning = obj::PropertyOffset(lancer, "bChainSawRunning");
       sawRunningMask = obj::BoolMask(lancer, "bChainSawRunning");
+      if (sawRunningMask & (sawRunningMask - 1)) { REXLOG_WARN("adaptive triggers: {} mask 0x{:X} is not one bit - layout? ignored", "sawRunningMask", sawRunningMask); sawRunningMask = 0; }   // review r19 (Judgment's check, all four games)
     }
     REXLOG_INFO("adaptive triggers: GamePlayers +0x{:X}, Actor +0x{:X}, ControllerId +0x{:X}, Pawn +0x{:X}, Weapon +0x{:X}, "
                 "Health +0x{:X}, Pauser +0x{:X}, bCinematicMode +0x{:X}/{:08X}, bChainsawing +0x{:X}/{:08X}, "
