@@ -588,6 +588,72 @@ struct XeVsOut {
 };
 )";
 
+// 0.7.1: vertex-shader rounding toward zero (HlslOptions::vs_round_toward_zero), added only to a shader that uses it.
+// The same operations in the same order as dxbc_gen.cpp's StepTowardZero / AddTowardZero / MulTowardZeroV /
+// MulTowardZero, each `precise`, so the DXIL twin of a DXBC vertex shader gets the same position bits (review S7).
+constexpr const char* kPreludeRtz = R"(
+// s + e is the exact value: s was rounded away from zero when e is non-zero with the other sign - one step back.
+float4 xe_rtz_step(float4 s, float4 e) {
+  bool4 away = and(and(asint(asuint(e) ^ asuint(s)) < 0, or(e < 0.0, 0.0 < e)), !(s == 0.0));
+  return asfloat(select(away, asuint(s) - 1u, asuint(s)));
+}
+float4 xe_add_rtz(float4 x, float4 y) {  // Knuth's two-sum
+  precise float4 s = x + y;
+  precise float4 b = s - x;
+  precise float4 e0 = s - b;
+  precise float4 e1 = x - e0;
+  precise float4 b1 = y - b;
+  precise float4 e = e1 + b1;
+  return xe_rtz_step(s, e);
+}
+float xe_add_rtz1(float x, float y) { return xe_add_rtz(x.xxxx, y.xxxx).x; }
+// The exact error of the product p = x * y: Veltkamp split (4097) and Dekker's sum.
+float4 xe_mul_err(float4 x, float4 y, float4 p) {
+  precise float4 xs = x * 4097.0;
+  precise float4 xd = xs - x;
+  precise float4 xh = xs - xd;
+  precise float4 xl = x - xh;
+  precise float4 ys = y * 4097.0;
+  precise float4 yd = ys - y;
+  precise float4 yh = ys - yd;
+  precise float4 yl = y - yh;
+  precise float4 r0 = xh * yh;
+  precise float4 r1 = r0 - p;
+  precise float4 q0 = xh * yl;
+  precise float4 r2 = r1 + q0;
+  precise float4 q1 = xl * yh;
+  precise float4 r3 = r2 + q1;
+  precise float4 q2 = xl * yl;
+  precise float4 r4 = r3 + q2;
+  return r4;
+}
+float4 xe_mul_rtz(float4 x, float4 y) { float4 p = xe_mul(x, y); return xe_rtz_step(p, xe_mul_err(x, y, p)); }
+// Scalar products: patch 0087's form (the error times the product is negative: one step back).
+float xe_mul_rtz1(float x, float y) {
+  float p = xe_mul1(x, y);
+  precise float r = xe_mul_err(x.xxxx, y.xxxx, p.xxxx).x;
+  precise float c = r * p;
+  return c < 0.0 ? asfloat(asuint(p) - 1u) : p;
+}
+// Dot products: each product and each running sum toward zero (the first product taken as it is).
+float xe_dp4_rtz(float4 a, float4 b) {
+  float4 m = xe_mul_rtz(a, b);
+  float r = xe_add_rtz1(m.x, m.y);
+  r = xe_add_rtz1(r, m.z);
+  return xe_add_rtz1(r, m.w);
+}
+float xe_dp3_rtz(float4 a, float4 b) {
+  float4 m = xe_mul_rtz(a, b);
+  float r = xe_add_rtz1(m.x, m.y);
+  return xe_add_rtz1(r, m.z);
+}
+float xe_dp2add_rtz(float4 a, float4 b, float4 c) {
+  float4 m = xe_mul_rtz(a, b);
+  float r = xe_add_rtz1(m.x, m.y);
+  return xe_add_rtz1(r, c.x);
+}
+)";
+
 constexpr const char* kPreludePixel = R"(
 struct XePsIn {
   float4 interp[16] : TEXCOORD0;
@@ -637,6 +703,17 @@ struct Gen {
   mutable uint32_t float_constants = 0;  // 1 + highest constant read; 256 once any read is relative
   mutable uint64_t constants_read[4] = {};  // bit per absolute constant index read (compaction, HlslOptions)
   mutable bool constants_relative = false;  // any a0/aL-relative constant read
+  // 0.7.1: software rounding toward zero on the marked vertex-shader results, as dxbc_gen.cpp (the hardware form,
+  // vs_round_toward_zero_hw, is the DXBC -> SPIR-V path's only: DXC's SPIR-V has no rounding mode, so this path keeps
+  // the software form). rtz_ = the current slot's marks (bits 0-3 vector components, bit 4 scalar).
+  const RoundingMarks* rtz_marks = nullptr;
+  uint8_t rtz_ = 0;
+  bool used_rtz = false;
+  uint8_t SlotRtz(uint32_t address) const {
+    if (!p.is_vertex_shader || !(opt.vs_round_toward_zero || opt.vs_round_toward_zero_everywhere)) return 0;
+    if (opt.vs_round_toward_zero_everywhere) return 0x1Fu;
+    return rtz_marks ? rtz_marks->At(address) : 0;
+  }
 
   void Line(const std::string& s) {
     body.append(size_t(indent) * 2, ' ');
@@ -833,7 +910,31 @@ struct Gen {
           break;
       }
       (void)replicate;
+      // 0.7.1: the marked components rounded toward zero (dot products: all of them).
+      std::string rtz_e;
+      switch (a.vector_opcode) {
+        case AluVectorOpcode::kAdd: rtz_e = "xe_add_rtz(s0, s1)"; break;
+        case AluVectorOpcode::kMul: rtz_e = "xe_mul_rtz(s0, s1)"; break;
+        case AluVectorOpcode::kMad: rtz_e = "xe_add_rtz(xe_mul_rtz(s0, s1), s2)"; break;
+        case AluVectorOpcode::kDp4: rtz_e = "xe_dp4_rtz(s0, s1).xxxx"; break;
+        case AluVectorOpcode::kDp3: rtz_e = "xe_dp3_rtz(s0, s1).xxxx"; break;
+        case AluVectorOpcode::kDp2Add: rtz_e = "xe_dp2add_rtz(s0, s1, s2).xxxx"; break;
+        default: break;
+      }
+      const bool dot = a.vector_opcode == AluVectorOpcode::kDp4 || a.vector_opcode == AluVectorOpcode::kDp3 ||
+                       a.vector_opcode == AluVectorOpcode::kDp2Add;
+      const uint32_t rtz_mask = rtz_e.empty() ? 0u : dot ? ((rtz_ & 0xFu) ? 0xFu : 0u) : (rtz_ & 0xFu);
+      if (rtz_mask == 0xFu) {
+        e = rtz_e;
+        used_rtz = true;
+      }
       Line("float4 vr = " + e + ";");
+      if (rtz_mask && rtz_mask != 0xFu) {
+        std::string m;
+        for (uint32_t i = 0; i < 4; ++i) if (rtz_mask & (1u << i)) m += kComp[i];
+        Line(std::format("vr.{} = {}.{};", m, rtz_e, m));
+        used_rtz = true;
+      }
       if (a.vector_result.clamp) {
         if(opt.native_hdr_filter && a.vector_result.write_mask==7)
           Line("vr = max(vr, 0.0); // preserve HDR RGB; alpha is unchanged");
@@ -901,6 +1002,22 @@ struct Gen {
           Simplify("unknown_scalar_opcode", std::format("scalar opcode {} emitted as 0", uint32_t(a.scalar_opcode)));
           e = "0.0";
           break;
+      }
+      if (rtz_ & kRoundScalar) {  // 0.7.1
+        std::string r;
+        switch (a.scalar_opcode) {
+          case AluScalarOpcode::kAdds: case AluScalarOpcode::kAddsc0: case AluScalarOpcode::kAddsc1: r = "xe_add_rtz1(sa, sb)"; break;
+          case AluScalarOpcode::kAddsPrev: r = "xe_add_rtz1(sa, ps)"; break;
+          case AluScalarOpcode::kMuls: case AluScalarOpcode::kMulsc0: case AluScalarOpcode::kMulsc1: r = "xe_mul_rtz1(sa, sb)"; break;
+          case AluScalarOpcode::kMulsPrev: r = "xe_mul_rtz1(sa, ps)"; break;
+          case AluScalarOpcode::kSubs: case AluScalarOpcode::kSubsc0: case AluScalarOpcode::kSubsc1: r = "xe_add_rtz1(sa, -sb)"; break;
+          case AluScalarOpcode::kSubsPrev: r = "xe_add_rtz1(sa, -ps)"; break;
+          default: break;
+        }
+        if (!r.empty()) {
+          e = r;
+          used_rtz = true;
+        }
       }
       if (sets_ps) Line("ps = " + e + ";");
       if (a.scalar_opcode >= AluScalarOpcode::kKillsEq && a.scalar_opcode <= AluScalarOpcode::kKillsOne) EmitKill("ps != 0.0");
@@ -1205,7 +1322,11 @@ struct Gen {
   void EmitExecBody(const ControlFlow& cf) {
     for (const Instruction& ins : cf.instructions) {
       switch (ins.kind) {
-        case Instruction::Kind::kAlu: EmitAlu(ins.alu); break;
+        case Instruction::Kind::kAlu:
+          rtz_ = SlotRtz(ins.address);  // 0.7.1
+          EmitAlu(ins.alu);
+          rtz_ = 0;
+          break;
         case Instruction::Kind::kVertexFetch: EmitVertexFetch(ins.vfetch); break;
         case Instruction::Kind::kTextureFetch: EmitTextureFetch(ins.tfetch); break;
       }
@@ -1352,6 +1473,11 @@ std::string CommonPrelude(bool is_vertex_shader) {
 Translation TranslateToHlsl(const Program& program, const HlslOptions& options) {
   Translation out;
   Gen g(program, options, out);
+  RoundingMarks rtz_marks;  // 0.7.1 (as dxbc_gen.cpp TranslateToDxbc)
+  if (program.is_vertex_shader && options.vs_round_toward_zero && !options.vs_round_toward_zero_everywhere) {
+    rtz_marks = MarkRoundingSensitive(program);
+    g.rtz_marks = &rtz_marks;
+  }
   bool needs_pc = false;
   for (const ControlFlow& cf : program.control_flow) {
     if (cf.opcode == CfOpcode::kLoopStart || cf.opcode == CfOpcode::kLoopEnd || cf.opcode == CfOpcode::kCondCall ||
@@ -1437,6 +1563,7 @@ Translation TranslateToHlsl(const Program& program, const HlslOptions& options) 
     s += CommonPrelude(program.is_vertex_shader); // retain existing SDR shader-cache keys
   }
   if (g.memexport) s += kPreludeMemexport;
+  if (g.used_rtz) s += kPreludeRtz;  // 0.7.1: only where used (every other shader's text, and cache key, unchanged)
   out.memexport = g.memexport;
   out.memexport_stream_constants.assign(g.stream_constants.begin(), g.stream_constants.end());
   // Resources this shader uses (binding contract in notes/39).

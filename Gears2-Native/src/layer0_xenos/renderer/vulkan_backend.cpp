@@ -384,6 +384,7 @@ class VulkanBackend final : public Backend {
     return std::format("Vulkan {}.{} on {} ({})", VK_API_VERSION_MAJOR(device_api_), VK_API_VERSION_MINOR(device_api_),
                        device_name_, driver_name_);
   }
+  bool SupportsRoundTowardZero() const override { return rtz_float32_; }  // 0.7.1
   bool SupportsMixedAttachmentSizes() const override { return true;
   }
   ShaderIL GetShaderIL() const override { return ShaderIL::kSpirv; }
@@ -3584,6 +3585,10 @@ class VulkanBackend final : public Backend {
     driver_name_ = p12.driverName[0] ? std::string(p12.driverName) + " " + p12.driverInfo : std::string("unknown");
     device_api_ = p2.properties.apiVersion;
     limits_ = p2.properties.limits;
+    // 0.7.1: float controls (core in Vulkan 1.2, nothing to enable): 32-bit round toward zero, settable on its own
+    // (with INDEPENDENCE_NONE every width would have to use the same rounding mode - not asked; software form there).
+    rtz_float32_ = p12.shaderRoundingModeRTZFloat32 == VK_TRUE &&
+                   p12.roundingModeIndependence != VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE;
     vk_.vkGetPhysicalDeviceMemoryProperties(physical_, &memory_);
     for (uint32_t i = 0; i < memory_.memoryHeapCount; ++i)
       if (memory_.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
@@ -4784,6 +4789,7 @@ class VulkanBackend final : public Backend {
   std::string device_name_, driver_name_;
   uint32_t device_api_ = 0;
   uint64_t device_local_mb_ = 0;
+  bool rtz_float32_ = false;  // 0.7.1: SupportsRoundTowardZero
   bool d24s8_ = true;
   bool depth_bias_unorm_ = false, depth_bias_exact_ = false;  // 22 Nov: VK_EXT_depth_bias_control on (no D24S8 only)
 #ifdef VK_EXT_depth_bias_control

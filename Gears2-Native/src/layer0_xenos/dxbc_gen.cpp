@@ -453,7 +453,27 @@ struct Gen {
     a.OpAdd(R(r, mask), S(r), S(q));
     StepTowardZero(d, r, mask);
   }
-  bool Rtz() const { return opt.vs_round_toward_zero && p.is_vertex_shader; }
+  // 0.7.1 (the two tiers of Xenia Edge 043a7cb40 / 0558d6242, our own code): software rounding toward zero only where
+  // the DXBC itself must do it (D3D12, or a Vulkan device without the SPIR-V RoundingModeRTZ execution mode - with it,
+  // vs_round_toward_zero_hw, the SPIR-V made from this DXBC rounds every operation in hardware and the DXBC has none),
+  // and only on the results ucode::MarkRoundingSensitive marked: those that can reach the position's Z / W, a0, a vertex
+  // fetch index, a memory export or a floor / trunc / frc. vs_round_toward_zero_everywhere = every add / mul / mad /
+  // dot as 0.7.0 did (measurement). rtz_ holds the current slot's marks (bits 0-3 vector result components, bit 4 the
+  // scalar result); EmitExecBody sets it per instruction.
+  bool RtzSoftware() const {
+    return p.is_vertex_shader && (opt.vs_round_toward_zero || opt.vs_round_toward_zero_everywhere) &&
+           !opt.vs_round_toward_zero_hw;
+  }
+  const ucode::RoundingMarks* rtz_marks = nullptr;  // set by TranslateToDxbc (null: none marked)
+  uint8_t rtz_ = 0;
+  uint8_t SlotRtz(uint32_t address) const {
+    if (!RtzSoftware()) return 0;
+    if (opt.vs_round_toward_zero_everywhere) return 0x1Fu;
+    return rtz_marks ? rtz_marks->At(address) : 0;
+  }
+  uint32_t RtzMask(uint32_t m) const { return rtz_ & m & 0xFu; }  // vector result components to round toward zero
+  bool RtzAny() const { return (rtz_ & 0xFu) != 0; }               // a dot product: all of it
+  bool RtzScalar() const { return (rtz_ & ucode::kRoundScalar) != 0; }
   // xe_sat / xe_sat4.
   void Sat(uint32_t d, const Src& v, uint32_t mask) {
     if (opt.dxbc_canary_minmax) {  // patch 0059: DXBC saturate (NaN -> 0), as Canary
@@ -790,7 +810,7 @@ struct Gen {
     Scope sc(*this);
     const uint32_t m = Push();
     Mul(m, x, y, (1u << n) - 1);
-    if (Rtz()) {  // 0.7.0: each product and each running sum toward zero
+    if (RtzAny()) {  // 0.7.0: each product and each running sum toward zero
       MulTowardZeroV(m, x, y, (1u << n) - 1);
       const uint32_t acc = Push();
       a.OpMov(R(acc, kX), S1(m, 0));
@@ -1048,14 +1068,18 @@ struct Gen {
     Scope sc(*this);
     const uint32_t t = Push(), u = Push();
     switch (al.vector_opcode) {
-      case AluVectorOpcode::kAdd:
-        if (Rtz()) AddTowardZero(vr, v0, v1, m);
-        else a.OpAdd(R(vr, m), v0, v1);
+      case AluVectorOpcode::kAdd: {
+        const uint32_t z = RtzMask(m);  // 0.7.1: only the marked components
+        if (z != m) a.OpAdd(R(vr, m & ~z), v0, v1);
+        if (z) AddTowardZero(vr, v0, v1, z);
         break;
-      case AluVectorOpcode::kMul:
+      }
+      case AluVectorOpcode::kMul: {
+        const uint32_t z = RtzMask(m);
         Mul(vr, v0, v1, m);
-        if (Rtz()) MulTowardZeroV(vr, v0, v1, m);
+        if (z) MulTowardZeroV(vr, v0, v1, z);
         break;
+      }
       case AluVectorOpcode::kMax: MaxMin(vr, v0, v1, m, true); break;
       case AluVectorOpcode::kMin: MaxMin(vr, v0, v1, m, false); break;
       case AluVectorOpcode::kSeq:
@@ -1080,15 +1104,16 @@ struct Gen {
         break;
       case AluVectorOpcode::kTrunc: a.OpRoundZ(R(vr, m), v0); break;
       case AluVectorOpcode::kFloor: a.OpRoundNI(R(vr, m), v0); break;
-      case AluVectorOpcode::kMad:
+      case AluVectorOpcode::kMad: {
+        const uint32_t z = RtzMask(m);
         Mul(t, v0, v1, m);
-        if (Rtz()) {  // not fused: the product rounded, then the sum
-          MulTowardZeroV(t, v0, v1, m);
-          AddTowardZero(vr, S(t), v2, m);
-          break;
+        if (z) {  // not fused: the product rounded, then the sum
+          MulTowardZeroV(t, v0, v1, z);
+          AddTowardZero(vr, S(t), v2, z);
         }
-        a.OpAdd(R(vr, m), S(t), v2);
+        if (z != m) a.OpAdd(R(vr, m & ~z), S(t), v2);
         break;
+      }
       case AluVectorOpcode::kCndEq:
         a.OpEq(R(t, m), v0, LF(0.0f));
         a.OpMovC(R(vr, m), S(t), v1, v2);
@@ -1188,21 +1213,21 @@ struct Gen {
     bool sets_ps = true;
     switch (al.scalar_opcode) {
       case AluScalarOpcode::kAdds: case AluScalarOpcode::kAddsc0: case AluScalarOpcode::kAddsc1:
-        if (Rtz()) AddTowardZero(e, sa, sb, kX);
+        if (RtzScalar()) AddTowardZero(e, sa, sb, kX);
         else a.OpAdd(R(e, kX), sa, sb);
         break;
       case AluScalarOpcode::kAddsPrev:
-        if (Rtz()) AddTowardZero(e, sa, ps, kX);
+        if (RtzScalar()) AddTowardZero(e, sa, ps, kX);
         else a.OpAdd(R(e, kX), sa, ps);
         break;
       case AluScalarOpcode::kMuls: case AluScalarOpcode::kMulsc0: case AluScalarOpcode::kMulsc1:
         Mul(e, sa, sb, kX);
-        if (Rtz()) MulTowardZero(e, sa, sb);
+        if (RtzScalar()) MulTowardZero(e, sa, sb);
         else if (opt.mulsc_round_toward_zero && al.scalar_opcode != AluScalarOpcode::kMuls) MulTowardZero(e, sa, sb);
         break;
       case AluScalarOpcode::kMulsPrev:
         Mul(e, sa, ps, kX);
-        if (Rtz()) MulTowardZero(e, sa, ps);
+        if (RtzScalar()) MulTowardZero(e, sa, ps);
         break;
       case AluScalarOpcode::kMulsPrev2: {
         // xe_muls_prev2: -FLT_MAX when ps == -FLT_MAX, ps or b is Inf / NaN, or !(b > 0); else xe_mul1(a, ps).
@@ -1283,11 +1308,11 @@ struct Gen {
         MaxMin(e, sa, sb, kX, true);
         break;
       case AluScalarOpcode::kSubs: case AluScalarOpcode::kSubsc0: case AluScalarOpcode::kSubsc1:
-        if (Rtz()) AddTowardZero(e, sa, -sb, kX);
+        if (RtzScalar()) AddTowardZero(e, sa, -sb, kX);
         else a.OpAdd(R(e, kX), sa, -sb);
         break;
       case AluScalarOpcode::kSubsPrev:
-        if (Rtz()) AddTowardZero(e, sa, -ps, kX);
+        if (RtzScalar()) AddTowardZero(e, sa, -ps, kX);
         else a.OpAdd(R(e, kX), sa, -ps);
         break;
       case AluScalarOpcode::kSetpEq:
@@ -2178,7 +2203,11 @@ struct Gen {
     for (const Instruction& ins : cf.instructions) {
       Room();
       switch (ins.kind) {
-        case Instruction::Kind::kAlu: EmitAlu(ins.alu); break;
+        case Instruction::Kind::kAlu:
+          rtz_ = SlotRtz(ins.address);  // 0.7.1
+          EmitAlu(ins.alu);
+          rtz_ = 0;
+          break;
         case Instruction::Kind::kVertexFetch: EmitVertexFetch(ins.vfetch); break;
         case Instruction::Kind::kTextureFetch: EmitTextureFetch(ins.tfetch); break;
       }
@@ -4092,6 +4121,9 @@ struct VsInterpGen : Gen {
   // ALU record: rec0.x header, rec0.y results, rec0.zw rec1.x vector operands, rec1.yz scalar sources.
   void EmitAluRt() {
     Scope sc(*this);
+    // 0.7.1: the interpreter has no per-instruction marks - it rounds toward zero everywhere (the measurement form) or
+    // nowhere; a program the narrowed software form would mark is not interpretable (ShaderCache::VsInterpProgram).
+    rtz_ = RtzSoftware() && opt.vs_round_toward_zero_everywhere ? 0x1Fu : 0u;
     const uint32_t s0 = Push(), s1 = Push(), s2 = Push(), sab = Push(), vr = Push(), sr = Push(), h = Push();
     const Src H = S1(rec0, 0);
     // Every source first (both operations see the registers as they were before this slot).
@@ -4495,8 +4527,14 @@ DxbcTranslation TranslateToDxbc(const Program& program, const hlsl::HlslOptions&
   DxbcTranslation out;
   const bool vs = program.is_vertex_shader;
 
+  // 0.7.1: the results the narrowed software rounding toward zero applies to (both passes).
+  ucode::RoundingMarks rtz_marks;
+  if (vs && options.vs_round_toward_zero && !options.vs_round_toward_zero_hw && !options.vs_round_toward_zero_everywhere)
+    rtz_marks = ucode::MarkRoundingSensitive(program);
+
   // Pass 1: the facts (registers, constants, exports) - the code is thrown away.
   Gen g1(program, options, false);
+  g1.rtz_marks = &rtz_marks;
   g1.base = 0;
   g1.next_temp = g1.max_temp = Gen::kFixedTemps;
   g1.EmitMain();
@@ -4523,6 +4561,7 @@ DxbcTranslation TranslateToDxbc(const Program& program, const hlsl::HlslOptions&
 
   // Pass 2: the code.
   Gen g(program, options, true);
+  g.rtz_marks = &rtz_marks;
   g.dynamic_regs = false;
   g.regs = g1.dynamic_regs ? 64u : std::max(g1.reg_count, vs ? (options.tess_quad_segments ? 2u : 1u) : 16u);
   g.dyn = g1.dynamic_regs;

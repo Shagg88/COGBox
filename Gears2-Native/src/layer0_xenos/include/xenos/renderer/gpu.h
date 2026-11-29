@@ -543,6 +543,9 @@ class Backend {
   // Smaller color attachments may share larger guest depth/SDR attachments,
   // provided the renderer bounds every draw to their common visible region.
   virtual bool SupportsMixedAttachmentSizes() const { return false; }
+  // 0.7.1: vertex shaders can round every 32-bit float operation toward zero in hardware (Vulkan float controls:
+  // shaderRoundingModeRTZFloat32, ExecutionMode RoundingModeRTZ). D3D12 has no such mode.
+  virtual bool SupportsRoundTowardZero() const { return false; }
 
   // Device removed / hung: everything after that is a no-op, and the reason is in the string.
   virtual bool IsLost(std::string* reason = nullptr) = 0;

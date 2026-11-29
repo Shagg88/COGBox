@@ -44,6 +44,10 @@ void DiscardCounts(uint64_t& pixel_shaders, uint64_t& discards, uint64_t& termin
 // Patch 0103 (a measurement switch, Vulkan): false = no ExecutionMode SignedZeroInfNanPreserve (float controls), so the
 // driver may use its fast float paths as D3D12's DXBC compiler does. Default true (as before).
 void SetFloatControls(bool on);
+// 0.7.1: true = every vertex module gets ExecutionMode RoundingModeRTZ 32 (float controls; the Xenos ALU rounds sums
+// and products toward zero). Only for a device with shaderRoundingModeRTZFloat32; the vertex shaders' DXBC then has no
+// software rounding (HlslOptions::vs_round_toward_zero_hw). Set once before any conversion; part of the store's key.
+void SetVertexRoundTowardZero(bool on);
 // perf 23 Nov (--gow2_renderer_vulkan_spirv_lean): r# registers kept as values within a block (no load before each
 // read, no load + merge + store for each partial write; memory written once at the block's end) - smaller modules.
 void SetLean(bool on);
