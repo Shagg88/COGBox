@@ -4364,9 +4364,23 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         host_presents_last_ = now;
       }
       if (presenter_ && o.presented && !host.presented) {
-        REXLOG_WARN("gow2_present: frames {}-{}: {} images handed to the presenter but none reached the screen "
-                    "(outdated drops {}, other failures {}) - the window's swap chain is not connected (GitHub #509)",
-                    frame_ + 1 - uint64_t(log_every_), frame_, o.presented, host.dropped_outdated, host.not_presented);
+        // Review B: a minimized or covered window shows nothing either, and that is no fault - the #509 freeze is the
+        // game's own window IN FRONT with nothing reaching it. Only that case is a warning.
+        bool in_front = true;
+#ifdef _WIN32
+        DWORD front_pid = 0;
+        const HWND front = GetForegroundWindow();
+        if (front) GetWindowThreadProcessId(front, &front_pid);
+        in_front = front && front_pid == GetCurrentProcessId() && !IsIconic(front);
+#endif
+        if (in_front)
+          REXLOG_WARN("gow2_present: frames {}-{}: {} images handed to the presenter but none reached the screen "
+                      "(outdated drops {}, other failures {}) while the game's window is in front - its swap chain is "
+                      "not connected (GitHub #509)",
+                      frame_ + 1 - uint64_t(log_every_), frame_, o.presented, host.dropped_outdated, host.not_presented);
+        else
+          REXLOG_INFO("gow2_present: frames {}-{}: {} images handed to the presenter, none shown - the window is "
+                      "minimized or not in front", frame_ + 1 - uint64_t(log_every_), frame_, o.presented);
       }
       REXLOG_INFO("gow2_present: ours frames {}-{}: swaps {} | presented {} (on screen {}, outdated drops {}, failed {}) "
                   "| refresh failed {} | gamma pass not run {} "

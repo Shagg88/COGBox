@@ -61,6 +61,9 @@ bool upgrade_cache_file(const std::string &relIn)
     const std::string rel = lower_bs(relIn);
     if (rel.empty() || rel.find('\\') != std::string::npos) return false;   // sub-folders (ucode\) stay
     if (rel == "shaders.pack" || rel == "shaders.bin" || rel == "prepare-progress.txt") return true;
+    // review B: the "prepared for" marker goes with the caches it stands for - it stayed, so after an update that moved
+    // the pipeline files away the launcher still thought the shaders were prepared and never offered to prepare them
+    if (rel == "prepared-for.txt") return true;
     if (rel.compare(0, 10, "pipelines-") == 0 && ends_with(rel, ".bin")) return true;
     return ends_with(rel, ".dxil") || ends_with(rel, ".spv");
 }

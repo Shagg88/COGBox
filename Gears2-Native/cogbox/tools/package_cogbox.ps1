@@ -43,6 +43,8 @@ $tpd = "$docs\Gears2-Native\third_party"
 # 0.7.0: the Agility SDK folder the builds take (cmake/gn_deps.cmake: 1.620.2 when it is there, else 1.620.1) - the
 # packer pins the same one, or every build would fail the check below once 1.620.2 has been fetched (review of eddbfd07)
 $agility = if (Test-Path -LiteralPath "$tpd\agility-sdk-1.620.2\build\native\bin\x64\D3D12Core.dll") { 'agility-sdk-1.620.2' } else { 'agility-sdk-1.620.1' }
+# Review B: the notices and README name 1.620.2 - a build PC without that folder would ship 1.620.1 under them
+$agilityFellBack = $agility -ne 'agility-sdk-1.620.2'
 $sdks = @('rexglue-sdk', 'dlss-sdk', 'fidelityfx-sdk', 'dxc-1.9.2609', 'antilag2-sdk', 'nvapi', 'streamline-sdk', $agility)
 $pinned = [ordered]@{
   'D3D12\D3D12Core.dll' = "$tpd\$agility\build\native\bin\x64\D3D12Core.dll"   # must match the exe's D3D12SDKVersion 620 (1.620.x)
@@ -53,6 +55,7 @@ $launcherSdl = '3.4.20'   # SDL3.dll beside CogBox.exe (SDL3-devel-3.4.20-mingw,
 
 # ---- Checks first ---------------------------------------------------------------------------------------------------
 $problems = @()
+if ($agilityFellBack) { $problems += "third_party\agility-sdk-1.620.2 is missing - the builds fell back to 1.620.1, but licenses\Microsoft-DirectX-redist-NOTICE.txt and the README name 1.620.2 (fetch it and rebuild)" }
 $launcher = Join-Path $cogbox 'build'
 foreach ($f in 'CogBox.exe', 'SDL3.dll') { if (-not (Test-Path (Join-Path $launcher $f))) { $problems += "missing launcher file: $launcher\$f" } }
 if (Test-Path (Join-Path $launcher 'dxgi.dll')) { $problems += "a dxgi.dll beside the launcher would ship: $launcher\dxgi.dll (never - Shagg's rule)" }   # 28 Nov review
@@ -87,7 +90,17 @@ foreach ($p in $ports) {
   else {
     $rtHave = Join-Path $p.from 'rexruntime.dll'
     $rtSha = if (Test-Path -LiteralPath $rtHave) { (Get-FileHash -LiteralPath $rtHave -Algorithm SHA256).Hash.ToLower() } else { '' }
-    if ($rtWant -notcontains $rtSha) { $problems += "$rtHave is not the runtime runtime.sha256 names (sha256 '$rtSha') - copy work\release-prep\rexruntime-080.dll there" } }
+    if ($rtWant -notcontains $rtSha) { $problems += "$rtHave is not the runtime runtime.sha256 names (sha256 '$rtSha') - copy the runtime this release ships (work\release-prep\rexruntime-<number>.dll) there" } }
+  # Review B: the exe must be built against THIS runtime's headers (patches 138 / 139 changed XEvent and Presenter; an exe
+  # built against the 080 headers beside the 081 DLL - or the other way round - passed, the packer only hashed the DLL).
+  # runtime.sha256 names texts only an exe built against these headers holds: lines '# exe-needs: <text>'.
+  $exeNeeds = if (Test-Path -LiteralPath $rtList) { @(Get-Content -LiteralPath $rtList | ForEach-Object { if ($_ -match '^\s*#\s*exe-needs:\s*(.+?)\s*$') { $Matches[1] } }) } else { @() }
+  $exeFile = Join-Path $p.from $p.exe
+  if ($exeNeeds.Count -and (Test-Path -LiteralPath $exeFile)) {
+    $exeRaw = [IO.File]::ReadAllBytes($exeFile)
+    $exeA = [Text.Encoding]::GetEncoding(28591).GetString($exeRaw); $exeU = [Text.Encoding]::Unicode.GetString($exeRaw); $exeRaw = $null
+    foreach ($needText in $exeNeeds) { if (-not ($exeA.Contains($needText) -or $exeU.Contains($needText))) { $problems += "$exeFile lacks '$needText' - it was not built against the headers of the runtime runtime.sha256 names (rebuild the game after the prefix got that runtime's headers)" } }
+    $exeA = $null; $exeU = $null }
 }
 # 0.6.3 (Shagg 11-15): no "-normal" exes. 0.5.0 - 0.6.2 shipped a second build of each game without the faster
 # recompiler option (<stem>-normal.exe, from tools\build_normal_code.ps1, now removed), which the launcher fell back to
