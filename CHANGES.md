@@ -22,7 +22,7 @@ the Steam Deck, and upstream memory fixes.
   memset / memcpy clear 128 bytes at a time; 32 bytes left three quarters of each block as it was - ReXGlue d8dbcd56);
   the RTL critical-section lock count is big-endian like the rest of the structure (ReXGlue a04d6fcf / Xenia Edge
   27d11a29a); sprintf-family stack arguments 9+ read at r1+0x50 (Xenia Canary 5fce020fa). The packer refuses a runtime
-  other than 075 (cogbox/tools/runtime.sha256).
+  other than the one 0.7.0 ships (080 = 075 + SDK patches 132-135 + 137; cogbox/tools/runtime.sha256).
 - **Idle work-queue thread** (Gears 2, Gears 3, Judgment): sleeps 1 ms when its queue is empty instead of yielding in a loop
   that kept a CPU core busy.
 - **Real occlusion (strict queries) under Wine / Proton** with polled answers; `COGBOX_WINE_OCCLUSION=0` in the environment
