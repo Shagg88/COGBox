@@ -425,7 +425,7 @@ REXCVAR_DEFINE_BOOL(cogbox_test_state, false, "COGBox",
 // 22 Nov (Discord, co-op as the joining player: the Troika would not fire, the sniper became a Lancer, weapon switching
 // stopped until death - the logs had no weapon events): one line per local player whenever its pawn class, weapon,
 // pending weapon (the switch in progress) or network role changes. A change only: a few lines a minute in play.
-REXCVAR_DEFINE_BOOL(gow1_log_weapon_state, true, "Gears1",
+REXCVAR_DEFINE_BOOL(gow1_log_weapon_state, false, "Gears1",
                     "Log one line when a local player's pawn, weapon, pending weapon switch or network role changes "
                     "(co-op weapon / turret reports) - log only");
 static void WeaponStateLog() {   // layer 2 ue3/weapon_state_log.h (one copy for all four games)
