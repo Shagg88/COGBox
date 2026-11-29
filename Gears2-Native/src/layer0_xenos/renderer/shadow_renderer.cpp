@@ -671,6 +671,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
         REXLOG_WARN("gow2_renderer: Vulkan: --gow2_renderer_vulkan_direct_spirv=false - shaders through HLSL / DXC");
       cache_->SetDxbc(be == "dxbc" && (backend_->GetShaderIL() == gpu::ShaderIL::kDxil || vk_direct));
       cache_->SetAsyncPixelShaders(REXCVAR_GET(gow2_renderer_ps_translate_async));  // 0.7.0
+      cache_->SetAsyncVertexShaders(REXCVAR_GET(gow2_renderer_vs_translate_async));  // 0.7.0
       cache_->SetDxbcSlim(REXCVAR_GET(gow2_renderer_dxbc_slim), REXCVAR_GET(gow2_renderer_dxbc_canary_maths));  // 0060
       cache_->SetDxbcSalt(uint32_t(REXCVAR_GET(gow2_renderer_dxbc_salt)));  // 0063 (test only)
       // PR #248 follow-up: the DXIL vertex-shader twin only where a mixed pair needs it (D3D12 with the DXBC back end).
@@ -9994,7 +9995,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     XENOS_SITE(1);
     // Review 19 Nov #8: the shader of the draw before is the common case - no map lookup (the references are stable).
     if (vs_memo_ == nullptr || vs_memo_hash_ != vs_hash || vs_memo_tess_ != tess_n) {
-      vs_memo_ = &cache_->Get(vs_hash, vs_.dwords, vs_.count, true, tess_n);
+      vs_memo_ = &cache_->GetDraw(vs_hash, vs_.dwords, vs_.count, true, tess_n);  // 0.7.0: may be translated in the background
       vs_memo_hash_ = vs_hash;
       vs_memo_tess_ = tess_n;
     }
@@ -10437,6 +10438,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     }
     WaitForShader(vsg);
+    // 0.7.0 (Xenia Edge eec245698): a draw inside an open occlusion query is never left out for a translating vertex
+    // shader - a skipped query draw counts nothing and would hide what it tests. Its translation is done here.
+    if (vsg.state == rr::ShaderState::kPending && occ_open_.open && occ_open_.handle != 0) cache_->WaitReady(vsg, 50.0);
     if (vsg.state == rr::ShaderState::kPending) {
       SkipForShaders(true);
       return;

@@ -698,38 +698,38 @@ void ShaderCache::PublishDxbc(std::unique_ptr<Job> job) {  // 0.7.0: AdoptDxbc's
   ++async_ps_done_;
   async_ps_ms_ += job->ms;  // background time (not the renderer's own translate_ms)
   if ((async_ps_done_ & (async_ps_done_ - 1)) == 0)
-    REXLOG_INFO("gow2_renderer: pixel shaders translated in the background (0.7.0, Xenia Edge's rule): {} done of {} "
+    REXLOG_INFO("gow2_renderer: shaders translated in the background (0.7.0, Xenia Edge's rule): {} done of {} "
                 "queued, {:.0f} ms on the workers, {} went to the HLSL path", async_ps_done_, async_ps_queued_,
                 async_ps_ms_, async_ps_fallbacks_);
   if (job->ok) {
     ApplyMeta(s, job->dxbc_meta);
-    s.precise_positions = false;
-    s.depth_remap_ready = true;
+    s.precise_positions = s.is_vertex;  // as AdoptDxbc
+    s.depth_remap_ready = !s.is_vertex;
     s.uses_textures = s.texture_slots != 0;
     s.simplifications = uint32_t(job->dxbc_meta.simplifications.size());
     s.dxbc = !spirv;
     ++stats_.dxbc;
     ++stats_.translated;
-    NoteSlowTranslate(s.ucode_hash, false, job->ms, job->dxbc_dwords.size(), "game (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
+    NoteSlowTranslate(s.ucode_hash, s.is_vertex, job->ms, job->dxbc_dwords.size(), "game (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
     if (job->dxbc_spv_pending) {  // as AdoptDxbc: the module comes from SpvWorker
       s.state = ShaderState::kPending;
       QueueSpirv(s, job->bytecode, job->dxbc_options.spirv_precise, false);
       return;
     }
-    s.handle = backend_.CreateShader(gpu::ShaderStage::kPixel, job->bytecode.data(), job->bytecode.size());
+    s.handle = backend_.CreateShader(job->stage, job->bytecode.data(), job->bytecode.size());
     s.state = s.handle ? ShaderState::kReady : ShaderState::kFailed;
     if (!s.handle) {
       ++stats_.errors;
       s.error = spirv ? "CreateShader failed for the converted SPIR-V" : "CreateShader failed for the DXBC";
-      REXLOG_WARN("gow2_renderer: SHADER-FAIL ps-{:016X} ({}): {}", s.ucode_hash, spirv ? "DXBC -> SPIR-V" : "DXBC", s.error);
+      REXLOG_WARN("gow2_renderer: SHADER-FAIL {} ({}): {}", job->name, spirv ? "DXBC -> SPIR-V" : "DXBC", s.error);
     }
     return;
   }
   ++stats_.dxbc_fallbacks;
   ++async_ps_fallbacks_;
-  REXLOG_WARN("gow2_renderer: DXBC back end: ps-{:016X} goes through the HLSL path ({})", s.ucode_hash, job->messages);
+  REXLOG_WARN("gow2_renderer: DXBC back end: {} goes through the HLSL path ({})", job->name, job->messages);
   s.dxbc = false;
-  const ucode::Program program = ucode::Decode(job->dxbc_dwords.data(), job->dxbc_dwords.size(), false, job->dxbc_decode);
+  const ucode::Program program = ucode::Decode(job->dxbc_dwords.data(), job->dxbc_dwords.size(), s.is_vertex, job->dxbc_decode);
   HlslTail(s, program, job->dxbc_options, std::string(), false, job->dxbc_tess, false, std::chrono::steady_clock::now(),
            job->dxbc_dwords.size());
   return;
@@ -1776,7 +1776,8 @@ void ShaderCache::Promote(const GuestShader& s) {
 }
 
 void ShaderCache::RunDxbcJob(Job& job) {  // any thread: a pure function of the program, the options and the store
-  const ucode::Program program = ucode::Decode(job.dxbc_dwords.data(), job.dxbc_dwords.size(), false, job.dxbc_decode);
+  const ucode::Program program = ucode::Decode(job.dxbc_dwords.data(), job.dxbc_dwords.size(),
+                                               job.stage == gpu::ShaderStage::kVertex, job.dxbc_decode);
   bool pending = false;
   dxbc_gen::DxbcTranslation dt = TranslateDxbcFor(program, job.dxbc_options, job.dxbc_spirv, &pending, job.dxbc_key);
   job.ok = dt.ok;
@@ -2613,14 +2614,15 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
   // shader the draw thread has not seen is translated on a worker; until then it is pending, and its draws wait or are
   // left out by the existing rules (stand-in budget, exports wait, cosmetic draws deferred, the chapter hold). The
   // analysis above (kills, depth, colour targets, memexport, texture slots) is already set for those rules.
-  if (async_ps_ && !is_vertex && !warm && !precreating_ && !workers_.empty() && dxbc_ && override_hlsl.empty() && !pcss &&
+  if ((is_vertex ? (async_vs_ && draw_call_ && !tess_quad_segments) : async_ps_) && !warm && !precreating_ &&
+      !workers_.empty() && dxbc_ && override_hlsl.empty() && !pcss &&
       !hlsl_path && (backend_.GetShaderIL() == gpu::ShaderIL::kDxil || spirv)) {
     auto job = std::make_unique<Job>();
     job->dxbc_job = true;
     job->shader = s.get();
-    job->stage = gpu::ShaderStage::kPixel;
+    job->stage = is_vertex ? gpu::ShaderStage::kVertex : gpu::ShaderStage::kPixel;
     char nm[24];
-    std::snprintf(nm, sizeof(nm), "ps-%016llX", static_cast<unsigned long long>(ucode_hash));
+    std::snprintf(nm, sizeof(nm), "%s-%016llX", is_vertex ? "vs" : "ps", static_cast<unsigned long long>(ucode_hash));
     job->name = nm;
     job->dxbc_dwords.assign(dwords, dwords + dword_count);
     job->dxbc_options = options;

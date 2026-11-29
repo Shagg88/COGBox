@@ -138,6 +138,16 @@ class ShaderCache {
                          uint32_t tess_quad_segments = 0) {
     return GetImpl(ucode_hash, dwords, dword_count, is_vertex, tess_quad_segments, false);
   }
+  // 0.7.0: Get from the draw path - a new vertex shader may then be translated on the workers too (pending until then;
+  // the draw rules decide what waits). Other callers (recipes, created shaders, export pipelines) keep vertex shaders
+  // made at once, as their pipelines need the handle.
+  const GuestShader& GetDraw(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count, bool is_vertex,
+                             uint32_t tess_quad_segments = 0) {
+    draw_call_ = true;
+    const GuestShader& g = GetImpl(ucode_hash, dwords, dword_count, is_vertex, tess_quad_segments, false);
+    draw_call_ = false;
+    return g;
+  }
   // b2399o (28 Nov): the no-alpha-test variant (Get with tess_quad_segments = 1) of a pixel shader the game created,
   // made ahead on the render thread's loading frames (DrainCreatedShaders) - as the variant-0 one always was (patch
   // 0066) - so the first gameplay frame finds both in the cache (b2399o Gears 3: 415 made there, 280 ms). Not noted in
@@ -308,6 +318,7 @@ class ShaderCache {
   // before the first Get.
   void SetDxbc(bool on) { dxbc_ = on; }
   void SetAsyncPixelShaders(bool on) { async_ps_ = on; }  // 0.7.0: game pixel shaders translated on the workers
+  void SetAsyncVertexShaders(bool on) { async_vs_ = on; }  // 0.7.0: and vertex shaders first met by a draw
   // Patch 0060 (DXBC back end): slim = the exact size cuts (operands in place, no needless one-pass loop, branch-free
   // pixel prologue - the same values); canary_maths = Canary's max / min / clamp rules. Set once, before the first Get.
   void SetDxbcSlim(bool slim, bool canary_maths) {
@@ -362,8 +373,9 @@ class ShaderCache {
   void HlslTail(GuestShader& ref, const ucode::Program& program, const hlsl::HlslOptions& options, std::string override_hlsl,
                 bool pcss, uint32_t tess_quad_segments, bool warm, std::chrono::steady_clock::time_point t0,
                 size_t dword_count);
-  bool async_ps_ = false;
-  bool vs_toward_zero_ = false;  // --gow2_renderer_vs_round_toward_zero (0.7.0)  // --gow2_renderer_ps_translate_async (0.7.0)
+  bool async_ps_ = false;  // --gow2_renderer_ps_translate_async (0.7.0)
+  bool async_vs_ = false, draw_call_ = false;  // --gow2_renderer_vs_translate_async (0.7.0); inside GetDraw
+  bool vs_toward_zero_ = false;  // --gow2_renderer_vs_round_toward_zero (0.7.0)
   uint64_t async_ps_queued_ = 0, async_ps_done_ = 0, async_ps_fallbacks_ = 0;
   double async_ps_ms_ = 0.0;
   // 0.7.0 publish order (the idea of Xenia Edge 7ac465fd6): background pixel shaders become ready in the order the draws
