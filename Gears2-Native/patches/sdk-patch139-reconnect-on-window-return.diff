@@ -1,0 +1,173 @@
+diff --git a/include/rex/ui/presenter.h b/include/rex/ui/presenter.h
+index afb4a30b..6674124e 100644
+--- a/include/rex/ui/presenter.h
++++ b/include/rex/ui/presenter.h
+@@ -334,6 +334,12 @@ class Presenter {
+   void SetWindowSurfaceFromUIThread(Window* new_window, Surface* new_surface);
+   void OnSurfaceMonitorUpdateFromUIThread(bool old_monitor_potentially_disconnected);
+   void OnSurfaceResizeFromUIThread();
++  // SDK patch 139 (GitHub #509): the window has come back - restored from minimized, focused again or exposed. A
++  // connection lost while it was away (a minimized exclusive-fullscreen window has a 0x0 client area, so the
++  // reconnect after VK_ERROR_OUT_OF_DATE_KHR disconnects to kUnconnectedRetryAtStateChange) is retried here: SDL3
++  // reports no size change for a minimize / restore, so OnSurfaceResizeFromUIThread never comes. A no-op while the
++  // connection is paintable or owned by the guest output thread.
++  void OnSurfaceStateChangeFromUIThread();
+ 
+   // For calling from the platform paint event handler. Refreshes the surface
+   // connection if needed, and also paints if possible and if needed (if there
+@@ -374,6 +380,22 @@ class Presenter {
+   // Requests (re)painting with the UI if there's UI to draw.
+   void RequestUIPaintFromUIThread();
+ 
++  // SDK patch 139: what the host presents really did, from any thread (relaxed counters, for logs): images that
++  // reached the screen (incl. suboptimal), presents dropped because the swap chain / surface was outdated, and
++  // other presents that showed nothing. A caller takes differences between two reads.
++  struct HostPresentCounts {
++    uint64_t presented = 0;
++    uint64_t dropped_outdated = 0;
++    uint64_t not_presented = 0;
++  };
++  HostPresentCounts GetHostPresentCounts() const {
++    HostPresentCounts c;
++    c.presented = host_presents_presented_.load(std::memory_order_relaxed);
++    c.dropped_outdated = host_presents_dropped_outdated_.load(std::memory_order_relaxed);
++    c.not_presented = host_presents_not_presented_.load(std::memory_order_relaxed);
++    return c;
++  }
++
+  protected:
+   enum class PaintResult {
+     kPresented,
+@@ -933,6 +955,13 @@ class Presenter {
+   // repaint request anyway.
+   std::atomic<bool> ui_thread_paint_requested_{false};
+ 
++  // SDK patch 139: see GetHostPresentCounts.
++  std::atomic<uint64_t> host_presents_presented_{0};
++  std::atomic<uint64_t> host_presents_dropped_outdated_{0};
++  std::atomic<uint64_t> host_presents_not_presented_{0};
++  // SDK patch 139: UI thread only - the connection was lost after having been paintable, logged once per loss.
++  bool surface_paint_connection_loss_logged_ = false;
++
+   std::mutex guest_output_paint_config_mutex_;
+   // UI thread: writable, guest output thread: read-only.
+   GuestOutputPaintConfig guest_output_paint_config_;
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index 95d8a88a..f41eead5 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -421,6 +421,35 @@ void Presenter::OnSurfaceResizeFromUIThread() {
+   }
+ }
+ 
++void Presenter::OnSurfaceStateChangeFromUIThread() {
++  // SDK patch 139 (GitHub #509). The guest output thread owns the connection in kGuestOutputThreadImmediately (it is
++  // then paintable, or it has asked the UI thread to repaint and recover already) - nothing to do.
++  assert_false(is_executing_ui_drawers_);
++  if (!surface_ || is_in_ui_thread_paint_ || paint_mode_ == PaintMode::kGuestOutputThreadImmediately) {
++    return;
++  }
++  if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable ||
++      surface_paint_connection_state_ == SurfacePaintConnectionState::kUnconnectedSurfaceReportedUnusable) {
++    return;
++  }
++  // kUnconnectedRetryAtStateChange (disconnected while the window had no area, or the swap chain could not be made)
++  // or kConnectedOutdated (not repainted since): connect again now. If the window is still minimized, GetSize fails
++  // and this stays unconnected until the next restore / focus / expose.
++  bool request_repaint = false;
++  const bool loss_was_logged = surface_paint_connection_loss_logged_;
++  UpdateSurfacePaintConnectionFromUIThread(&request_repaint, true);
++  if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable) {
++    if (loss_was_logged) {
++      REXLOG_INFO("Presenter: SDK patch 139: the window is back - painting reconnected");
++    }
++    // Paint the latest guest output at once - the guest output thread asks for paints again from now on.
++    request_repaint = true;
++  }
++  if (request_repaint) {
++    RequestPaintOrConnectionRecoveryViaWindow(true);
++  }
++}
++
+ void Presenter::PaintFromUIThread(bool force_paint) {
+   // If there is no surface, this will be a no-op, nothing outdated, nothing to
+   // paint. However, an explicit monitor check is needed because UI framerate
+@@ -473,6 +502,18 @@ void Presenter::PaintFromUIThread(bool force_paint) {
+     // paint.
+     if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedOutdated) {
+       UpdateSurfacePaintConnectionFromUIThread(nullptr, false);
++      // SDK patch 139: a failed recovery leaves the connection unconnected, and nothing but a window state change
++      // retries it (OnSurfaceStateChangeFromUIThread / OnSurfaceResizeFromUIThread) - say so once per loss.
++      if (surface_paint_connection_state_ != SurfacePaintConnectionState::kConnectedPaintable &&
++          !surface_paint_connection_loss_logged_) {
++        surface_paint_connection_loss_logged_ = true;
++        uint32_t surface_width = 0, surface_height = 0;
++        bool has_area = surface_->GetSize(surface_width, surface_height);
++        REXLOG_INFO(
++            "Presenter: SDK patch 139: the outdated swap chain could not be recreated (window {}x{}{}) - waiting for "
++            "the window to be restored / focused again",
++            surface_width, surface_height, has_area ? "" : ", minimized or no area");
++      }
+     }
+     // If still paintable or recovered successfully, paint.
+     if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable) {
+@@ -1388,6 +1429,7 @@ void Presenter::UpdateSurfacePaintConnectionFromUIThread(bool* repaint_needed_ou
+           // Don't know yet what the first result was (success or suboptimal).
+           surface_paint_connection_was_optimal_at_successful_paint_ = false;
+           surface_paint_connection_state_ = SurfacePaintConnectionState::kConnectedPaintable;
++          surface_paint_connection_loss_logged_ = false;  // SDK patch 139: the next loss is logged again
+           surface_paint_connection_has_implicit_vsync_ = is_vsync_implicit;
+           surface_width_in_paint_connection_ = surface_width;
+           surface_height_in_paint_connection_ = surface_height;
+@@ -1504,6 +1546,12 @@ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
+   assert_false(execute_ui_drawers && !is_in_ui_thread_paint_);
+   assert_true(surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable);
+   PaintResult result = PaintAndPresentImpl(execute_ui_drawers);
++  // SDK patch 139: count what the present really did (GetHostPresentCounts).
++  (result == PaintResult::kPresented || result == PaintResult::kPresentedSuboptimal
++       ? host_presents_presented_
++       : result == PaintResult::kNotPresentedConnectionOutdated ? host_presents_dropped_outdated_
++                                                                 : host_presents_not_presented_)
++      .fetch_add(1, std::memory_order_relaxed);
+   switch (result) {
+     case PaintResult::kPresented:
+       surface_paint_connection_was_optimal_at_successful_paint_ = true;
+diff --git a/src/ui/window.cpp b/src/ui/window.cpp
+index 7795c1e5..5876e9bf 100644
+--- a/src/ui/window.cpp
++++ b/src/ui/window.cpp
+@@ -625,6 +625,10 @@ void Window::OnFocusUpdate(bool new_has_focus, WindowDestructionReceiver& destru
+     return;
+   }
+   has_focus_ = new_has_focus;
++  // SDK patch 139 (GitHub #509): Alt+Tab back - reconnect painting if it was lost while the window was away.
++  if (has_focus_ && presenter_surface_) {
++    presenter_->OnSurfaceStateChangeFromUIThread();
++  }
+   UISetupEvent e(this);
+   if (has_focus_) {
+     SendEventToListeners([&e](auto listener) { listener->OnGotFocus(e); }, destruction_receiver);
+@@ -665,6 +669,12 @@ void Window::OnMinimized(WindowDestructionReceiver& destruction_receiver) {
+ }
+ 
+ void Window::OnRestored(WindowDestructionReceiver& destruction_receiver) {
++  // SDK patch 139 (GitHub #509): a minimized window has a 0x0 client area, so a swap chain that became outdated while
++  // it was minimized (exclusive fullscreen on Alt+Tab) was disconnected - and SDL reports no size change on the
++  // restore (the size is the same as before), so nothing else reconnects it. Before the listeners, which may paint.
++  if (presenter_surface_) {
++    presenter_->OnSurfaceStateChangeFromUIThread();
++  }
+   if (!CanSendEventsToListeners()) {
+     return;
+   }
+@@ -678,6 +688,10 @@ void Window::OnPaint(bool force_paint) {
+   }
+   is_painting_ = true;
+   if (presenter_surface_) {
++    // SDK patch 139: an expose (force_paint) is a window state change too - retry a lost connection first.
++    if (force_paint) {
++      presenter_->OnSurfaceStateChangeFromUIThread();
++    }
+     presenter_->PaintFromUIThread(force_paint);
+   }
+   is_painting_ = false;

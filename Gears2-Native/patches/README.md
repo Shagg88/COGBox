@@ -382,3 +382,11 @@ Gears 3 and Judgment use the same runtime.
   the waits that take an auto-reset event's signal, SignalAndWait's signal) instead of patch 132's zero-timeout host wait
   before every Set / Reset - the way Xenia Edge keeps it (in the KEVENT header there). Switch
   `--cogbox_event_state_shadow` (default false = as 132). Our own code. Apply in the SDK root after 137.
+- `sdk-patch139-reconnect-on-window-return.diff` (GitHub #509 prototype, after 137 / 138; NOT BUILT, not in a release): after
+  Alt+Tab out of exclusive fullscreen the Vulkan present is VK_ERROR_OUT_OF_DATE_KHR, the recovery paint finds the
+  minimized window 0x0 and disconnects (kUnconnectedRetryAtStateChange, paint mode kNone) - and only a resize retried
+  that, which SDL3 never reports for a minimize / restore (same size), so the picture froze for good while the game ran.
+  Window::OnRestored, a focus gain and an expose now call Presenter::OnSurfaceStateChangeFromUIThread (reconnects a
+  lost / outdated connection the UI thread owns). One log line per loss and per recovery. Presenter::GetHostPresentCounts
+  (real presents / outdated drops / other failures) feeds the renderer's `gow2_present` line. Our own code. Apply in the
+  SDK root after 137 (independent of 138).

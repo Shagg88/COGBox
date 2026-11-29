@@ -3416,6 +3416,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   struct OursStats {
     uint64_t presented = 0, refresh_failed = 0, not_presented = 0, images = 0;
   };
+  // GitHub #509 (SDK patch 139): what the SDK presenter really put on screen - "presented" above counts the images
+  // handed to it (RefreshGuestOutput), which goes on while an outdated swap chain shows nothing. Read at each log.
+  rex::ui::Presenter::HostPresentCounts host_presents_last_{};
   rex::ui::Presenter* presenter_ = nullptr;  // D3D12Presenter, or VulkanPresenter when presenter_vulkan_ (notes/68 V3)
   bool presenter_vulkan_ = false;
   gpu::VulkanExternal vk_external_;  // notes/68 V3: the SDK device our Vulkan backend runs on (outlives backend_)
@@ -4351,10 +4354,26 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   void LogPresent() {
     if (present_ours_) {
       const OursStats& o = ours_stats_;
-      REXLOG_INFO("gow2_present: ours frames {}-{}: swaps {} | presented {} | refresh failed {} | gamma pass not run {} "
+      // GitHub #509: the presenter's own counts since the last log (all its presents, ours and its UI paints).
+      rex::ui::Presenter::HostPresentCounts host{};
+      if (presenter_) {
+        const rex::ui::Presenter::HostPresentCounts now = presenter_->GetHostPresentCounts();
+        host.presented = now.presented - host_presents_last_.presented;
+        host.dropped_outdated = now.dropped_outdated - host_presents_last_.dropped_outdated;
+        host.not_presented = now.not_presented - host_presents_last_.not_presented;
+        host_presents_last_ = now;
+      }
+      if (presenter_ && o.presented && !host.presented) {
+        REXLOG_WARN("gow2_present: frames {}-{}: {} images handed to the presenter but none reached the screen "
+                    "(outdated drops {}, other failures {}) - the window's swap chain is not connected (GitHub #509)",
+                    frame_ + 1 - uint64_t(log_every_), frame_, o.presented, host.dropped_outdated, host.not_presented);
+      }
+      REXLOG_INFO("gow2_present: ours frames {}-{}: swaps {} | presented {} (on screen {}, outdated drops {}, failed {}) "
+                  "| refresh failed {} | gamma pass not run {} "
                   "| frame images delivered {} | no matching front-buffer copy {} | unpack passes left out so far: SMAA {}, "
                   "presenter {} | game frame interval mean {:.2f} ms max {:.1f} ms, hitches {} (over 3x the average and 25 ms){}",
-                  frame_ + 1 - uint64_t(log_every_), frame_, display_stats_.swaps, o.presented, o.refresh_failed,
+                  frame_ + 1 - uint64_t(log_every_), frame_, display_stats_.swaps, o.presented, host.presented,
+                  host.dropped_outdated, host.not_presented, o.refresh_failed,
                   o.not_presented, o.images, display_stats_.no_source, smaa_unpacks_skipped_, present_folds_,
                   display_stats_.intervals ? display_stats_.interval_sum_ms / double(display_stats_.intervals) : 0.0,
                   display_stats_.interval_max_ms, display_stats_.hitches, IntervalSpread(display_stats_.interval_ms));
