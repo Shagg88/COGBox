@@ -2045,3 +2045,4 @@ Mouse wheel up = 鼠标滚轮向上
 Mouse wheel down = 鼠标滚轮向下
 The mouse wheel needs the next COGBox runtime - choose another key. = 鼠标滚轮需要下一个 COGBox 运行时，请选择其他按键。
 With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = 使用键盘和鼠标时：向上滚动切换到下一把武器，向下滚动切换到上一把，从上次选择的武器起按 1、2、3、4 的顺序（Judgment：任一方向都会切换武器）。开启此项时，鼠标滚轮向上 / 向下按键不起作用。
+Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again. = 不再使用 RecompLauncher？删除 CogBox.exe 旁边的 recompdata 文件夹，COGBox 就会重新自行更新。

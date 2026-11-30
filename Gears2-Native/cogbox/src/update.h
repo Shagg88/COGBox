@@ -8,8 +8,11 @@
 // first bytes, through the same redirects); nothing is installed. Writes <log>; returns 0 no update, 1 update, 2 no source.
 int update_check_only(const std::string &current, const std::wstring &logPath);
 
-// true when RecompLauncher started COGBox (RECOMPLAUNCHER=1): it installs and updates COGBox, so ours stays off
+// true when RecompLauncher started COGBox (RECOMPLAUNCHER=1) or installed it (a recompdata folder beside CogBox.exe): it
+// installs and updates COGBox, so ours stays off
 bool update_managed_elsewhere();
+// true when the recompdata folder is beside CogBox.exe (the About page tells the player how to update COGBox themselves)
+bool update_managed_by_folder();
 // starts the check (once; again only after update_check_reset); current = this launcher's version, "0.1.0"
 void update_check_start(const std::string &current);
 // the newer version's number when one is out ("1.0.2"), else empty: not known yet, no newer one, or no connection

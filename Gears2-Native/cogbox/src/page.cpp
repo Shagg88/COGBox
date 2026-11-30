@@ -1923,7 +1923,11 @@ static void about_tab(App &a, int g)
             ImGui::SameLine();
             if (small_button("Release page")) shell_open(update_page());
         }
-    } else if (update_managed_elsewhere()) lamp_line(1, "COGBox " COGBOX_VERSION " - RecompLauncher keeps it up to date.");   // 0.7.0: RECOMPLAUNCHER=1
+    } else if (update_managed_elsewhere()) {   // 0.7.0: RECOMPLAUNCHER=1 or a recompdata folder
+        lamp_line(1, "COGBox " COGBOX_VERSION " - RecompLauncher keeps it up to date.");
+        // safety audit: a player who left RecompLauncher still has its folder - say how to get COGBox's own updates back
+        if (update_managed_by_folder()) lamp_line(1, "Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again.");
+    }
     else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates is off.");
     else lamp_line(update_checked() ? 1 : 0, update_checked() ? "COGBox " COGBOX_VERSION " - the latest (or the update server couldn't be reached)." : "COGBox " COGBOX_VERSION " - checking for updates...");
     // to-do list 25 Nov (Discord, first step): the community link the README has, in one place (no account, no SDK)

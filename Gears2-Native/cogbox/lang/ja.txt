@@ -2045,3 +2045,4 @@ Mouse wheel up = マウスホイール上
 Mouse wheel down = マウスホイール下
 The mouse wheel needs the next COGBox runtime - choose another key. = マウスホイールには次の COGBox ランタイムが必要です。別のキーを選んでください。
 With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = キーボードとマウス使用時：上にスクロールで次の武器、下で前の武器に、最後に選んだ武器から 1、2、3、4 の順で切り替えます（Judgment：どちら向きでも武器を切り替えます）。この設定がオンの間、マウスホイール上 / 下のキーは何もしません。
+Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again. = RecompLauncher を使わなくなりましたか? CogBox.exe の隣にある recompdata フォルダーを削除すると、COGBox は再び自分で更新します。

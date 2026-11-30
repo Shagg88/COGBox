@@ -2042,3 +2042,4 @@ Mouse wheel up = Kółko myszy w górę
 Mouse wheel down = Kółko myszy w dół
 The mouse wheel needs the next COGBox runtime - choose another key. = Kółko myszy wymaga następnego środowiska COGBox - wybierz inny klawisz.
 With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = Z klawiaturą i myszą: przewiń w górę, by wybrać następną broń, w dół - poprzednią, w kolejności 1, 2, 3, 4 od ostatnio wybranej broni (Judgment: oba kierunki zmieniają broń). Klawisze Kółko w górę / w dół nic nie robią, gdy to jest włączone.
+Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again. = Nie używasz już RecompLaunchera? Usuń folder recompdata obok CogBox.exe, a COGBox znów będzie się sam aktualizował.

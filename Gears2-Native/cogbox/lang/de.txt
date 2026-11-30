@@ -2042,3 +2042,4 @@ Mouse wheel up = Mausrad hoch
 Mouse wheel down = Mausrad runter
 The mouse wheel needs the next COGBox runtime - choose another key. = Das Mausrad braucht die nächste COGBox-Laufzeit - wähle eine andere Taste.
 With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = Mit Tastatur und Maus: nach oben scrollen für die nächste Waffe, nach unten für die vorige, in der Reihenfolge 1, 2, 3, 4 ab der zuletzt gewählten Waffe (Judgment: beide Richtungen wechseln die Waffe). Die Tasten Mausrad hoch / runter tun nichts, solange das an ist.
+Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again. = Nutzt du RecompLauncher nicht mehr? Lösche den Ordner recompdata neben CogBox.exe, dann aktualisiert sich COGBox wieder selbst.

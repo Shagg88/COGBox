@@ -384,19 +384,24 @@ static DWORD WINAPI check(void *)
 
 // 0.7.0 (Shagg 29 Nov): RecompLauncher (recomplauncher.com) installs and updates COGBox when it starts it, and sets
 // RECOMPLAUNCHER=1 for that one start only (its guide: a self-update under it replaces files it tracks). Then COGBox
-// neither checks nor installs updates; started any other way the variable isn't there and nothing changes.
+// neither checks nor installs updates; started any other way the variable isn't there (see the recompdata folder below).
 // Review E (S3): a COGBox folder RecompLauncher installed is also left to it when COGBox is started some other way
 // (its own desktop shortcut, Steam): RecompLauncher makes a "recompdata" folder beside CogBox.exe for every recomp it
 // installs (its guide: {data} = {install}/recompdata), and our releases never ship one.
-bool update_managed_elsewhere()
+bool update_managed_by_folder()
 {
-    const char *v = getenv("RECOMPLAUNCHER");
-    if (v && strcmp(v, "1") == 0) return true;
     static const bool installed_by_it = [] {
         const DWORD at = GetFileAttributesW((exe_dir_here() + L"\\recompdata").c_str());
         return at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY) != 0;
     }();
     return installed_by_it;
+}
+
+bool update_managed_elsewhere()
+{
+    const char *v = getenv("RECOMPLAUNCHER");
+    if (v && strcmp(v, "1") == 0) return true;
+    return update_managed_by_folder();
 }
 
 void update_check_start(const std::string &current)

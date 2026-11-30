@@ -2047,3 +2047,4 @@ Mouse wheel up = Колесо мыши вверх
 Mouse wheel down = Колесо мыши вниз
 The mouse wheel needs the next COGBox runtime - choose another key. = Для колеса мыши нужна следующая среда выполнения COGBox - выберите другую клавишу.
 With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = С клавиатурой и мышью: прокрутка вверх выбирает следующее оружие, вниз - предыдущее, в порядке 1, 2, 3, 4 от последнего выбранного (Judgment: любое направление переключает оружие). Клавиши Колесо вверх / вниз ничего не делают, пока это включено.
+Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again. = Больше не пользуетесь RecompLauncher? Удалите папку recompdata рядом с CogBox.exe, и COGBox снова будет обновляться сам.

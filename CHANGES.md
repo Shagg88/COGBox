@@ -108,7 +108,8 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   run Gears 2 out of memory in levels like Riftworm. Gears 2 now always uses its own pool; the larger sizes are greyed for Gears 2 (the other games keep them).
 - **RecompLauncher**: the release carries `recomplauncher.json`: RecompLauncher shows the four games as tiles and starts
   them through COGBox (`CogBox.exe --play <game>`), never a game program directly. Started by RecompLauncher
-  (`RECOMPLAUNCHER=1`), COGBox leaves updating to it; started any other way, nothing changes.
+  (`RECOMPLAUNCHER=1`) or installed by it (its `recompdata` folder beside CogBox.exe), COGBox leaves updating to it, and About
+  says how to get COGBox's own updates back (delete that folder). Every other install: nothing changes.
 - **Launcher**: Discord / GitHub buttons (#486); Detect best settings section (#488, #493); controller steps (#479, #483,
   #489); player lists follow controllers plugged in or out (#469); untranslated texts (#499); resolutions by name; import
   saves picks the profile; safer updates and save imports.
