@@ -1,0 +1,19 @@
+#!/bin/bash
+# Prepara o rexglue-sdk usado pelo build Linux: v0.10.1 (bd833a2a) + patches do COGBox + ajustes Linux, num estado só,
+# em sdk/rexglue-sdk.diff (gerado do SDK que compilou e rodou). O submódulo FFmpeg tem o patch 108 em sdk/ffmpeg.diff.
+# Uso: linux/setup-sdk.sh            -> SDK em linux/work/rexglue-sdk (WORK=... muda o lugar)
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+WORK=${WORK:-$HERE/work}
+SDK=$WORK/rexglue-sdk
+mkdir -p "$WORK"
+if [ ! -d "$SDK/.git" ]; then
+  git clone https://github.com/rexglue/rexglue-sdk "$SDK"
+fi
+cd "$SDK"
+git checkout -q bd833a2a
+git submodule update --init --recursive
+git apply --index --whitespace=nowarn "$HERE/sdk/rexglue-sdk.diff"
+git submodule update --init --recursive   # os submódulos que o diff move de commit (catch2, imgui, sdl3, tracy, VMA)
+git -C thirdparty/FFmpeg apply --whitespace=nowarn "$HERE/sdk/ffmpeg.diff"
+echo "SDK pronto em $SDK"

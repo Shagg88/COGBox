@@ -1,0 +1,13 @@
+# Opções só do build nativo (somadas depois das do launcher; a última vale)
+# texturas novas: sem hash na carga e sem orçamento por frame (sem placeholder/flicker)
+# o build nativo só tem Vulkan, seja qual for a API escolhida na interface
+--gow2_renderer_api=vulkan
+--gow2_renderer_texture_load_hash=false
+--gow2_renderer_texture_load_budget_ms=0
+# cópias para o espelho da GPU em lote (uma barreira + um comando por lote em vez de ~450 por frame)
+--gow2_renderer_vulkan_batch_guest_uploads=true
+--gow2_renderer_pending_rgba=4280295456
+# ring de upload na RAM do sistema em vez do BAR de 256 MB (RX 580 sem ReBAR)
+--gow2_renderer_vulkan_ring_sysmem=true
+# cópias guest->GPU em 3 threads (esperadas antes do submit): o que tirou o stutter de área nova
+--gow2_renderer_vulkan_copy_threads=3
