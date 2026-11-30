@@ -62,6 +62,9 @@ std::unique_ptr<Backend> CreateVulkanBackend() { return nullptr; }
 // a full memory barrier and its own copy command, ~450 a frame entering a new area): with this on, uploads only copy
 // into the ring and are recorded together, as one copy command with all their regions, right before the next GPU
 // work (EndPass, which every dispatch / copy / submit goes through, or BeginPass) - as Xenia batches its shared memory.
+REXCVAR_DEFINE_INT32(gow2_renderer_vulkan_copy_threads, 0, "Gears2",
+                     "Linux: worker threads for the guest-memory -> upload-ring copies (0 = on the render thread). The "
+                     "copies run in the background and are waited for before the list is submitted");
 REXCVAR_DEFINE_BOOL(gow2_renderer_vulkan_ring_sysmem, false, "Gears2",
                     "Linux: upload ring in cached system memory instead of the 256 MB BAR (CPU copies into write-combined "
                     "PCIe memory were 60% of new-texture time on an RX 580 without ReBAR)");
@@ -1108,7 +1111,8 @@ class VulkanBackend final : public Backend {
     if (!Record()) return;
     uint64_t at = 0;
     if (!RingAlloc(size, 16, at)) return;
-    std::memcpy(ring_.mapped + at, data, size);
+    if (copy_pool_ && size >= 16384) copy_pool_->Add(ring_.mapped + at, data, size);  // waited for in Submit
+    else std::memcpy(ring_.mapped + at, data, size);
     if (batch_guest_uploads_) {   // Linux port: recorded with the others by FlushGuestCopies
       if (!gcopies_.empty() && gcopies_.back().srcOffset + gcopies_.back().size == at &&
           gcopies_.back().dstOffset + gcopies_.back().size == guest_physical)
@@ -1910,6 +1914,7 @@ class VulkanBackend final : public Backend {
     return value;
   }
   uint64_t Submit() override {
+    if (copy_pool_) copy_pool_->Wait();  // the ring bytes of this list are written before the GPU can read them
     if (!ready_ || lost_) return submitted_;
     if (!cmd_) {  // nothing recorded: the last value is already the right one to wait for
       // Recording thread: an early submit may have only handed that value's list over - the frame's Submit still
@@ -4013,6 +4018,7 @@ class VulkanBackend final : public Backend {
       deferred_.clear();
       for (auto& b : blocks_) if (b.memory) vk_.vkFreeMemory(device_, b.memory, nullptr);  // 0.5.1
       blocks_.clear();
+      if (copy_pool_) copy_pool_->Wait();
       if (ring_.mapped) vk_.vkUnmapMemory(device_, ring_.memory);
       Free(ring_);
       Free(guest_);
@@ -5149,6 +5155,76 @@ class VulkanBackend final : public Backend {
   TextureHandle free_hint_ = 1;          // Linux port: no live texture below this slot (CreateTexture's search start)
   bool gflushing_ = false;
   const bool batch_guest_uploads_ = REXCVAR_GET(gow2_renderer_vulkan_batch_guest_uploads);
+  // Linux port: guest -> ring copies spread over worker threads. A new-area burst is 100-250 textures of guest memory
+  // copied by the render thread alone (60-85% of the burst's time, measured with perf on an FX-6300); the copies only
+  // have to land before the list's vkQueueSubmit2, so they run in the background in 64 KB pieces and Submit waits.
+  struct CopyPool {
+    struct Job { uint8_t* dst; const uint8_t* src; size_t size; };
+    explicit CopyPool(int n) {
+      for (int i = 0; i < n; ++i) threads.emplace_back([this, i] {
+        char name[16]; std::snprintf(name, sizeof name, "VkGuestCopy%d", i);
+        pthread_setname_np(pthread_self(), name);
+        Run();
+      });
+    }
+    ~CopyPool() {
+      { std::lock_guard<std::mutex> l(m); quit = true; }
+      cv.notify_all();
+      for (auto& t : threads) t.join();
+    }
+    void Add(uint8_t* dst, const void* src, size_t size) {
+      constexpr size_t kPiece = 64 * 1024;
+      const uint8_t* s = static_cast<const uint8_t*>(src);
+      {
+        std::lock_guard<std::mutex> l(m);
+        for (size_t o = 0; o < size; o += kPiece) jobs.push_back({dst + o, s + o, std::min(kPiece, size - o)});
+        pending += (size + kPiece - 1) / kPiece;
+      }
+      cv.notify_all();
+    }
+    void Wait() {
+      if (!pending.load(std::memory_order_acquire)) return;
+      for (Job j; Take(j);) Do(j);  // help with what is still queued
+      std::unique_lock<std::mutex> l(m);
+      done_cv.wait(l, [this] { return pending.load(std::memory_order_acquire) == 0; });
+    }
+   private:
+    bool Take(Job& j) {
+      std::lock_guard<std::mutex> l(m);
+      if (jobs.empty()) return false;
+      j = jobs.front();
+      jobs.pop_front();
+      return true;
+    }
+    void Do(const Job& j) {
+      std::memcpy(j.dst, j.src, j.size);
+      if (pending.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        std::lock_guard<std::mutex> l(m);
+        done_cv.notify_all();
+      }
+    }
+    void Run() {
+      for (;;) {
+        Job j;
+        {
+          std::unique_lock<std::mutex> l(m);
+          cv.wait(l, [this] { return quit || !jobs.empty(); });
+          if (quit && jobs.empty()) return;
+          j = jobs.front();
+          jobs.pop_front();
+        }
+        Do(j);
+      }
+    }
+    std::mutex m;
+    std::condition_variable cv, done_cv;
+    std::deque<Job> jobs;
+    std::atomic<size_t> pending{0};
+    bool quit = false;
+    std::vector<std::thread> threads;
+  };
+  std::unique_ptr<CopyPool> copy_pool_ = REXCVAR_GET(gow2_renderer_vulkan_copy_threads) > 0
+      ? std::make_unique<CopyPool>(std::min(REXCVAR_GET(gow2_renderer_vulkan_copy_threads), 8)) : nullptr;
   std::vector<TextureHandle> att_layout_;  // patch 0100: textures put in an attachment layout, not yet back in GENERAL
   std::vector<VkImageMemoryBarrier2> pending_img_;  // patch 0082: queued barriers, sent by FlushBarriers
   bool pending_mem_ = false;
