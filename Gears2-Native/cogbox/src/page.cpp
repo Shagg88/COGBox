@@ -1664,6 +1664,7 @@ static AutoPlan auto_plan(App &a, int g)
     int fps = p.tier == 2 ? (hz >= 115 ? 5 : 3) : p.tier == 1 ? (hz >= 115 ? 5 : 3) : (deck ? 2 : 3);
     if (p.tier == 1 && res == 1 && sh > 1080) fps = 3;   // mid cards at 1440p: 60
     int pool = p.vramMB >= 8000 ? 2 : 1;                   // Large (256 MB) / Standard
+    if (g == static_cast<int>(gs::Game::Gears2)) pool = 0;  // GitHub #507: Gears 2 keeps its own 140 MB pool
     // to-do list 25 Nov: the frame-rate limit is the player's own setting, as with the presets - suggested, not applied
     p.set = { { "AAMode", 1 }, { "Resolution", res }, { "Vsync", 1 }, { "Pool", pool },
               { "Aniso", p.tier >= 1 ? 1 : 0 }, { "Trilinear", 1 }, { "FrameGen", 0 }, { "Preset", 3 } };

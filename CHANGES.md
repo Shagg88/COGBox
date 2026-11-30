@@ -104,6 +104,8 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   Gears 3, Judgment). **Camera shake (walking)** (#474, #487). Social pop-ups can be turned off (#485).
 - **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
   prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
+- **Gears 2 crash in large levels fixed** (#507): Texture memory above the game's own 140 MB (Standard 196 / Large 256) could
+  run Gears 2 out of memory in levels like Riftworm. Gears 2 now always uses its own pool; the larger sizes are greyed for Gears 2 (the other games keep them).
 - **RecompLauncher**: the release carries `recomplauncher.json`: RecompLauncher shows the four games as tiles and starts
   them through COGBox (`CogBox.exe --play <game>`), never a game program directly. Started by RecompLauncher
   (`RECOMPLAUNCHER=1`), COGBox leaves updating to it; started any other way, nothing changes.

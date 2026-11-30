@@ -1534,6 +1534,9 @@ Availability choice_available(const Option& o, Game g, int index) {
     if (o.id == "AAMode" && index == 5 && g != Game::Gears2 && g != Game::Gears3) { a.ok = false; a.why = "Gears 2 and Gears 3 for now."; }   // notes/80 s.7
     if (o.id == "Players" && index + 1 > max_local_players(g)) { a.ok = false; a.why = "The game allows two local players only."; }   // GitHub #443
     if (o.id == "DoF" && index == 2 && g != Game::Gears3 && g != Game::Judgment) { a.ok = false; a.why = "Gears 3 and Judgment only."; }   // TODO 24 Nov item 4
+    // GitHub #507 (0.7.0, Shagg 29 Nov): in Gears 2 any pool above the game's own 140 MB can run the game out of memory in
+    // large levels (Riftworm: Standard 196 and Large 256 crashed, Game's own loaded) - Gears 2 keeps its own size
+    if (o.id == "Pool" && index > 0 && g == Game::Gears2) { a.ok = false; a.why = "Not in Gears 2 - a larger pool can run it out of memory in large levels (GitHub #507)."; }
     return a;
 }
 
@@ -1680,7 +1683,9 @@ void apply_preset(Settings& s, int p) {
 void set_value(Game g, Settings& s, const std::string& id, double value) {
     const Option* o = find_option(g, id);
     if (o) value = clamp_value(*o, value, nullptr);
-    if (id == "Preset") { s.set("Preset", value); apply_preset(s, static_cast<int>(value)); return; }   // PS1 592
+    if (id == "Preset") { s.set("Preset", value); apply_preset(s, static_cast<int>(value));
+        if (g == Game::Gears2 && s.i("Pool") > 0) s.set("Pool", 0);   // GitHub #507
+        return; }   // PS1 592
     double old = s.f(id);
     s.set(id, value);
     const bool dofSharpOnly = id == "DoF" && old != 0 && value != 0;   // TODO 24 Nov item 4: On <-> On - sharp is no preset change
@@ -1848,6 +1853,7 @@ Settings Store::view(Game g, const Environment& env) const {
         s.set("DofScale", 0);
     }
     if (s.i("DoF") == 2 && !choice_available(*find_option(g, "DoF"), g, 2).ok) s.set("DoF", 1);
+    if (g == Game::Gears2 && s.i("Pool") > 0) s.set("Pool", 0);   // GitHub #507: Gears 2 keeps its own pool
     if ((g == Game::Gears1 || g == Game::Judgment) && !own_show_fps(env) && s.i("FpsMode") == 3) s.set("FpsMode", 0); // PS1 475
     if (g == Game::Gears1 && !gears1_lang(s.i("Lang"))) s.set("Lang", 0);   // a language Gears 1 has no text for
     return s;
@@ -2483,6 +2489,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // PS1 860-864: texture pool (-1 = the port's own default; Judgment then 200)
     if (avail("Pool")) {
         int mb = k_poolMb[std::max(0, std::min(2, s.i("Pool")))];   // a saved 320 MB (3) is sent as 256 now
+        if (g == Game::Gears2) mb = 0;   // GitHub #507: Gears 2 always plays with its own 140 MB pool (0 = the game's own; -1 would be the port default 196)
         if (mb < 0 && isGJ) mb = 200;
         if (mb < 0 && isG1) mb = 196;   // as Gears 2 (the same 140 MB pool on the disc)
         if (mb >= 0) {

@@ -2036,3 +2036,4 @@ Gears 1's engine (2006) is not offered this (its character LOD was never tested)
 Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one. = Steam Deck: 60 é o limite recomendado. 40 no Deck LCD (tela a 40 Hz) ou 45 no Deck OLED (tela a 45 Hz), ajustado no menu de Desempenho do Steam, economiza bateria e continua fluido. Deixe o limite do próprio Steam desligado ao usar este.
 - RecompLauncher keeps it up to date. = - o RecompLauncher o mantém atualizado.
 RecompLauncher keeps COGBox up to date - update it there. = O RecompLauncher mantém o COGBox atualizado - atualize-o por lá.
+Not in Gears 2 - a larger pool can run it out of memory in large levels (GitHub #507). = Não no Gears 2 - um pool maior pode esgotar a memória em fases grandes (GitHub #507).
