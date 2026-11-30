@@ -2050,4 +2050,4 @@ Experimental - DirectX 12 is the tested renderer and gets every fix first. Vulka
 sharpest for your screen = 最适合你屏幕的清晰度
 With Ultrawide on, each choice draws a wider but shorter picture than its name - its real size is shown next to it. Pick the one marked "sharpest for your screen": a smaller one is stretched up and looks blurry. = 开启超宽屏时，每个选项绘制的画面比名称更宽但更矮，实际尺寸显示在旁边。请选择标有“最适合你屏幕的清晰度”的选项：较小的会被拉伸，看起来模糊。
 Show render details = 显示渲染详情
-With the FPS bar: a second line with the graphics API and card, the picture size the game draws against your screen, and the anti-aliasing or upscaler really in use - from the game itself, not the settings. = 配合 FPS 条：第二行显示图形 API 和显卡、游戏实际绘制的画面尺寸与屏幕尺寸，以及实际使用的抗锯齿或放大器——来自游戏本身，而非设置。
+One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom). = 游戏上方一条栏显示全部信息：帧率、图形 API 和显卡、游戏实际绘制的画面尺寸与屏幕尺寸、实际使用的抗锯齿或放大器，以及 CPU / GPU / 显存 / 内存占用——来自游戏本身，而非设置。会自动打开 FPS 条（默认在顶部，除非你选了底部）。

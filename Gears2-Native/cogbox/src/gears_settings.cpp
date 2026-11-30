@@ -207,7 +207,7 @@ std::vector<Option> make_options(Game g) {
                "the game's built-in FPS / frame-time column.", 336));
     // GitHub #516 (Mr. Jericho): what the game really renders, under the FPS bar
     add(make("FpsDetails", "Show render details", Tab::Display, Kind::Bool, OWN, 0,
-             "With the FPS bar: a second line with the graphics API and card, the picture size the game draws against your screen, and the anti-aliasing or upscaler really in use - from the game itself, not the settings.", 0));
+             "One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom).", 0));
     add(make("ShowPing", "Show ping", Tab::Display, Kind::Bool, OWN, 0,
              "Online: your ping to the host of the match or party, in the FPS bar (or in a bar of its own at the top when "
              "the FPS counter is off). When you host, the worst ping among your players.", 0));
@@ -3025,9 +3025,11 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         a.push_back(std::string("--cogbox_match_chat=") + (s.b("MatchChat") ? "true" : "false"));
     if (cap_exe(env, "cogbox_match_chat_background"))
         a.push_back(std::string("--cogbox_match_chat_background=") + (s.i("MatchChatBackground") == 1 ? "none" : "dark"));
-    // GitHub #516: the FPS bar's details line (the bar only: FpsMode 1 / 2; an exe that has it)
-    if (s.b("FpsDetails") && (s.i("FpsMode") == 1 || s.i("FpsMode") == 2) && cap_exe(env, "gow2_fps_bar_details"))
-        a.push_back("--gow2_fps_bar_details=true");
+    // GitHub #516 (Shagg 22:06: the overlay should include the frame rate and everything in one bar): "Show render
+    // details" turns our FPS bar on (top, or bottom if chosen) and adds the details to it; the game's own column (3) stays
+    const bool details = s.b("FpsDetails") && cap_exe(env, "gow2_fps_bar_details");
+    if (details) a.push_back("--gow2_fps_bar_details=true");
+    if (details && s.i("FpsMode") != 1 && s.i("FpsMode") != 2) a.push_back("--gow2_fps_bar=top");
     // PS1 929: FPS counter
     switch (s.i("FpsMode")) {
     case 1: a.push_back("--gow2_fps_bar=top"); break;
