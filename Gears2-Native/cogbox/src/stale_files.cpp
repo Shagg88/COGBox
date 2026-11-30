@@ -270,6 +270,24 @@ void stale_cleanup_startup(App &a, const std::string &prevVersion)
         make_dirs(shippedDir);
         write_file(join(shippedDir, std::string("SHA256SUMS-") + COGBOX_VERSION + ".txt"), sumsText);
     }
+    // 0.7.0 (one packing pass): the packer writes every earlier release's program-file hashes to stale_known.txt beside
+    // CogBox.exe - read as well as the compiled-in stale_known.h (a hash per line; '#' lines are comments)
+    {
+        std::string t;
+        if (read_file(join(root, "stale_known.txt"), t, 4 << 20)) {
+            size_t at = 0, n = 0;
+            while (at < t.size()) {
+                size_t e = t.find('\n', at);
+                if (e == std::string::npos) e = t.size();
+                std::string ln = t.substr(at, e - at);
+                while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t')) ln.pop_back();
+                for (char &c : ln) c = (char)std::tolower((unsigned char)c);
+                if (is_hex64(ln)) { extra.insert(ln); ++n; }
+                at = e + 1;
+            }
+            log += "stale_known.txt: " + std::to_string(n) + " past program-file hashes\r\n";
+        }
+    }
     // look
     std::vector<std::wstring> files;
     walk(rootW, L"", false, 0, files);
