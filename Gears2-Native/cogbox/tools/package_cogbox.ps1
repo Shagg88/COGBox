@@ -196,11 +196,12 @@ if (@($ports | Where-Object { $_.dlssg }).Count) {
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O="?NVIDIA Corporation') { $problems += "not validly signed by NVIDIA: $fp ($($sig.Status))" }
   }
 }
-# cleanup049: every .exe / .dll any earlier release shipped must be in src\stale_known.h, or the launcher being packed
-# can't recognise it as COGBox's own when this release is unzipped over that one (stale_files.cpp). The lists: the
+# cleanup049: every .exe / .dll any earlier release shipped must be known to the launcher (src\stale_known.h compiled in,
+# or stale_known.txt beside it since 0.7.0), or it can't recognise it as COGBox's own when this release is unzipped over
+# that one (stale_files.cpp). The lists: the
 # SHA256SUMS.txt inside every archive in releases\<version>\ (finals, re-spins *.zip.old-* / *.zip.NNNN, test and rc
-# builds), a SHA256SUMS*.txt kept beside them, and cogbox\test\stale_releases\*.txt. A hash missing from the header:
-# the header is regenerated here and the packing FAILS - rebuild CogBox.exe (it compiles the header in) and pack again.
+# builds), a SHA256SUMS*.txt kept beside them, and cogbox\test\stale_releases\*.txt. 0.7.0: a hash missing from the header
+# no longer fails the packing - every past hash ships in stale_known.txt (written below), which the launcher also reads.
 $knownFile = Join-Path $cogbox 'src\stale_known.h'
 $known = @{}
 foreach ($km in [regex]::Matches((Get-Content -Raw -LiteralPath $knownFile), '"([0-9a-f]{64})"')) { $known[$km.Groups[1].Value] = 1 }
