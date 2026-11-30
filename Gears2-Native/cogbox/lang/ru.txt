@@ -2041,3 +2041,8 @@ Gears 1's engine (2006) is not offered this (its character LOD was never tested)
 Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one. = Steam Deck: рекомендуемое ограничение — 60. 40 на Deck с LCD (экран 40 Гц) или 45 на Deck с OLED (экран 45 Гц), заданные в меню производительности Steam, экономят заряд и остаются плавными. Когда используете это, выключите собственное ограничение кадров Steam.
 - RecompLauncher keeps it up to date. = - RecompLauncher обновляет его сам.
 RecompLauncher keeps COGBox up to date - update it there. = RecompLauncher сам обновляет COGBox - обновляйте его там.
+Mouse wheel switches weapons = Колесо мыши переключает оружие
+Mouse wheel up = Колесо мыши вверх
+Mouse wheel down = Колесо мыши вниз
+The mouse wheel needs the next COGBox runtime - choose another key. = Для колеса мыши нужна следующая среда выполнения COGBox - выберите другую клавишу.
+With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = С клавиатурой и мышью: прокрутка вверх выбирает следующее оружие, вниз - предыдущее, в порядке 1, 2, 3, 4 от последнего выбранного (Judgment: любое направление переключает оружие). Клавиши Колесо вверх / вниз ничего не делают, пока это включено.

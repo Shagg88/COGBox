@@ -1938,3 +1938,8 @@ Gears 1's engine (2006) is not offered this (its character LOD was never tested)
 Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one. = Steam Deck: a 60 az ajánlott korlát. A 40 az LCD Decken (40 Hz-es kijelzővel) vagy a 45 az OLED Decken (45 Hz-es kijelzővel), a Steam Teljesítmény menüjében beállítva, kíméli az akkut és folyamatos marad. Ha ezt használod, a Steam saját korlátját hagyd kikapcsolva.
 - RecompLauncher keeps it up to date. = - a RecompLauncher tartja naprakészen.
 RecompLauncher keeps COGBox up to date - update it there. = A RecompLauncher tartja naprakészen a COGBoxot - ott frissítsd.
+Mouse wheel switches weapons = Az egérgörgő fegyvert vált
+Mouse wheel up = Egérgörgő fel
+Mouse wheel down = Egérgörgő le
+The mouse wheel needs the next COGBox runtime - choose another key. = Az egérgörgőhöz a következő COGBox futtatókörnyezet kell - válassz másik billentyűt.
+With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = Billentyűzettel és egérrel: felfelé görgetve a következő, lefelé az előző fegyver jön, 1, 2, 3, 4 sorrendben a legutóbb választott fegyvertől (Judgment: mindkét irány fegyvert vált). Az Egérgörgő fel / le billentyűk nem csinálnak semmit, amíg ez be van kapcsolva.

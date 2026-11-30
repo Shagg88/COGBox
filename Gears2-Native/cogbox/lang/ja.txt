@@ -2039,3 +2039,8 @@ Gears 1's engine (2006) is not offered this (its character LOD was never tested)
 Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one. = Steam Deck：推奨の上限は60です。LCD版Deckでは40（画面40 Hz）、OLED版Deckでは45（画面45 Hz）をSteamのパフォーマンスメニューで設定すると、バッテリーを節約しつつ滑らかです。これを使うときはSteam自体のフレーム制限をオフにしてください。
 - RecompLauncher keeps it up to date. = - RecompLauncher が最新の状態に保ちます。
 RecompLauncher keeps COGBox up to date - update it there. = COGBox は RecompLauncher が最新の状態に保ちます。RecompLauncher で更新してください。
+Mouse wheel switches weapons = マウスホイールで武器を切り替え
+Mouse wheel up = マウスホイール上
+Mouse wheel down = マウスホイール下
+The mouse wheel needs the next COGBox runtime - choose another key. = マウスホイールには次の COGBox ランタイムが必要です。別のキーを選んでください。
+With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = キーボードとマウス使用時：上にスクロールで次の武器、下で前の武器に、最後に選んだ武器から 1、2、3、4 の順で切り替えます（Judgment：どちら向きでも武器を切り替えます）。この設定がオンの間、マウスホイール上 / 下のキーは何もしません。
