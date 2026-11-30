@@ -104,6 +104,8 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   Gears 3, Judgment). **Camera shake (walking)** (#474, #487). Social pop-ups can be turned off (#485).
 - **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
   prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
+- **Gears 1 about 6% faster at high resolutions**: it copied one picture twice every frame; the repeat is skipped now
+  (177 -> 187 fps at 1440p on an RTX 3080 Ti, same picture).
 - **Render details in the FPS bar** (#516): Display -> "Show render details" adds a line under the FPS bar with the graphics
   API and card, the picture size the game really draws against your screen, the anti-aliasing / upscaler in use, and CPU,
   GPU, video memory and memory use.

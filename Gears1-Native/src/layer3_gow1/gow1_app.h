@@ -136,6 +136,9 @@ class Gow1App : public rex::ReXApp {
     game_default("gow2_ao_add_at_scene_copy", "true");
     game_default("gow2_renderer_resolve_through", "true");
     game_default("gow2_renderer_fused_scaled_resolve", "true");
+    // 0.7.0 (jobs 2414 / 2415): Gears 1 makes one exact repeat copy a frame; skipping it = 177 -> 187 fps at 1440p, the
+    // same picture (screenshots: mean difference 0.3 / 255, run-to-run noise)
+    game_default("gow2_renderer_skip_repeat_resolves", "true");
     game_default("gow2_renderer_fused_scaled_kinds", "1");
     // Gears 1's D3D (an older XDK) clears with its own shader pair - measured in job 684 (the renderer's learning
     // switch found 0A6D1DD7767FDF27 / 2E372EA28CC404B7 on 4,800 clears per 300 frames; the other games' pair never appears).
