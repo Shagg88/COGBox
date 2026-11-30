@@ -12,6 +12,8 @@ struct XenosOverlayInfo {
   std::string aa;                // the upscaler's status ("DLSS DLAA 2560x1072 -> 2560x1072 ...") or "SMAA" / "no anti-aliasing"
   uint32_t scene_w = 0, scene_h = 0;   // the largest colour copy of the game's picture (the scene as drawn, at the render scale)
   uint32_t scale = 0;                  // the render scale (1-4)
+  double gpu_busy = -1.0;              // our GPU work's share of wall time since the last publish, 0-1 (-1 = unknown)
+  uint64_t vram_used = 0, vram_budget = 0;   // this process's video memory and the OS budget (D3D12; 0 = unknown)
 };
 
 inline std::mutex g_xenos_overlay_mutex;

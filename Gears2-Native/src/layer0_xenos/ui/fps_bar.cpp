@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <string>
 
@@ -39,6 +40,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>   // GitHub #516: K32GetProcessMemoryInfo (kernel32)
 #endif
 
 REXCVAR_DEFINE_STRING(gow2_fps_bar, "off", "Gears2",
@@ -68,6 +70,8 @@ class FpsBar final : public rex::ui::ImGuiDialog {
  public:
   XenosOverlayInfo info_;                               // GitHub #516
   std::chrono::steady_clock::time_point info_time_{};
+  uint64_t cpu_prev_ = 0, ram_bytes_ = 0;   // GitHub #516: process CPU time (100 ns), working set
+  double cpu_share_ = -1.0;
   FpsBar(rex::ui::ImGuiDrawer* drawer, bool top, bool fps, bool ping)
       : ImGuiDialog(drawer), top_(top), show_fps_(fps), show_ping_(ping) {}
   // 0.2.1 (patch 42): the bar is redrawn with each game frame anyway; asking for more made NVIDIA / RTSS count the
@@ -133,12 +137,38 @@ class FpsBar final : public rex::ui::ImGuiDialog {
     if (!text[0]) return;   // ping only, and no session to show it for
     // GitHub #516: the details line (only with the frame-rate part of the bar)
     if (show_fps_ && REXCVAR_GET(gow2_fps_bar_details)) {
-      if ((now - info_time_) > std::chrono::milliseconds(500)) { info_ = XenosOverlayGet(); info_time_ = now; }
+      if ((now - info_time_) > std::chrono::milliseconds(500)) {
+        info_ = XenosOverlayGet();
+#ifdef _WIN32
+        // this process's CPU use (share of all logical processors) and memory (working set), twice a second
+        FILETIME c0, e0, k0, u0;
+        if (GetProcessTimes(GetCurrentProcess(), &c0, &e0, &k0, &u0)) {
+          const uint64_t cpu100ns = (uint64_t(k0.dwHighDateTime) << 32 | k0.dwLowDateTime) + (uint64_t(u0.dwHighDateTime) << 32 | u0.dwLowDateTime);
+          if (info_time_.time_since_epoch().count() && cpu100ns >= cpu_prev_) {
+            SYSTEM_INFO si; GetSystemInfo(&si);
+            const double wall100ns = std::chrono::duration<double>(now - info_time_).count() * 1e7;
+            cpu_share_ = wall100ns > 0 ? double(cpu100ns - cpu_prev_) / (wall100ns * std::max<DWORD>(1, si.dwNumberOfProcessors)) : -1.0;
+          }
+          cpu_prev_ = cpu100ns;
+        }
+        PROCESS_MEMORY_COUNTERS pmc{}; pmc.cb = sizeof(pmc);
+        ram_bytes_ = K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)) ? uint64_t(pmc.WorkingSetSize) : 0;
+#endif
+        info_time_ = now;
+      }
       std::string line = info_.renderer.empty() ? std::string("renderer starting") : info_.renderer;
       if (info_.scene_w && info_.scene_h)
         line += "     picture " + std::to_string(info_.scene_w) + "x" + std::to_string(info_.scene_h) + " (" +
                 std::to_string(info_.scale) + "x) on " + std::to_string(int(io.DisplaySize.x)) + "x" + std::to_string(int(io.DisplaySize.y));
       if (!info_.aa.empty()) line += "     " + info_.aa;
+      // usage: our process's CPU share of all cores, our GPU work's share of the time, video memory, process memory
+      char use[160];
+      std::snprintf(use, sizeof(use), "\nCPU %s     GPU %s     VRAM %s     RAM %s",
+                    cpu_share_ >= 0 ? std::format("{:.0f}%", cpu_share_ * 100).c_str() : "--",
+                    info_.gpu_busy >= 0 ? std::format("{:.0f}%", info_.gpu_busy * 100).c_str() : "--",
+                    info_.vram_used ? std::format("{:.1f} / {:.1f} GB", info_.vram_used / 1073741824.0, info_.vram_budget / 1073741824.0).c_str() : "--",
+                    ram_bytes_ ? std::format("{:.1f} GB", ram_bytes_ / 1073741824.0).c_str() : "--");
+      line += use;
       const size_t used = std::strlen(text);
       std::snprintf(text + used, sizeof(text) - used, "\n%s", line.c_str());
     }

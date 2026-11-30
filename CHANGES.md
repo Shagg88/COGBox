@@ -105,7 +105,8 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
 - **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
   prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
 - **Render details in the FPS bar** (#516): Display -> "Show render details" adds a line under the FPS bar with the graphics
-  API and card, the picture size the game really draws against your screen, and the anti-aliasing / upscaler in use.
+  API and card, the picture size the game really draws against your screen, the anti-aliasing / upscaler in use, and CPU,
+  GPU, video memory and memory use.
 - **Ultrawide screens (21:9 up to 32:9): Render resolution shows the real picture size** (#438). With Ultrawide on, "1440p"
   draws a wider but shorter picture (2560x1072 on a 3440x1440 screen) that was stretched up and looked blurry. Each choice
   now shows its size, the sharp one is marked "sharpest for your screen", and the recommended settings pick it.
