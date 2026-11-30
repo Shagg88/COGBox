@@ -62,6 +62,9 @@ std::unique_ptr<Backend> CreateVulkanBackend() { return nullptr; }
 // a full memory barrier and its own copy command, ~450 a frame entering a new area): with this on, uploads only copy
 // into the ring and are recorded together, as one copy command with all their regions, right before the next GPU
 // work (EndPass, which every dispatch / copy / submit goes through, or BeginPass) - as Xenia batches its shared memory.
+REXCVAR_DEFINE_BOOL(gow2_renderer_vulkan_ring_sysmem, false, "Gears2",
+                    "Linux: upload ring in cached system memory instead of the 256 MB BAR (CPU copies into write-combined "
+                    "PCIe memory were 60% of new-texture time on an RX 580 without ReBAR)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_vulkan_batch_guest_uploads, false, "Gears2",
                     "Linux port: guest-memory uploads recorded as one batched copy before the next GPU work");
 
@@ -3885,7 +3888,8 @@ class VulkanBackend final : public Backend {
     if (!MakeBuffer(ring, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                               VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, ring_, true,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+                    REXCVAR_GET(gow2_renderer_vulkan_ring_sysmem) ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT
+                                                                  : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
       error = "upload ring";
       return false;
     }
@@ -4106,12 +4110,18 @@ class VulkanBackend final : public Backend {
   // One vkAllocateMemory per texture made streaming expensive (and the allocation count is limited); D3D12 places its
   // textures in heaps. Blocks are 64 MB of one memory type; ranges are first-fit, neighbours merged on free. Only
   // optimal-tiling images live in them, so bufferImageGranularity doesn't apply between neighbours.
-  struct MemBlock { VkDeviceMemory memory = VK_NULL_HANDLE; uint32_t type = 0; std::map<VkDeviceSize, VkDeviceSize> free; };
+  struct MemBlock {
+    VkDeviceMemory memory = VK_NULL_HANDLE; uint32_t type = 0; std::map<VkDeviceSize, VkDeviceSize> free;
+    VkDeviceSize max_free = 0;  // upper bound of the largest free range: full/fragmented blocks are skipped without a walk
+  };
   std::vector<MemBlock> blocks_;
   static constexpr VkDeviceSize kBlockSize = VkDeviceSize(64) << 20;
   static bool TakeRange(MemBlock& b, VkDeviceSize size, VkDeviceSize align, VkDeviceSize* out) {
+    if (size > b.max_free) return false;
+    VkDeviceSize largest = 0;
     for (auto it = b.free.begin(); it != b.free.end(); ++it) {
       const VkDeviceSize f0 = it->first, f1 = it->first + it->second;
+      largest = std::max(largest, it->second);
       const VkDeviceSize start = (f0 + align - 1) / align * align;
       if (start + size > f1) continue;
       b.free.erase(it);
@@ -4120,6 +4130,7 @@ class VulkanBackend final : public Backend {
       *out = start;
       return true;
     }
+    b.max_free = largest;  // exact after a full walk that failed
     return false;
   }
   bool SubAllocateImage(VkImage image, Texture& t) {
@@ -4154,6 +4165,7 @@ class VulkanBackend final : public Backend {
       nb.memory = m;
       nb.type = i;
       nb.free[0] = kBlockSize;
+      nb.max_free = kBlockSize;
       blocks_.push_back(std::move(nb));
       if (!TakeRange(blocks_.back(), mr.size, align, &off)) return false;
       t.block = uint32_t(blocks_.size() - 1); t.mem_offset = off; t.mem_size = mr.size;
@@ -4172,6 +4184,7 @@ class VulkanBackend final : public Backend {
     }
     auto next = std::next(it);  // and the one after
     if (next != f.end() && it->first + it->second == next->first) { it->second += next->second; f.erase(next); }
+    blocks_[bi].max_free = std::max(blocks_[bi].max_free, it->second);
   }
   void FreeTextureMemory(Texture& t) {  // a texture that never went live
     if (t.block != UINT32_MAX) { FreeRange(t.block, t.mem_offset, t.mem_size); t.block = UINT32_MAX; }

@@ -1,5 +1,0 @@
-In file included from src/mods.cpp:8:
-src/app.h:5:10: fatal error: 'windows.h' file not found
-    5 | #include <windows.h>
-      |          ^~~~~~~~~~~
-1 error generated.

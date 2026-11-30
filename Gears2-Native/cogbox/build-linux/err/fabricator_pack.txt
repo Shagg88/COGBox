@@ -1,4 +1,0 @@
-src/fabricator_pack.cpp:12:10: fatal error: 'windows.h' file not found
-   12 | #include <windows.h>
-      |          ^~~~~~~~~~~
-1 error generated.

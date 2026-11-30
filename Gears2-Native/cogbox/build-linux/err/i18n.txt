@@ -1,4 +1,0 @@
-src/i18n.cpp:5:10: fatal error: 'windows.h' file not found
-    5 | #include <windows.h>
-      |          ^~~~~~~~~~~
-1 error generated.
