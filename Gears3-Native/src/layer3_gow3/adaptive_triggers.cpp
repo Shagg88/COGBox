@@ -33,6 +33,7 @@
 #include <rex/runtime.h>
 
 #include <ue3/objects.h>
+#include <ue3/weapon_slots.h>       // SDK patch 138: wheel skips empty weapon slots
 #include <ue3/weapon_state_log.h>  // --gow3_log_weapon_state (shared with the other games)
 
 #include "gow3_addresses.h"
@@ -119,6 +120,10 @@ REXCVAR_DEFINE_BOOL(gow3_log_weapon_state, false, "Gears3",
                     "Log one line when a local player's pawn, weapon, pending weapon switch or network role changes "
                     "(co-op weapon / turret reports) - log only");
 bool g_weaponLogOn = false;   // read once with the trigger options, before the first table search
+// SDK patch 138: with keyboard and mouse and wheel weapon cycling on at start (--mnk_mode, --mnk_wheel_weapon_cycle,
+// read once), the wheel's weapon cycling skips empty slots (layer 2 ue3/weapon_slots.h; switched on later in the game,
+// it steps through every slot until the next start)
+bool g_wheelOn = false;
 
 struct Props {
   // classes (found a slice of the object table at a time - FindClassRange - so a class not loaded yet never costs a
@@ -156,9 +161,12 @@ struct Props {
     const bool impulse = !g_impulseOn || step({{&ammoClass, "GearWeapon"}, {&ffmClass, "ForceFeedbackManager"}});
     // the weapon log's class, the same sliced lookup; waited for as the optional ones
     const bool weaponLog_found = !g_weaponLogOn || step({{&weaponLog.invManagerClass, "InventoryManager"}});
+    // SDK patch 138: the wheel's weapon-slot classes, the same sliced lookup; waited for as the optional ones
+    const bool wheel_found = !g_wheelOn || step({{&wheelSlots.weaponClass, "GearWeapon"}, {&wheelSlots.inventoryClass, "Inventory"},
+                                                 {&wheelSlots.invManagerClass, "InventoryManager"}});
     if (cursor + 16384 >= total) cursor = 0, passes++;
     else cursor += 16384;
-    if (!required || (!(optional && impulse && weaponLog_found) && passes < 2)) return false;
+    if (!required || (!(optional && impulse && weaponLog_found && wheel_found) && passes < 2)) return false;
     gamePlayers = obj::PropertyOffset(engine, "GamePlayers");
     actorOfPlayer = obj::PropertyOffset(player, "Actor");
     controllerId = obj::PropertyOffset(localPlayer, "ControllerId");
@@ -177,12 +185,14 @@ struct Props {
                 cinematicMask, meleeing, meleeingMask);
     if (g_impulseOn) FindImpulse();
     if (g_weaponLogOn) ue3::WeaponLogFindProps("gow3", weaponLog, pawn, actor);
+    if (g_wheelOn) ue3::WeaponSlotsFindProps("gow3", wheelSlots, pawn);   // SDK patch 138
     done = true;
     return true;
   }
   // 0.6.3 impulse triggers (GitHub #245): the engine's per-shot signals on Pawn, the weapon's ammo count and the game's
   // vibration option (VibrationAllowed). -1 / 0: not found - that signal is not used.
   ue3::WeaponLogProps weaponLog;   // --gow3_log_weapon_state (-1 / 0: not found - logged as "?")
+  ue3::WeaponSlotProps wheelSlots;   // SDK patch 138 (wheel weapon cycling skips empty slots)
   uint32_t ammoClass = 0, priClass = 0, ffmClass = 0;
   int flashCount = -1, flashLocation = -1, ammoUsed = -1, pri = -1, priVibration = -1, ffm = -1, ffmAllows = -1;
   uint32_t priVibrationMask = 0, ffmAllowsMask = 0;
@@ -478,12 +488,13 @@ void Gow3AdaptiveTriggersTick(bool in_front_end) {
     adaptive = rex::input::InputSystem::AdaptiveTriggersEnabled() ? 1 : 0;
     impulse = g_impulseOn = rex::input::InputSystem::TriggerRumbleEnabled();
     g_weaponLogOn = REXCVAR_GET(gow3_log_weapon_state);
+    g_wheelOn = rex::cvar::Query<bool>("mnk_mode") && rex::cvar::Query<bool>("mnk_wheel_weapon_cycle");   // SDK patch 138
     if (adaptive) REXLOG_INFO("adaptive triggers: Gears 3 weapon feel for DualSense pads on (GitHub #245)");
     if (impulse) REXLOG_INFO("impulse triggers: Gears 3 trigger pulses for Xbox pads on (GitHub #245)");
     pause_gate = gow3::PauseFullscreenWanted(REXCVAR_GET(gow3_pause_fullscreen), rex::cvar::Query<uint32_t>("local_players")) &&
                  PauseGateFn() != nullptr;
   }
-  if (!adaptive && !impulse && !test && !g_weaponLogOn && !pause_gate) return;
+  if (!adaptive && !impulse && !test && !g_weaponLogOn && !pause_gate && !g_wheelOn) return;
   const Clock::time_point now = Clock::now();
   static Clock::time_point next{};
   const bool step = now >= next;   // the DualSense feel's (and the table search's) 125 ms step
@@ -505,6 +516,9 @@ void Gow3AdaptiveTriggersTick(bool in_front_end) {
     ue3::WeaponStateLogTick("gow3", {gow3::addr::kGEngine, g_p.gamePlayers, g_p.actorOfPlayer, g_p.pawnOfController, g_p.weapon,
                                    g_p.localPlayer, g_p.playerController, g_p.pawn},
                             g_p.weaponLog);
+  if (g_wheelOn && step)   // SDK patch 138: the keyboard/mouse player's filled weapon slots, for the wheel
+    ue3::WeaponSlotsTick("gow3", g_p.wheelSlots, gow3::addr::kGEngine, g_p.gamePlayers, g_p.actorOfPlayer, g_p.controllerId,
+                         g_p.pawnOfController, g_p.worldInfoOfActor, g_p.pauser, g_p.localPlayer, g_p.playerController, g_p.pawn);
   if (!step && !impulse) return;
   rex::input::InputSystem* input = Input();
   if (!input) return;

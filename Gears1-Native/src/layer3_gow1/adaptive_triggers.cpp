@@ -38,6 +38,7 @@
 #include <rex/runtime.h>
 
 #include <ue3/objects.h>
+#include <ue3/weapon_slots.h>       // SDK patch 138: wheel skips empty weapon slots
 #include <ue3/weapon_state_log.h>  // --gow1_log_weapon_state
 
 #include <algorithm>
@@ -129,6 +130,10 @@ constexpr int kGamePlayersFromCode = 0x29C;
 // --pad_trigger_rumble (0.6.3), set by the tick before the first table search (and before the worker thread starts)
 bool g_impulseOn = false;
 bool g_weaponLogOn = false;   // 22 Nov: --gow1_log_weapon_state (read once, before the worker starts)
+// SDK patch 138: with keyboard and mouse and wheel weapon cycling on at start (--mnk_mode, --mnk_wheel_weapon_cycle,
+// read once), the wheel's weapon cycling skips empty slots (layer 2 ue3/weapon_slots.h; switched on later in the game,
+// it steps through every slot until the next start)
+bool g_wheelOn = false;
 
 struct Props {
   uint32_t engine = 0, player = 0, localPlayer = 0, controller = 0, playerController = 0, pawn = 0, actor = 0,
@@ -180,6 +185,12 @@ struct Props {
       weaponLog.invManagerClass = obj::FindClass("InventoryManager");
       ue3::WeaponLogFindProps("gow1", weaponLog, pawn, actor);   // layer 2 ue3/weapon_state_log.h
     }
+    if (g_wheelOn) {   // SDK patch 138 (each found once, here on the worker thread; not waited for)
+      wheelSlots.weaponClass = obj::FindClass("WarWeapon");
+      wheelSlots.inventoryClass = obj::FindClass("Inventory");
+      wheelSlots.invManagerClass = obj::FindClass("InventoryManager");
+      ue3::WeaponSlotsFindProps("gow1", wheelSlots, pawn);
+    }
     if (g_impulseOn) {   // (each found once, here on the worker thread; not waited for)
       ammoClass = obj::FindClass("WarWeapon");
       priClass = obj::FindClass("PlayerReplicationInfo");
@@ -195,6 +206,7 @@ struct Props {
   }
   // 22 Nov: weapon-state log (-1 / 0: not found - that part is logged as "?")
   ue3::WeaponLogProps weaponLog;
+  ue3::WeaponSlotProps wheelSlots;   // SDK patch 138 (wheel weapon cycling skips empty slots)
   // 0.6.3 impulse triggers (GitHub #245): the engine's per-shot signals on Pawn, the weapon's ammo count and the game's
   // vibration option (VibrationAllowed). -1 / 0: not found - that signal is not used.
   uint32_t ammoClass = 0, priClass = 0, ffmClass = 0;
@@ -465,6 +477,7 @@ void Gow1AdaptiveTriggersTick() {
   if (adaptive < 0) {
     test = REXCVAR_GET(cogbox_test_state);
     g_weaponLogOn = REXCVAR_GET(gow1_log_weapon_state);
+    g_wheelOn = rex::cvar::Query<bool>("mnk_mode") && rex::cvar::Query<bool>("mnk_wheel_weapon_cycle");   // SDK patch 138
     adaptive = rex::input::InputSystem::AdaptiveTriggersEnabled() ? 1 : 0;
     impulse = g_impulseOn = rex::input::InputSystem::TriggerRumbleEnabled();
     if (adaptive)
@@ -473,9 +486,9 @@ void Gow1AdaptiveTriggersTick() {
     if (impulse)
       REXLOG_INFO("impulse triggers: Gears 1 trigger pulses for Xbox pads on (GitHub #245), {}",
                   kVersion);
-    if (adaptive || impulse || test || g_weaponLogOn) StartObjectsInit();
+    if (adaptive || impulse || test || g_weaponLogOn || g_wheelOn) StartObjectsInit();
   }
-  if ((!adaptive && !impulse && !test && !g_weaponLogOn) || !g_objects_warm.load(std::memory_order_acquire)) return;
+  if ((!adaptive && !impulse && !test && !g_weaponLogOn && !g_wheelOn) || !g_objects_warm.load(std::memory_order_acquire)) return;
   const Clock::time_point now = Clock::now();
   static Clock::time_point next{};
   const bool step = now >= next;   // the DualSense feel's 125 ms step
@@ -488,6 +501,9 @@ void Gow1AdaptiveTriggersTick() {
   }
   if (test) TestStateLine(now);
   if (g_weaponLogOn && step) WeaponStateLog();   // (every 125 ms; logs changes only)
+  if (g_wheelOn && step)   // SDK patch 138: the keyboard/mouse player's filled weapon slots, for the wheel
+    ue3::WeaponSlotsTick("gow1", g_p.wheelSlots, kGEngine, g_p.gamePlayers, g_p.actorOfPlayer, g_p.controllerId,
+                         g_p.pawnOfController, g_p.worldInfoOfActor, g_p.pauser, g_p.localPlayer, g_p.playerController, g_p.pawn);
   if (!step && !impulse) return;
   rex::input::InputSystem* input = Input();
   if (!input) return;

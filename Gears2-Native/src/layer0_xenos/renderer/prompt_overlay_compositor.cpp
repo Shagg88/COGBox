@@ -280,13 +280,14 @@ std::string label_of(const std::string& k) {
 std::vector<uint8_t> draw_cap(int w, int h, const std::string& k) {
   Canvas c(w * kSS, h * kSS);
   const float W = float(c.w), H = float(c.h), S = float(kSS);
-  if (k == "LMB" || k == "RMB" || k == "MMB" || k == "MOUSE") {
+  const bool wheel = k == "WheelUp" || k == "WheelDown";  // SDK patch 138: the wheel red, an arrow on the body
+  if (k == "LMB" || k == "RMB" || k == "MMB" || k == "MOUSE" || wheel) {
     const float bw = std::min(W, H * 0.72f), bh = H * 0.92f, x0 = (W - bw) / 2.0f, y0 = (H - bh) / 2.0f;
     const float lw = std::max(2.0f, S);
     key_rect(c, x0, y0, x0 + bw, y0 + bh, bw / 2.0f, 235.0f / 255.0f, 30.0f / 255.0f, lw);
     const float mid = x0 + bw / 2.0f, top = y0 + bh * 0.45f;
     if (k == "MOUSE") {
-    } else if (k == "MMB") {
+    } else if (k == "MMB" || wheel) {
       fill_round_rect(c, mid - bw / 8.0f, y0 + bh / 10.0f, mid + bw / 8.0f, top - bh / 10.0f, bw / 10.0f,
                       220.0f / 255.0f, 60.0f / 255.0f, 40.0f / 255.0f);
     } else {
@@ -310,6 +311,14 @@ std::vector<uint8_t> draw_cap(int w, int h, const std::string& k) {
     for (int y = int(y0); y < int(top); ++y) {
       for (int x = int(mid - lw / 2.0f); x < int(mid + lw / 2.0f); ++x) {
         c.blend(x, y, 30.0f / 255.0f, 30.0f / 255.0f, 30.0f / 255.0f, 1.0f);
+      }
+    }
+    if (wheel) {
+      const float cy = top + (y0 + bh - top) * 0.45f, a = bw * 0.2f, ink = 20.0f / 255.0f;
+      if (k == "WheelUp") {
+        fill_triangle(c, mid, cy - a, mid - a, cy + a * 0.8f, mid + a, cy + a * 0.8f, ink);
+      } else {
+        fill_triangle(c, mid, cy + a, mid - a, cy - a * 0.8f, mid + a, cy - a * 0.8f, ink);
       }
     }
   } else {

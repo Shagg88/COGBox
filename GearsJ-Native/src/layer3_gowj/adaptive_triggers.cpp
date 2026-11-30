@@ -38,6 +38,7 @@
 #include <rex/runtime.h>
 
 #include <ue3/objects.h>
+#include <ue3/weapon_slots.h>       // SDK patch 138: the wheel does nothing in menus / paused
 #include <ue3/weapon_state_log.h>  // --gowj_log_weapon_state (shared with the other games)
 #include <ue3/gowj_pause_package_patch.h>  // #468: PauseFullscreenWanted
 
@@ -160,6 +161,9 @@ REXCVAR_DEFINE_BOOL(gowj_log_weapon_state, false, "Judgment",
                     "Log one line when a local player's pawn, weapon, pending weapon switch or network role changes "
                     "(co-op weapon / turret reports) - log only");
 bool g_weaponLogOn = false;   // read once with the trigger options, before the first table search
+// SDK patch 138: with keyboard and mouse and wheel weapon cycling on at start (read once), the wheel (Y) does nothing
+// with no player in play or the game paused (layer 2 ue3/weapon_slots.h WheelInPlayTick)
+bool g_wheelOn = false;
 
 struct Props {
   // classes (found a slice of the object table at a time - FindClassRange - so a class not loaded yet never costs a
@@ -561,6 +565,7 @@ void GowjAdaptiveTriggersTick() {
     adaptive = rex::input::InputSystem::AdaptiveTriggersEnabled() ? 1 : 0;
     impulse = g_impulseOn = rex::input::InputSystem::TriggerRumbleEnabled();
     g_weaponLogOn = REXCVAR_GET(gowj_log_weapon_state);
+    g_wheelOn = rex::cvar::Query<bool>("mnk_mode") && rex::cvar::Query<bool>("mnk_wheel_weapon_cycle");   // SDK patch 138
     if (adaptive)
       REXLOG_INFO("adaptive triggers: Judgment weapon feel for DualSense pads on (GitHub #245), {}",
                   kVersion);
@@ -569,9 +574,9 @@ void GowjAdaptiveTriggersTick() {
                   kVersion);
     pause_gate = gowj::PauseFullscreenWanted(REXCVAR_GET(gowj_pause_fullscreen), rex::cvar::Query<uint32_t>("local_players")) &&
                  PauseGateFn() != nullptr;
-    if (adaptive || impulse || test || g_weaponLogOn || pause_gate) GowjObjectsReady();   // opens the tables once (shared with the name tags, GitHub #353)
+    if (adaptive || impulse || test || g_weaponLogOn || pause_gate || g_wheelOn) GowjObjectsReady();   // opens the tables once (shared with the name tags, GitHub #353)
   }
-  if ((!adaptive && !impulse && !test && !g_weaponLogOn && !pause_gate) || !obj::Ready() || !g_objects_warm.load(std::memory_order_acquire)) return;
+  if ((!adaptive && !impulse && !test && !g_weaponLogOn && !pause_gate && !g_wheelOn) || !obj::Ready() || !g_objects_warm.load(std::memory_order_acquire)) return;
   const Clock::time_point now = Clock::now();
   static Clock::time_point next{};
   const bool step = now >= next;   // the DualSense feel's (and the table search's) 125 ms step
@@ -581,6 +586,9 @@ void GowjAdaptiveTriggersTick() {
     if (!g_p.Find()) return;
   }
   if (pause_gate && g_p.done) PauseGateTick();   // #468: before the weapon properties' check (review)
+  if (g_wheelOn && step && g_p.done)   // SDK patch 138
+    ue3::WheelInPlayTick(kGEngine, g_p.gamePlayers, g_p.actorOfPlayer, g_p.controllerId, g_p.pawnOfController,
+                         g_p.worldInfoOfActor, g_p.pauser, g_p.localPlayer, g_p.playerController, g_p.pawn);
   if (!g_p.Usable()) {
     static bool warned = false;
     if (!warned) REXLOG_WARN("adaptive triggers: player properties not found - triggers left alone");

@@ -194,13 +194,14 @@ std::string label_of(const std::string &k) {
 std::vector<uint8_t> draw_cap(int w, int h, const std::string &k) {
     Canvas c(w * kSS, h * kSS);
     const float W = float(c.w), H = float(c.h), S = float(kSS);
-    if (k == "LMB" || k == "RMB" || k == "MMB" || k == "MOUSE") {   // a mouse, the pressed button red (MOUSE: none)
+    const bool wheel = k == "WheelUp" || k == "WheelDown";   // SDK patch 138: the wheel red, an arrow on the body
+    if (k == "LMB" || k == "RMB" || k == "MMB" || k == "MOUSE" || wheel) {   // a mouse, the pressed button red (MOUSE: none)
         const float bw = std::min(W, H * 0.72f), bh = H * 0.92f, x0 = (W - bw) / 2, y0 = (H - bh) / 2;
         const float lw = std::max(2.0f, S);
         key_rect(c, x0, y0, x0 + bw, y0 + bh, bw / 2, 235 / 255.0f, 30 / 255.0f, lw);
         const float mid = x0 + bw / 2, top = y0 + bh * 0.45f;
         if (k == "MOUSE") {}
-        else if (k == "MMB") fill_round_rect(c, mid - bw / 8, y0 + bh / 10, mid + bw / 8, top - bh / 10, bw / 10, 220 / 255.0f, 60 / 255.0f, 40 / 255.0f);
+        else if (k == "MMB" || wheel) fill_round_rect(c, mid - bw / 8, y0 + bh / 10, mid + bw / 8, top - bh / 10, bw / 10, 220 / 255.0f, 60 / 255.0f, 40 / 255.0f);
         else {
             const float hx0 = k == "LMB" ? x0 + lw : mid + lw / 2, hx1 = k == "LMB" ? mid - lw / 2 : x0 + bw - lw;
             for (int y = int(y0 + lw); y < int(top - lw / 2); ++y)
@@ -213,6 +214,11 @@ std::vector<uint8_t> draw_cap(int w, int h, const std::string &k) {
                 if (in_round_rect(x + 0.5f, y + 0.5f, x0, y0, x0 + bw, y0 + bh, bw / 2)) c.blend(x, y, 30 / 255.0f, 30 / 255.0f, 30 / 255.0f, 1.0f);
         for (int y = int(y0); y < int(top); ++y)
             for (int x = int(mid - lw / 2); x < int(mid + lw / 2); ++x) c.blend(x, y, 30 / 255.0f, 30 / 255.0f, 30 / 255.0f, 1.0f);
+        if (wheel) {
+            const float cy = top + (y0 + bh - top) * 0.45f, a = bw * 0.2f, ink = 20 / 255.0f;
+            if (k == "WheelUp") fill_triangle(c, mid, cy - a, mid - a, cy + a * 0.8f, mid + a, cy + a * 0.8f, ink);
+            else fill_triangle(c, mid, cy + a, mid - a, cy - a * 0.8f, mid + a, cy - a * 0.8f, ink);
+        }
     } else {
         const float m = std::floor(std::min(W, H) * 0.06f), r = std::floor(std::min(W, H) * 0.22f);
         fill_round_rect(c, m, m + S, W - m, H - m, r, 20 / 255.0f, 20 / 255.0f, 20 / 255.0f);   // shadow / side

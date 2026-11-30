@@ -740,4 +740,28 @@ std::string PropertyType(uint32_t cls, const char* property) {
   return p ? ObjectName(ClassOf(p)) : std::string();
 }
 
+// UByteProperty::Enum sits where UBoolProperty::BitMask does (right after UProperty); UEnum is a UField followed by
+// TArray<FName> Names.
+int FindEnumProperty(uint32_t cls, const char* want, std::string* property, std::vector<std::string>* names) {
+  if (!g_L.bool_mask || !g_L.next) return -1;
+  for (uint32_t c = cls, guard = 0; c && guard < 64; c = Read32(c + g_L.super), guard++)
+    for (uint32_t f = Read32(c + g_L.children), n = 0; f && n < 10000; f = Read32(f + g_L.next), n++) {
+      if (ObjectName(ClassOf(f)) != "ByteProperty") continue;
+      const uint32_t e = Read32(f + g_L.bool_mask);
+      if (!e || ObjectName(ClassOf(e)) != "Enum") continue;
+      const uint32_t data = Read32(e + (g_L.next + 4)), count = std::min<uint32_t>(Read32(e + (g_L.next + 4) + 4), 64);
+      std::vector<std::string> v;
+      bool hit = false;
+      for (uint32_t i = 0; data && i < count; i++) {
+        v.push_back(Name(Read32(data + i * (g_L.name_number ? 8u : 4u))));
+        hit = hit || v.back().find(want) != std::string::npos;
+      }
+      if (!hit) continue;
+      if (property) *property = ObjectName(f);
+      if (names) *names = std::move(v);
+      return int(Read32(f + g_L.prop_offset));
+    }
+  return -1;
+}
+
 }  // namespace ue3::obj
