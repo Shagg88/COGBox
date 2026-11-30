@@ -9,14 +9,10 @@
 #include <xenos/renderer/shader_cache.h>
 
 #ifndef _WIN32
-
-namespace xenos::renderer {
-std::unique_ptr<ShaderCompiler> CreateDxcCompiler(const std::filesystem::path&, std::string& error) {
-  error = "DXC in-process is only wired up on Windows";
-  return nullptr;
-}
-}  // namespace xenos::renderer
-
+// Linux port: the same IDxcCompiler3 class, from libdxcompiler.so (DXC's Linux build ships the COM shim, WinAdapter.h).
+#include <dlfcn.h>
+#include <unistd.h>
+#include <dxc/dxcapi.h>
 #else
 
 #ifndef NOMINMAX
@@ -34,10 +30,11 @@ std::unique_ptr<ShaderCompiler> CreateDxcCompiler(const std::filesystem::path&, 
 #endif
 #include <dxcapi.h>
 
+#include "shared_dlls.h"  // shared049: <COGBox>\shared when no --gow2_dxc_dir
+#endif  // _WIN32
+
 #include <cstdio>
 #include <vector>
-
-#include "shared_dlls.h"  // shared049: <COGBox>\shared when no --gow2_dxc_dir
 
 namespace xenos::renderer {
 namespace {
@@ -59,6 +56,26 @@ class DxcCompiler final : public ShaderCompiler {
   }
 
   bool Init(const std::filesystem::path& dll_dir, std::string& error) {
+#ifndef _WIN32
+    // --gow2_dxc_dir, then <exe dir>/lib (the Linux package), then the system's (DirectXShaderCompiler)
+    std::vector<std::filesystem::path> tries;
+    if (!dll_dir.empty()) tries.push_back(dll_dir / "libdxcompiler.so");
+    char exe[4096] = {};
+    if (readlink("/proc/self/exe", exe, sizeof(exe) - 1) > 0)
+      tries.push_back(std::filesystem::path(exe).parent_path() / "lib" / "libdxcompiler.so");
+    tries.push_back("libdxcompiler.so");
+    std::string dll_text, tried;
+    for (const auto& t : tries) {
+      module_ = dlopen(t.c_str(), RTLD_NOW | RTLD_LOCAL);
+      if (module_) { dll_text = t.string(); break; }
+      tried += (tried.empty() ? "" : "; ") + std::string(dlerror() ? dlerror() : t.c_str());
+    }
+    if (!module_) {
+      error = "could not load libdxcompiler.so (" + tried + ")";
+      return false;
+    }
+    auto create = reinterpret_cast<DxcCreateInstanceProc>(dlsym(module_, "DxcCreateInstance"));
+#else
     std::filesystem::path dir = dll_dir;
     if (dir.empty()) {
       wchar_t exe[MAX_PATH] = {};
@@ -81,6 +98,7 @@ class DxcCompiler final : public ShaderCompiler {
     }
     auto create = reinterpret_cast<DxcCreateInstanceProc>(
         reinterpret_cast<void*>(GetProcAddress(module_, "DxcCreateInstance")));
+#endif
     if (!create) {
       error = "DxcCreateInstance not found in " + dll_text;
       return false;
@@ -173,7 +191,11 @@ class DxcCompiler final : public ShaderCompiler {
   }
 
  private:
+#ifdef _WIN32
   HMODULE module_ = nullptr;
+#else
+  void* module_ = nullptr;
+#endif
   IDxcUtils* utils_ = nullptr;
   IDxcCompiler3* compiler_ = nullptr;
   std::string version_ = "?", path_;
@@ -188,5 +210,3 @@ std::unique_ptr<ShaderCompiler> CreateDxcCompiler(const std::filesystem::path& d
 }
 
 }  // namespace xenos::renderer
-
-#endif  // _WIN32
