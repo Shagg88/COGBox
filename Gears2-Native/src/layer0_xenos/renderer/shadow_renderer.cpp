@@ -120,6 +120,7 @@ void XenosRendererFatal(const std::string& why, bool vulkan);   // d3d12_backend
 extern "C" int __llvm_profile_write_file(void);
 #endif
 
+#include "overlay_info.h"   // GitHub #516: the FPS bar's details line
 #include "shadow_renderer_cvars.h"  // the renderer cvars (definitions in shadow_renderer_cvars.cpp)
 // 0.7.0 frame pacing (reviewer A's present-paced mode): the SDK presenter that shows our frames, for the game thread's
 // limiter (frame_limiter.h). The presenter belongs to the SDK's graphics system and lives until the process ends.
@@ -1920,6 +1921,18 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     draw_index_ = 0;
     DeadEndFrame();   // 0.7.0 dead copies: before the copy numbering starts again
+    // GitHub #516: the FPS bar's details line - what we draw, a few times a second (the largest picture copied since)
+    if ((frame_ & 31) == 0) {
+      if (ov_renderer_.empty() && backend_) ov_renderer_ = backend_->Describe();
+      XenosOverlayInfo oi;
+      oi.renderer = ov_renderer_;
+      oi.aa = (upscaler_ && up_active_) ? upscaler_->Status() : smaa_ ? std::string("SMAA") : std::string("no anti-aliasing");
+      oi.scene_w = ov_w_;
+      oi.scene_h = ov_h_;
+      oi.scale = res_scale_;
+      XenosOverlaySet(oi);
+      ov_w_ = ov_h_ = 0;
+    }
     copy_index_ = 0;
     resolve_sig_valid_ = false;  // GitHub #257: repeats are only looked for within a frame
     pending_this_frame_ = shader_errors_this_frame_ = pipeline_failures_this_frame_ = 0;
@@ -14446,6 +14459,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         }
       }
     }
+    // GitHub #516: the largest colour copy of the frame = the scene as drawn (the front-buffer copy is the 16:9 output)
+    if (!info.is_depth && !front_bases_.count(info.dest_base)) {
+      const uint32_t ow = info.width_div_8 * 8 * res_scale_, oh = info.height_div_8 * 8 * res_scale_;
+      if (uint64_t(ow) * oh > uint64_t(ov_w_) * ov_h_) { ov_w_ = ow; ov_h_ = oh; }
+    }
     // 0.7.0 dead copies (gow2_renderer_skip_dead_resolves): earlier copies this one covers, with no read in between,
     // were dead; then this copy is skipped if it was dead for N frames in a row (same index in the frame, same registers)
     if (info.dest_extent_length) {
@@ -16007,6 +16025,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     int32_t rx0 = 0, ry0 = 0, rx1 = 0, ry1 = 0;
   };
   std::vector<DeadCandidate> dead_open_;
+  std::string ov_renderer_;          // GitHub #516: backend_->Describe(), once
+  uint32_t ov_w_ = 0, ov_h_ = 0;     // GitHub #516: the largest colour copy (not the front buffer) since the last publish
   std::unordered_map<uint64_t, uint32_t> dead_streak_;   // copy key -> frames in a row it was dead
   std::unordered_set<uint64_t> dead_banned_;             // copies once skipped wrongly: never skipped again
   uint32_t dead_wrong_logged_ = 0;

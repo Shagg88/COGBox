@@ -7,6 +7,7 @@
 #include <xenos/achievement_popup_assets.h>   // the translated notes' font
 #include <xenos/ui_lang.h>   // --cogbox_ui_lang
 #include "../renderer/fg_shown_frames.h"  // frames on screen with frame generation
+#include "../renderer/overlay_info.h"     // GitHub #516: the details line
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -42,6 +43,11 @@
 
 REXCVAR_DEFINE_STRING(gow2_fps_bar, "off", "Gears2",
                       "A one-line frame-rate bar drawn over the game, no game patch: off, top or bottom");
+// GitHub #516 (Mr. Jericho): a second line under the FPS bar - the renderer and graphics card, the scene size as drawn
+// against the screen, and the anti-aliasing / upscaler really running (from the renderer, not the settings)
+REXCVAR_DEFINE_BOOL(gow2_fps_bar_details, false, "Gears2",
+                    "With the FPS bar: a second line with the graphics API and card, the picture size the game draws "
+                    "against the screen size, and the anti-aliasing / upscaler in use");
 REXCVAR_DEFINE_BOOL(cogbox_show_ping, false, "Network",
                     "Show the ping to the host of the online match or party in the FPS bar (or a bar of its own when "
                     "the FPS bar is off); as host, the worst ping among your players (SDK patch 93)");
@@ -60,6 +66,8 @@ namespace {
 
 class FpsBar final : public rex::ui::ImGuiDialog {
  public:
+  XenosOverlayInfo info_;                               // GitHub #516
+  std::chrono::steady_clock::time_point info_time_{};
   FpsBar(rex::ui::ImGuiDrawer* drawer, bool top, bool fps, bool ping)
       : ImGuiDialog(drawer), top_(top), show_fps_(fps), show_ping_(ping) {}
   // 0.2.1 (patch 42): the bar is redrawn with each game frame anyway; asking for more made NVIDIA / RTSS count the
@@ -96,7 +104,7 @@ class FpsBar final : public rex::ui::ImGuiDialog {
       window_generating_ = generating;
       if (show_ping_) ping_ = rex::kernel::xam::net::CurrentPing();   // twice a second is plenty
     }
-    char text[160];
+    char text[512];   // GitHub #516: room for the details line
     if (!show_fps_)
       text[0] = 0;
     else if (fps_ > 0.5 && shown_fps_ > fps_ + 0.5)
@@ -123,6 +131,17 @@ class FpsBar final : public rex::ui::ImGuiDialog {
       std::snprintf(text + used, sizeof(text) - used, "%s%s", used ? "     " : "", ping);
     }
     if (!text[0]) return;   // ping only, and no session to show it for
+    // GitHub #516: the details line (only with the frame-rate part of the bar)
+    if (show_fps_ && REXCVAR_GET(gow2_fps_bar_details)) {
+      if ((now - info_time_) > std::chrono::milliseconds(500)) { info_ = XenosOverlayGet(); info_time_ = now; }
+      std::string line = info_.renderer.empty() ? std::string("renderer starting") : info_.renderer;
+      if (info_.scene_w && info_.scene_h)
+        line += "     picture " + std::to_string(info_.scene_w) + "x" + std::to_string(info_.scene_h) + " (" +
+                std::to_string(info_.scale) + "x) on " + std::to_string(int(io.DisplaySize.x)) + "x" + std::to_string(int(io.DisplaySize.y));
+      if (!info_.aa.empty()) line += "     " + info_.aa;
+      const size_t used = std::strlen(text);
+      std::snprintf(text + used, sizeof(text) - used, "\n%s", line.c_str());
+    }
     const float scale = std::max(1.0f, io.DisplaySize.y / 1080.0f);  // readable at 1440p / 4K
     ImGui::SetNextWindowBgAlpha(0.45f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 4.0f * scale));

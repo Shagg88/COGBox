@@ -205,6 +205,9 @@ std::vector<Option> make_options(Game g) {
     add(choice("FpsMode", "FPS counter", Tab::Display, OWN, { "Off", "Bar at the top", "Bar at the bottom", "Game's own (column)" }, 0,
                "Bar: one line (FPS, frame time, slowest frame) drawn by the port itself, nothing in the game changed. Game's own: "
                "the game's built-in FPS / frame-time column.", 336));
+    // GitHub #516 (Mr. Jericho): what the game really renders, under the FPS bar
+    add(make("FpsDetails", "Show render details", Tab::Display, Kind::Bool, OWN, 0,
+             "With the FPS bar: a second line with the graphics API and card, the picture size the game draws against your screen, and the anti-aliasing or upscaler really in use - from the game itself, not the settings.", 0));
     add(make("ShowPing", "Show ping", Tab::Display, Kind::Bool, OWN, 0,
              "Online: your ping to the host of the match or party, in the FPS bar (or in a bar of its own at the top when "
              "the FPS counter is off). When you host, the worst ping among your players.", 0));
@@ -3022,6 +3025,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         a.push_back(std::string("--cogbox_match_chat=") + (s.b("MatchChat") ? "true" : "false"));
     if (cap_exe(env, "cogbox_match_chat_background"))
         a.push_back(std::string("--cogbox_match_chat_background=") + (s.i("MatchChatBackground") == 1 ? "none" : "dark"));
+    // GitHub #516: the FPS bar's details line (the bar only: FpsMode 1 / 2; an exe that has it)
+    if (s.b("FpsDetails") && (s.i("FpsMode") == 1 || s.i("FpsMode") == 2) && cap_exe(env, "gow2_fps_bar_details"))
+        a.push_back("--gow2_fps_bar_details=true");
     // PS1 929: FPS counter
     switch (s.i("FpsMode")) {
     case 1: a.push_back("--gow2_fps_bar=top"); break;
@@ -3323,6 +3329,7 @@ std::map<std::string, std::vector<std::string>> live_lines(Game g, Version ver, 
         { "Sharpening", { { "gow2_present_sharpen", "0" } } },   // GitHub #496: the same cvar, the same rule
         { "FpsMode", { { "gow2_fps_bar", "off" } } },
         { "ShowPing", { { "cogbox_show_ping", "false" } } },
+        { "FpsDetails", { { "gow2_fps_bar_details", "false" } } },   // GitHub #516
         { "MatchChat", { { "cogbox_match_chat", "true" } } },
         { "MatchChatBackground", { { "cogbox_match_chat_background", "dark" } } },
         { "HideNotes", { { "gow2_hide_onscreen_notes", "false" } } },
