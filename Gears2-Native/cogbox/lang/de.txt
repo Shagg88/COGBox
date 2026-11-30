@@ -2037,3 +2037,8 @@ Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or
 - RecompLauncher keeps it up to date. = - RecompLauncher hält es aktuell.
 RecompLauncher keeps COGBox up to date - update it there. = RecompLauncher hält COGBox aktuell - aktualisiere es dort.
 Not in Gears 2 - a larger pool can run it out of memory in large levels (GitHub #507). = Nicht in Gears 2 - ein größerer Pool kann in großen Levels den Speicher erschöpfen (GitHub #507).
+Mouse wheel switches weapons = Mausrad wechselt die Waffe
+Mouse wheel up = Mausrad hoch
+Mouse wheel down = Mausrad runter
+The mouse wheel needs the next COGBox runtime - choose another key. = Das Mausrad braucht die nächste COGBox-Laufzeit - wähle eine andere Taste.
+With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = Mit Tastatur und Maus: nach oben scrollen für die nächste Waffe, nach unten für die vorige, in der Reihenfolge 1, 2, 3, 4 ab der zuletzt gewählten Waffe (Judgment: beide Richtungen wechseln die Waffe). Die Tasten Mausrad hoch / runter tun nichts, solange das an ist.

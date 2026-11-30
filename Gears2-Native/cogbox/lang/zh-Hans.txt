@@ -2040,3 +2040,8 @@ Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or
 - RecompLauncher keeps it up to date. = - 由 RecompLauncher 保持最新。
 RecompLauncher keeps COGBox up to date - update it there. = COGBox 由 RecompLauncher 保持最新，请在 RecompLauncher 中更新。
 Not in Gears 2 - a larger pool can run it out of memory in large levels (GitHub #507). = Gears 2 不可用：较大的纹理池在大型关卡中可能耗尽内存 (GitHub #507)。
+Mouse wheel switches weapons = 鼠标滚轮切换武器
+Mouse wheel up = 鼠标滚轮向上
+Mouse wheel down = 鼠标滚轮向下
+The mouse wheel needs the next COGBox runtime - choose another key. = 鼠标滚轮需要下一个 COGBox 运行时，请选择其他按键。
+With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = 使用键盘和鼠标时：向上滚动切换到下一把武器，向下滚动切换到上一把，从上次选择的武器起按 1、2、3、4 的顺序（Judgment：任一方向都会切换武器）。开启此项时，鼠标滚轮向上 / 向下按键不起作用。

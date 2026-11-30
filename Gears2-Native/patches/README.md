@@ -411,3 +411,19 @@ Gears 3 and Judgment use the same runtime.
   and fibers share their thread's already-initialised context.
 - Runtime 082 also carries `sdk-patch29-utf8-tolerant.diff` (invalid UTF-8 in a content name no longer stops the game;
   content_manager.h reads the name with strnlen).
+- `sdk-patch143-mouse-wheel.diff` (after 142, PR #515 by Flippage, renumbered from 138; the runtime; NOT BUILT into a release yet): the mouse wheel in the
+  keyboard-and-mouse driver (`src/input/mnk/mnk_input_driver.cpp`). A notch is held briefly as the bindable keys `WheelUp` /
+  `WheelDown` (`VirtualKey` 0x0E / 0x0F, unassigned in Windows; named in `keybinds.cpp`): 60 ms down, then 40 ms up before
+  the next, at most 4 waiting, so a game that reads the pad once a frame sees every notch. A high-resolution wheel adds
+  up to whole notches; nothing is queued while an overlay has the mouse (`is_active`), a UI input blocker is up (COGBox's F1 menu: the wheel scrolls it) or the window is unfocused.
+  `--mnk_wheel_weapon_cycle` (off): a notch instead presses the next (up) / previous (down) button of
+  `--mnk_wheel_weapon_slots` (default `dpad_left,dpad_right,dpad_down,dpad_up` = the keys 1-4 of Gears 1, 2 and 3), from
+  the slot a slot's bind or the wheel last chose; with one button (the launcher sends `y` for Judgment: Switch weapon)
+  every notch presses it. WheelUp / WheelDown binds do nothing while cycling. `rex_input_set_wheel_weapon_slots(int)`
+  (a C export, looked up by name so a game exe still starts on an older runtime): the game reports which of those
+  buttons' slots hold a weapon (-1 = not known: every slot; 0 = no player in play or the game paused, a menu: the wheel does nothing) and the wheel skips the empty ones (Gears 1 / 2 / 3 read the inventory, Judgment only whether a player is in play:
+  layer 2 `ue3/weapon_slots.h`). `rex_input_set_wheel_current_slot(int)`: the button of the slot the weapon in hand
+  (or being switched to) is in, -1 = none; the wheel goes on from it once 1 s has passed since the last slot press, so
+  pickups and forced switches (the boomshield) don't leave it behind. Ported from the Gears 3 recomp's SDK
+  patch 0090. The launcher offers the wheel (key capture, "Mouse wheel switches weapons") only for a runtime with the
+  text `mnk_wheel_weapon_cycle`. Apply in the SDK root (`git apply`) after 142.

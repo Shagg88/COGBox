@@ -1939,3 +1939,8 @@ Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or
 - RecompLauncher keeps it up to date. = - a RecompLauncher tartja naprakészen.
 RecompLauncher keeps COGBox up to date - update it there. = A RecompLauncher tartja naprakészen a COGBoxot - ott frissítsd.
 Not in Gears 2 - a larger pool can run it out of memory in large levels (GitHub #507). = Gears 2-ben nem - nagyobb pool esetén a nagy pályákon elfogyhat a memória (GitHub #507).
+Mouse wheel switches weapons = Az egérgörgő fegyvert vált
+Mouse wheel up = Egérgörgő fel
+Mouse wheel down = Egérgörgő le
+The mouse wheel needs the next COGBox runtime - choose another key. = Az egérgörgőhöz a következő COGBox futtatókörnyezet kell - válassz másik billentyűt.
+With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = Billentyűzettel és egérrel: felfelé görgetve a következő, lefelé az előző fegyver jön, 1, 2, 3, 4 sorrendben a legutóbb választott fegyvertől (Judgment: mindkét irány fegyvert vált). Az Egérgörgő fel / le billentyűk nem csinálnak semmit, amíg ez be van kapcsolva.

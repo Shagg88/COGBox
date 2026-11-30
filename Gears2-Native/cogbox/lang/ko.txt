@@ -2037,3 +2037,8 @@ Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or
 - RecompLauncher keeps it up to date. = - RecompLauncher가 최신 상태로 유지해요.
 RecompLauncher keeps COGBox up to date - update it there. = COGBox는 RecompLauncher가 최신 상태로 유지해요. RecompLauncher에서 업데이트하세요.
 Not in Gears 2 - a larger pool can run it out of memory in large levels (GitHub #507). = Gears 2에서는 안 돼요. 풀이 크면 큰 레벨에서 메모리가 부족해질 수 있어요 (GitHub #507).
+Mouse wheel switches weapons = 마우스 휠로 무기 전환
+Mouse wheel up = 마우스 휠 위
+Mouse wheel down = 마우스 휠 아래
+The mouse wheel needs the next COGBox runtime - choose another key. = 마우스 휠은 다음 COGBox 런타임이 필요해요. 다른 키를 고르세요.
+With Keyboard and mouse: scroll up for the next weapon and down for the previous one, in the 1, 2, 3, 4 order from the weapon last chosen (Judgment: either way switches weapon). Mouse wheel up / down keys do nothing while this is on. = 키보드와 마우스 사용 시: 위로 스크롤하면 다음 무기, 아래로 스크롤하면 이전 무기로, 마지막으로 고른 무기부터 1, 2, 3, 4 순서로 바뀌어요 (Judgment: 어느 방향이든 무기를 바꿔요). 이 옵션이 켜져 있는 동안 마우스 휠 위 / 아래 키는 아무 동작도 하지 않아요.

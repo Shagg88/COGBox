@@ -1,0 +1,389 @@
+diff --git a/include/rex/input/mnk/mnk_input_driver.h b/include/rex/input/mnk/mnk_input_driver.h
+index b558a2e..e88e545 100644
+--- a/include/rex/input/mnk/mnk_input_driver.h
++++ b/include/rex/input/mnk/mnk_input_driver.h
+@@ -16,7 +16,9 @@
+ #include <rex/ui/window_listener.h>
+ 
+ #include <atomic>
++#include <chrono>
+ #include <cstdint>
++#include <deque>
+ #include <mutex>
+ #include <queue>
+ #include <string>
+@@ -26,6 +28,10 @@ namespace rex::input::mnk {
+ void SetMouseLookActive(bool active);
+ bool IsMouseLookActive();
+ 
++// COGBox patch 143: set by InputSystem while a UI input blocker is up (COGBox's F1 menu, system dialogs): the mouse
++// wheel is left to the menu (no WheelUp / WheelDown, no weapon cycling). true per blocker added, false per one removed.
++void SetWheelBlocked(bool blocked);
++
+ class MnkInputDriver final : public InputDriver,
+                              public rex::ui::WindowInputListener,
+                              public rex::ui::WindowListener {
+@@ -52,6 +58,7 @@ class MnkInputDriver final : public InputDriver,
+   void OnMouseDown(rex::ui::MouseEvent& e) override;
+   void OnMouseUp(rex::ui::MouseEvent& e) override;
+   void OnMouseMove(rex::ui::MouseEvent& e) override;
++  void OnMouseWheel(rex::ui::MouseEvent& e) override;
+ 
+   // WindowListener
+   void OnClosing(rex::ui::UIEvent& e) override;
+@@ -71,6 +78,10 @@ class MnkInputDriver final : public InputDriver,
+   /// keystroke for each pad button that changed. Call with state_mutex_ held
+   /// after any key or mouse button moves.
+   void RefreshBoundKeystrokesLocked();
++  /// COGBox patch 143: advances the wheel playback. Returns the pad buttons the held notch presses when the
++  /// wheel cycles weapons (0 otherwise). Call with state_mutex_ held.
++  uint16_t UpdateWheelPulseLocked();
++  void ClearWheelLocked();
+ 
+   // Called from the guest thread. The rest of the capture path stays on the UI
+   // thread, since every Window call in it reaches SDL.
+@@ -120,6 +131,20 @@ class MnkInputDriver final : public InputDriver,
+   // not read yet. Under state_mutex_.
+   TapLatch tap_latch_;
+ 
++  // COGBox patch 143: mouse wheel notches, played back one at a time as a short press and release of WheelUp /
++  // WheelDown (or, with mnk_wheel_weapon_cycle, of the next / previous weapon slot's button). Under state_mutex_.
++  int32_t wheel_scroll_ = 0;          // scroll not yet a whole notch
++  std::deque<int8_t> wheel_notches_;  // +1 up, -1 down
++  int8_t wheel_held_ = 0;             // the notch being held, 0 when none
++  uint16_t wheel_held_buttons_ = 0;   // the pad button it holds when cycling weapons
++  std::chrono::steady_clock::time_point wheel_until_{};
++  // The weapon slot (an index into mnk_wheel_weapon_slots) a slot's bind or the wheel last selected.
++  int weapon_slot_ = 0;
++  uint16_t prev_slot_buttons_ = 0;
++  // When a slot was last pressed (key or wheel): the game's own current slot (rex_input_set_wheel_current_slot) is
++  // only taken once kWheelSyncGrace has passed, so a switch still under way is not undone.
++  std::chrono::steady_clock::time_point slot_pressed_at_{};
++
+   // Packet number incremented on state change
+   uint32_t packet_number_ = 0;
+ };
+diff --git a/include/rex/ui/virtual_key.h b/include/rex/ui/virtual_key.h
+index 3e1b948..e3b65d8 100644
+--- a/include/rex/ui/virtual_key.h
++++ b/include/rex/ui/virtual_key.h
+@@ -39,6 +39,11 @@ enum class VirtualKey : uint16_t {
+   kXButton1 = 0x05,  // Not contiguous with kLButton and kRButton.
+   kXButton2 = 0x06,  // Not contiguous with kLButton and kRButton.
+ 
++  // COGBox SDK patch 143: not Windows keys - one notch of the mouse wheel, held briefly by the keyboard/mouse
++  // driver so a bind can use it like a button. 0x0E and 0x0F are unassigned in Windows.
++  kWheelUp = 0x0E,
++  kWheelDown = 0x0F,
++
+   kBack = 0x08,  // Backspace.
+   kTab = 0x09,
+ 
+diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
+index 26c036d..f80f197 100644
+--- a/src/input/input_system.cpp
++++ b/src/input/input_system.cpp
+@@ -622,6 +622,7 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
+ void InputSystem::AddUIInputBlocker() {
+   // Patch 98: the first blocker turns the adaptive triggers off (the game is not being played behind COGBox's menu or
+   // a system dialog)
++  mnk::SetWheelBlocked(true);   // COGBox patch 143: the wheel scrolls the menu, not the game's weapons (counted)
+   if (ui_input_blockers_.fetch_add(1) == 0) {
+     ReapplyTriggerEffects();
+     StopTriggerRumble();   // patch 104: the trigger motors too (new pulses are refused while it is open)
+@@ -639,6 +640,7 @@ void InputSystem::RemoveUIInputBlocker() {
+   }
+ 
+   // Patch 98: the last one gives the game's effects back
++  mnk::SetWheelBlocked(false);   // COGBox patch 143 (counted)
+   if (ui_input_blockers_.fetch_sub(1) == 1) {
+     ReapplyTriggerEffects();
+   }
+diff --git a/src/input/mnk/mnk_input_driver.cpp b/src/input/mnk/mnk_input_driver.cpp
+index de9eb40..c41fdd0 100644
+--- a/src/input/mnk/mnk_input_driver.cpp
++++ b/src/input/mnk/mnk_input_driver.cpp
+@@ -76,6 +76,17 @@ REXCVAR_DEFINE_INT32(mnk_tap_latch_ms, 250, "Input",
+                      "(0 = off: a tap between two game reads is lost)")
+     .range(0, 1000);
+ 
++// COGBox SDK patch 143: the mouse wheel. A notch is bindable as WheelUp / WheelDown; with mnk_wheel_weapon_cycle a
++// notch instead selects the next (up) or previous (down) weapon slot. The launcher looks for "mnk_wheel_weapon_cycle".
++REXCVAR_DEFINE_BOOL(mnk_wheel_weapon_cycle, false, "Input",
++                    "The mouse wheel selects the next (up) or previous (down) weapon slot of "
++                    "mnk_wheel_weapon_slots, from the slot last selected; WheelUp / WheelDown binds do "
++                    "nothing while this is on");
++REXCVAR_DEFINE_STRING(mnk_wheel_weapon_slots, "dpad_left,dpad_right,dpad_down,dpad_up", "Input",
++                      "The pad buttons mnk_wheel_weapon_cycle steps through, in wheel-up order (dpad_up, "
++                      "dpad_down, dpad_left, dpad_right, a, b, x, y, left_shoulder, right_shoulder). With "
++                      "one button, every notch presses it");
++
+ REXCVAR_DEFINE_BOOL(mnk_passthrough, false, "Input",
+                     "Surface raw keystrokes to the title instead of emulating a pad, for "
+                     "titles that read a USB keyboard. Enables the device on its own");
+@@ -92,6 +103,50 @@ constexpr rex::input::DeviceId kMnkDevice = static_cast<rex::input::DeviceId>(0x
+ // Bounds the queue for titles that never call XamInputGetKeystroke.
+ constexpr size_t kMaxQueuedKeystrokes = 256;
+ 
++// Patch 143: a wheel notch is held this long, then released for kWheelGap before the next one, so a game that reads
++// the pad once a frame sees each one as its own press. At most kMaxWheelNotches wait.
++constexpr auto kWheelPress = std::chrono::milliseconds(60);
++constexpr auto kWheelGap = std::chrono::milliseconds(40);
++constexpr size_t kMaxWheelNotches = 4;
++// The game's current weapon slot is followed only this long after the last slot press (key or wheel).
++constexpr auto kWheelSyncGrace = std::chrono::milliseconds(1000);
++constexpr size_t kMaxWeaponSlots = 8;
++
++// mnk_wheel_weapon_slots: "dpad_left,dpad_right,..." -> the pad buttons (unknown names skipped).
++size_t ParseWeaponSlots(const std::string& value, uint16_t (&out)[kMaxWeaponSlots]) {
++  static const struct {
++    const char* name;
++    uint16_t button;
++  } kNames[] = {
++      {"dpad_up", X_INPUT_GAMEPAD_DPAD_UP},
++      {"dpad_down", X_INPUT_GAMEPAD_DPAD_DOWN},
++      {"dpad_left", X_INPUT_GAMEPAD_DPAD_LEFT},
++      {"dpad_right", X_INPUT_GAMEPAD_DPAD_RIGHT},
++      {"a", X_INPUT_GAMEPAD_A},
++      {"b", X_INPUT_GAMEPAD_B},
++      {"x", X_INPUT_GAMEPAD_X},
++      {"y", X_INPUT_GAMEPAD_Y},
++      {"left_shoulder", X_INPUT_GAMEPAD_LEFT_SHOULDER},
++      {"right_shoulder", X_INPUT_GAMEPAD_RIGHT_SHOULDER},
++  };
++  size_t n = 0;
++  std::string_view rest(value);
++  while (!rest.empty() && n < kMaxWeaponSlots) {
++    const size_t comma = rest.find(',');
++    std::string_view tok = rest.substr(0, comma);
++    rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
++    while (!tok.empty() && tok.front() == ' ') tok.remove_prefix(1);
++    while (!tok.empty() && tok.back() == ' ') tok.remove_suffix(1);
++    for (const auto& k : kNames) {
++      if (tok == k.name) {
++        out[n++] = k.button;
++        break;
++      }
++    }
++  }
++  return n;
++}
++
+ // Bind values are a comma-separated list of alternatives, each optionally
+ // carrying modifier prefixes: "Q,I" or "Shift+W". Modifier matching is exact,
+ // so "Up" stays silent while Shift is held and "Shift+Up" stays silent without
+@@ -355,6 +410,15 @@ uint64_t NowMs() {
+ 
+ }  // namespace
+ 
++// Patch 143: bit 31 = known, low 16 bits = the filled slots' pad buttons (rex_input_set_wheel_weapon_slots).
++std::atomic<uint32_t> g_wheel_filled_slots{0};
++// The pad button of the slot the game has in hand (rex_input_set_wheel_current_slot); -1 = not known.
++std::atomic<int> g_wheel_current_slot{-1};
++// The UI input blockers up (a count, so adds and removes on different threads can't leave it wrong).
++std::atomic<int> g_wheel_blockers{0};
++
++void SetWheelBlocked(bool blocked) { g_wheel_blockers.fetch_add(blocked ? 1 : -1, std::memory_order_relaxed); }
++
+ void SetMouseLookActive(bool active) {
+   mouse_look_active.store(active, std::memory_order_relaxed);
+ }
+@@ -497,6 +561,10 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
+                           has_focus_ && is_active());
+ 
+   if (!is_active() || !has_focus_) {
++    {
++      std::lock_guard lock(state_mutex_);
++      ClearWheelLocked();  // patch 143: no notch from an overlay reaches the game after it closes
++    }
+     if (out_state) {
+       std::memset(out_state, 0, sizeof(*out_state));
+       out_state->packet_number = packet_number_;
+@@ -506,6 +574,11 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
+ 
+   std::lock_guard lock(state_mutex_);
+ 
++  // Patch 143: while a UI blocker is up (COGBox's F1 menu reads the pad through GetStateForUI) the wheel is the menu's
++  uint16_t wheel_buttons = 0;
++  if (g_wheel_blockers.load(std::memory_order_relaxed) > 0) ClearWheelLocked();
++  else wheel_buttons = UpdateWheelPulseLocked();
++
+   // Which modifiers are bound as keys of their own (live-editable cvars, so per call).
+   g_bare_mod_mask = 0;
+   auto note_bare_mods = [](std::string_view rest) {
+@@ -553,6 +626,30 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
+   if (IsBindPressed(key_down_, REXCVAR_GET(keybind_dpad_right)))
+     buttons |= X_INPUT_GAMEPAD_DPAD_RIGHT;
+ 
++  // Patch 143: a weapon slot's bind pressed selects that slot, so the wheel goes on from it.
++  {
++    uint16_t slots[kMaxWeaponSlots];
++    const size_t n = ParseWeaponSlots(REXCVAR_GET(mnk_wheel_weapon_slots), slots);
++    uint16_t mask = 0;
++    for (size_t i = 0; i < n; ++i) mask |= slots[i];
++    const uint16_t pressed = buttons & mask & ~prev_slot_buttons_;
++    prev_slot_buttons_ = buttons & mask;
++    for (size_t i = 0; i < n; ++i)
++      if (pressed & slots[i]) {
++        weapon_slot_ = static_cast<int>(i), slot_pressed_at_ = std::chrono::steady_clock::now();
++        if (REXCVAR_GET(mnk_wheel_weapon_cycle)) REXLOG_DEBUG("mnk: slot key: slot {}", i + 1);
++      }
++    // The game changed weapon itself (a pickup, the boomshield, a forced switch): the wheel goes on from that slot.
++    const int current = g_wheel_current_slot.load(std::memory_order_relaxed);
++    if (current > 0 && wheel_held_ == 0 && wheel_notches_.empty() && !(buttons & mask) &&
++        std::chrono::steady_clock::now() >= slot_pressed_at_ + kWheelSyncGrace)
++      for (size_t i = 0; i < n; ++i)
++        if (slots[i] == static_cast<uint16_t>(current) && weapon_slot_ != static_cast<int>(i)) {
++          REXLOG_DEBUG("mnk: wheel follows the game's weapon: slot {} -> {}", weapon_slot_ + 1, i + 1);
++          weapon_slot_ = static_cast<int>(i);
++        }
++  }
++
+   uint8_t lt = IsBindPressed(key_down_, REXCVAR_GET(keybind_left_trigger)) ? 0xFF : 0;
+   uint8_t rt = IsBindPressed(key_down_, REXCVAR_GET(keybind_right_trigger)) ? 0xFF : 0;
+ 
+@@ -571,6 +668,7 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
+     lt = (out & kLatchLt) ? 0xFF : 0;
+     rt = (out & kLatchRt) ? 0xFF : 0;
+   }
++  buttons |= wheel_buttons;  // patch 143: the weapon slot a wheel notch selects (held 60 ms, so not latched)
+ 
+   int32_t lx = 0;
+   int32_t ly = 0;
+@@ -811,6 +909,72 @@ void MnkInputDriver::RecenterCursorFromUIThread(int32_t x, int32_t y) {
+   }
+ }
+ 
++// Patch 143: ends the held notch after kWheelPress, starts the next waiting one after kWheelGap.
++uint16_t MnkInputDriver::UpdateWheelPulseLocked() {
++  const auto now = std::chrono::steady_clock::now();
++  if (wheel_held_ != 0) {
++    if (now < wheel_until_) return wheel_held_buttons_;
++    const bool was_key = wheel_held_buttons_ == 0;
++    key_down_[static_cast<uint16_t>(VirtualKey::kWheelUp)] = false;
++    key_down_[static_cast<uint16_t>(VirtualKey::kWheelDown)] = false;
++    wheel_held_ = 0;
++    wheel_held_buttons_ = 0;
++    wheel_until_ = now + kWheelGap;
++    if (was_key) RefreshBoundKeystrokesLocked();
++    return 0;
++  }
++  if (now < wheel_until_ || wheel_notches_.empty()) return 0;
++  wheel_held_ = wheel_notches_.front();
++  wheel_notches_.pop_front();
++  wheel_until_ = now + kWheelPress;
++  if (REXCVAR_GET(mnk_wheel_weapon_cycle)) {
++    uint16_t slots[kMaxWeaponSlots];
++    const int n = static_cast<int>(ParseWeaponSlots(REXCVAR_GET(mnk_wheel_weapon_slots), slots));
++    if (n == 0) return 0;   // no usable slot names: the notch does nothing
++    // The next slot in the wheel's direction that holds something (every slot when the game hasn't said);
++    // none: the notch does nothing.
++    const uint32_t filled = g_wheel_filled_slots.load(std::memory_order_relaxed);
++    const bool known = (filled & 0x80000000u) != 0;
++    int slot = ((weapon_slot_ % n) + n) % n;
++    const int from = slot;
++    for (int tries = 0; n > 0 && tries < n; ++tries) {
++      slot = (slot + (wheel_held_ > 0 ? 1 : n - 1)) % n;
++      if (!known || (filled & slots[slot])) {
++        weapon_slot_ = slot;
++        wheel_held_buttons_ = slots[slot];
++        slot_pressed_at_ = std::chrono::steady_clock::now();
++        REXLOG_DEBUG("mnk: wheel {}: slot {} -> {} (game's slot button {:04X}, filled {:04X})",
++                    wheel_held_ > 0 ? "up" : "down", from + 1, slot + 1,
++                    static_cast<uint16_t>(g_wheel_current_slot.load(std::memory_order_relaxed)), filled & 0xFFFF);
++        break;
++      }
++    }
++    static bool told = false;
++    if (!told) {
++      told = true;
++      REXLOG_INFO("mnk: mouse wheel weapon cycling ({} slots: {}; filled slots {})", n,
++                  REXCVAR_GET(mnk_wheel_weapon_slots),
++                  known ? fmt::format("{:04X} from the game", filled & 0xFFFF) : std::string("not known - all"));
++    }
++  } else {
++    key_down_[static_cast<uint16_t>(wheel_held_ > 0 ? VirtualKey::kWheelUp : VirtualKey::kWheelDown)] = true;
++    RefreshBoundKeystrokesLocked();
++  }
++  return wheel_held_buttons_;
++}
++
++void MnkInputDriver::ClearWheelLocked() {
++  wheel_scroll_ = 0;
++  wheel_notches_.clear();
++  if (wheel_held_ != 0 && wheel_held_buttons_ == 0) {
++    key_down_[static_cast<uint16_t>(VirtualKey::kWheelUp)] = false;
++    key_down_[static_cast<uint16_t>(VirtualKey::kWheelDown)] = false;
++    RefreshBoundKeystrokesLocked();
++  }
++  wheel_held_ = 0;
++  wheel_held_buttons_ = 0;
++}
++
+ void MnkInputDriver::SetKeyState(uint16_t vk, bool down) {
+   if (vk < 256) {
+     key_down_[vk] = down;
+@@ -941,6 +1105,22 @@ void MnkInputDriver::OnMouseMove(rex::ui::MouseEvent& e) {
+   }
+ }
+ 
++void MnkInputDriver::OnMouseWheel(rex::ui::MouseEvent& e) {
++  // Patch 143. Not while an overlay has the mouse (is_active), or scrolling it would switch weapons on close.
++  if (!IsEnabled() || IsPassthroughEnabled() || !has_focus_ || !is_active() ||
++      g_wheel_blockers.load(std::memory_order_relaxed) > 0)
++    return;
++  std::lock_guard lock(state_mutex_);
++  // A high-resolution wheel reports parts of a notch; they add up to whole ones.
++  constexpr int32_t kNotch = static_cast<int32_t>(rex::ui::MouseEvent::kScrollPerDetent);
++  wheel_scroll_ += e.scroll_y();
++  while (wheel_scroll_ >= kNotch || wheel_scroll_ <= -kNotch) {
++    const int8_t dir = wheel_scroll_ > 0 ? 1 : -1;
++    wheel_scroll_ -= dir * kNotch;
++    if (wheel_notches_.size() < kMaxWheelNotches) wheel_notches_.push_back(dir);
++  }
++}
++
+ void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
+   has_focus_ = false;
+   // Withdraw the request too, or an update queued before the focus loss grabs
+@@ -948,6 +1128,7 @@ void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
+   mouse_capture_requested_.store(false, std::memory_order_relaxed);
+   {
+     std::lock_guard lock(state_mutex_);
++    ClearWheelLocked();  // patch 143
+     std::memset(key_down_, 0, sizeof(key_down_));
+     // Releases landing on another window never arrive here as key-ups.
+     RefreshBoundKeystrokesLocked();
+@@ -965,3 +1146,19 @@ void MnkInputDriver::OnGotFocus(rex::ui::UISetupEvent&) {
+ }
+ 
+ }  // namespace rex::input::mnk
++
++// COGBox patch 143: the weapon slots the keyboard/mouse player holds something in, as pad buttons of
++// mnk_wheel_weapon_slots (the game reads its inventory); wheel weapon cycling skips the others. -1 = not known (no
++// player): every slot counts. Looked up by name (GetProcAddress), so a game exe still starts on an older runtime.
++extern "C" __declspec(dllexport) void rex_input_set_wheel_weapon_slots(int filled_buttons) {
++  rex::input::mnk::g_wheel_filled_slots.store(
++      filled_buttons < 0 ? 0u : 0x80000000u | (static_cast<uint32_t>(filled_buttons) & 0xFFFFu),
++      std::memory_order_relaxed);
++}
++
++// COGBox patch 143: the pad button (of mnk_wheel_weapon_slots) of the slot the keyboard/mouse player's weapon in hand
++// is in, so the wheel goes on from it after the game switched weapon itself; -1 = not known / no slot. Looked up by
++// name, like rex_input_set_wheel_weapon_slots.
++extern "C" __declspec(dllexport) void rex_input_set_wheel_current_slot(int button) {
++  rex::input::mnk::g_wheel_current_slot.store(button, std::memory_order_relaxed);
++}
+diff --git a/src/ui/keybinds.cpp b/src/ui/keybinds.cpp
+index 9644488..15fa356 100644
+--- a/src/ui/keybinds.cpp
++++ b/src/ui/keybinds.cpp
+@@ -144,6 +144,8 @@ static const std::unordered_map<std::string, VirtualKey> kKeyNames = {
+     // COGBox patch 65 (GitHub #208): the side buttons (back / forward)
+     {"MB4", VirtualKey::kXButton1},
+     {"MB5", VirtualKey::kXButton2},
++    {"WheelUp", VirtualKey::kWheelUp},  // COGBox patch 143: one wheel notch
++    {"WheelDown", VirtualKey::kWheelDown},
+ };
+ 
+ VirtualKey ParseVirtualKey(std::string_view name) {
