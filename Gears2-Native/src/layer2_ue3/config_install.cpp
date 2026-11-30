@@ -281,7 +281,7 @@ int SetVerticalSplit(ue3::ConfigFile& f) {
   return n;
 }
 
-void EditTitleUpdateInis(rex::Runtime* runtime, const std::vector<ue3::ConfigEdit>& edits) {
+void EditTitleUpdateInis(rex::Runtime* runtime, const std::vector<ue3::ConfigEdit>& edits, bool exit_menu) {
   namespace fs = std::filesystem;
   const fs::path root = runtime->update_data_root();
   std::error_code ec;
@@ -301,7 +301,10 @@ void EditTitleUpdateInis(rex::Runtime* runtime, const std::vector<ue3::ConfigEdi
     std::ifstream in(e.path(), std::ios::binary);
     if (!in) { REXLOG_WARN("ue3_ini_edits: title update: cannot open {}", n); continue; }
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (text.size() >= 2 && (uint8_t(text[0]) == 0xFF || uint8_t(text[0]) == 0xFE)) continue;  // UTF-16: not seen in a TU
+    if (text.size() >= 2 && (uint8_t(text[0]) == 0xFF || uint8_t(text[0]) == 0xFE)) {
+      REXLOG_WARN("ue3_ini_edits: title update: {} is UTF-16 - not edited, the title update's own is used", n);
+      continue;
+    }
     ue3::ConfigBundle b;
     b.files.emplace_back();
     ue3::ConfigFile& f = b.files.back();
@@ -331,6 +334,13 @@ void EditTitleUpdateInis(rex::Runtime* runtime, const std::vector<ue3::ConfigEdi
       tu_changed += added;
     }
     if (ln.find("gearengine.ini") != std::string::npos) tu_changed += SetVerticalSplit(f);   // GitHub #237
+    if (exit_menu) {   // the disc bundle's Exit Game edit must not lose to a TU file that sets the same keys
+      const int exit_changed = ue3::ApplyMainMenuExitToBundle(ue3::GameId::Gears2, n, b);
+      if (exit_changed > 0) {
+        tu_changed += exit_changed;
+        REXLOG_INFO("main_menu_exit: title update: {}: applied Exit Game to {} key(s)", n, exit_changed);
+      }
+    }
     if (tu_changed == 0) continue;
     for (const std::string& l : log) REXLOG_INFO("ue3_ini_edits: title update: {}", l);
     std::string o;
@@ -1252,7 +1262,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   const std::vector<ue3::ConfigEdit> edits = spec.empty() ? std::vector<ue3::ConfigEdit>{} : ue3::ParseConfigEdits(spec, &error);
   if (!error.empty()) REXLOG_WARN("ue3_ini_edits: {}", error);
   if (edits.empty() && !exit_menu && !binds) return;
-  if (!edits.empty() || binds) EditTitleUpdateInis(runtime, edits);   // 0.2.1
+  if (!edits.empty() || binds || exit_menu) EditTitleUpdateInis(runtime, edits, exit_menu);   // 0.2.1
   std::string rel = REXCVAR_GET(ue3_ini_bundle_dir);
   const fs::path src_dir = runtime->game_data_root() / fs::path(rel);
   const fs::path out_dir = runtime->user_data_root() / "ini-edits";
