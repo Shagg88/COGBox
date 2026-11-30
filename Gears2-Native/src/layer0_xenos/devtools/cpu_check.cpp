@@ -5,7 +5,7 @@
 // plain x86-64 baseline (CMakeLists sets that per file), and its check runs among the compiler's own start-up work
 // (init_seg(compiler)), before our other start-up code. It only reads the CPU's feature bits; nothing is changed.
 // GN_CPU_LEVEL is the level the build asked for; with the baseline (empty) the check does nothing.
-#if !defined(_M_ARM64)
+#if !defined(_M_ARM64) && defined(_WIN32)  // Linux port: build flags are ours, no MessageBox check
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

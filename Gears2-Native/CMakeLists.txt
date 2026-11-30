@@ -97,6 +97,17 @@ include(${CMAKE_SOURCE_DIR}/cmake/spirv_opt.cmake)  # 0.6.1: SPIRV-Tools' optimi
 gn_add_spirv_opt(gn_layer0_xenos ${CMAKE_SOURCE_DIR}/third_party)
 # stb_image_write for PNG frame capture (public domain / MIT), from the pinned FLIP checkout (job 031).
 target_include_directories(gn_layer0_xenos PRIVATE third_party/flip/src/cpp/tool)
+if(NOT WIN32)
+    # Linux port: stb_image / stb_image_write (public domain) in third_party/stb
+    target_include_directories(gn_layer0_xenos PRIVATE third_party/stb)
+    # Linux port: the Windows-only developer tools are replaced by devtools/linux_devtools.cpp
+    set_source_files_properties(
+        src/layer0_xenos/devtools/crash_report.cpp
+        src/layer0_xenos/devtools/save_watch.cpp
+        src/layer0_xenos/devtools/system_report.cpp
+        PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_sources(gn_layer0_xenos PRIVATE src/layer0_xenos/devtools/linux_devtools.cpp)
+endif()
 target_link_libraries(gn_layer0_xenos PUBLIC rex::runtime)
 if(TARGET rex::renderdoc)  # notes/68 V3, job 375: the SDK's Vulkan headers include renderdoc_app.h; rex::runtime
     target_link_libraries(gn_layer0_xenos PRIVATE rex::renderdoc)  # doesn't pass its include folder on

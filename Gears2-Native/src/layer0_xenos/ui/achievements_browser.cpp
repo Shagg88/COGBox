@@ -5,6 +5,7 @@
 
 #include "popup_styles.h"
 #include <xenos/ui_lang.h>   // --cogbox_ui_lang: the page in the launcher's language
+#include <xenos/win_compat.h>
 
 #include <rex/filesystem.h>
 #include <rex/logging.h>

@@ -11,14 +11,20 @@
 #include <rex/graphics/draw_observer.h>
 #include <rex/logging/macros.h>
 
+#ifdef _WIN32
 #include <intrin.h>
+#endif
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <xenos/win_compat.h>
+#endif
 
 #include <algorithm>
 #include <atomic>

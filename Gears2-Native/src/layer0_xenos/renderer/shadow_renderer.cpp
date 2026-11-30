@@ -73,11 +73,13 @@ void XenosRendererFatal(const std::string& why, bool vulkan);   // d3d12_backend
 #include <rex/system/interfaces/graphics.h>
 #include <rex/system/xvideo.h>
 #include <rex/kernel/xboxkrnl/video.h>
+#ifdef _WIN32
 #include <rex/ui/d3d12/d3d12_presenter.h>
 #include <rex/ui/d3d12/d3d12_provider.h>
+#endif
 // SDK Vulkan classes: the SDK built with REXGLUE_USE_VULKAN, and renderdoc_app.h reachable (rex/ui/vulkan/instance.h
 // includes it; job 375: rex::runtime doesn't pass that include folder on, CMakeLists links rex::renderdoc for it).
-#if defined(REX_HAS_VULKAN) && REX_HAS_VULKAN && __has_include(<renderdoc_app.h>)
+#if (defined(REX_HAS_VULKAN) && REX_HAS_VULKAN && __has_include(<renderdoc_app.h>)) || !defined(_WIN32)  // Linux port: always Vulkan
 #define GN_SDK_VULKAN 1
 #else
 #define GN_SDK_VULKAN 0
@@ -99,7 +101,11 @@ void XenosRendererFatal(const std::string& why, bool vulkan);   // d3d12_backend
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#ifdef _WIN32
 #include <intrin.h>
+#else
+#include <x86intrin.h>  // Linux port: __rdtsc
+#endif
 #include <span>
 #include <cstring>
 #include <deque>
@@ -540,6 +546,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     if (vk_headless_present_)
       REXLOG_WARN("gow2_renderer: Vulkan: our present runs without a window image (the SDK has no Vulkan presenter here) "
                   "- frame shots only");
+#ifdef _WIN32  // Linux port: the D3D12 presenter path
     if (!vulkan && REXCVAR_GET(gow2_present) == "ours") {  // Stage 5C-2: the presenter's device and direct queue
       auto* gs = runtime->graphics_system();
       auto* provider = gs ? dynamic_cast<rex::ui::d3d12::D3D12Provider*>(gs->provider()) : nullptr;
@@ -555,6 +562,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
         XenosLatencySetDevice(options.external_device);  // patch 0135: Reflex works on the presenting device
       }
     }
+#endif
     std::string error;
     if (!backend_->Init(options, error)) {
       REXLOG_ERROR("gow2_renderer: device init failed: {}; staying off", error);
@@ -3268,6 +3276,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
             return true;
           }
 #endif
+#ifndef _WIN32
+          return false;  // Linux port: Vulkan only (handled above)
+#else
           auto& c = static_cast<rex::ui::d3d12::D3D12Presenter::D3D12GuestOutputRefreshContext&>(context);
           context.SetIs8bpc(table);  // as the SDK: 8bpc for the 256-entry table path without FXAA
           const gpu::TextureHandle out = backend_->ImportTexture(
@@ -3298,6 +3309,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           backend_->Submit();
           wrote = true;
           return true;
+#endif
         });
     FlushFold();  // O7: the refresh did not run (or failed before it): the held pass writes its words as before
     fold_frame_ = false;
@@ -7492,6 +7504,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       return;
     }
 #endif
+#ifndef _WIN32  // Linux port: the D3D12 copy below; with Vulkan the block above handled it
+    ++hl_st_.take_fail;
+    hl_taken_ = hl_armed_ = false;
+    return;
+#else
     // perf072: the copy recorded in order on the recording thread, without waiting for it (Backend::RecordNative)
     static const bool record_native = REXCVAR_GET(gow2_upscale_record_native);
     if (record_native && hl_snap_) {
@@ -7521,6 +7538,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       return;
     }
     ++hl_takes_;
+#endif
   }
 
   HlDest* HudlessDest(uint64_t key, uint32_t w, uint32_t h) {
@@ -7782,6 +7800,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     } else
 #endif
     {
+#ifndef _WIN32  // Linux port: Vulkan only (handled above)
+    XenosFrameGenerationSetInputs(guest_output, nullptr);
+    return;
+#else
     if (!backend_->BeginNative(&dev, &list)) {
       XenosFrameGenerationSetInputs(guest_output, nullptr);
       return;
@@ -7798,6 +7820,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       (i ? out_motion : out_depth) = ready;
     }
     backend_->EndNative();
+#endif
     }
     if (!out_depth || !out_motion) {
       XenosFrameGenerationSetInputs(guest_output, nullptr);
@@ -8862,7 +8885,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     }
     static const bool cap_key = REXCVAR_GET(gow2_upscale_capture_key);  // job 731: developer only, off by default
-    if (((cap_key && (GetAsyncKeyState(VK_F9) & 1)) || cap_now) && up_cap_left_ == 0) {  // job 724
+#ifdef _WIN32
+    const bool cap_key_down = cap_key && (GetAsyncKeyState(VK_F9) & 1);
+#else
+    const bool cap_key_down = false;  // Linux port: developer key not read
+#endif
+    if ((cap_key_down || cap_now) && up_cap_left_ == 0) {  // job 724
       up_cap_left_ = 6;
       ++up_cap_set_;
       REXLOG_INFO("gow2_upscaler: F9 - saving the next 6 frames' DLSS inputs and outputs (set {}), jitter now {:.3f} {:.3f}",

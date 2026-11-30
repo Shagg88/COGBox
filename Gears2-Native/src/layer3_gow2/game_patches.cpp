@@ -54,6 +54,8 @@
 #include <immintrin.h>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <xenos/win_compat.h>
 #endif
 
 #include <cctype>

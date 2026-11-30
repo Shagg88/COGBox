@@ -45,8 +45,35 @@
 #include <imgui.h>
 #include <imgui_internal.h>   // 0.2.0: ShadeVertsLinearColorGradientKeepAlpha
 
+#ifdef _WIN32
 #include <windows.h>
 #include <Xinput.h>
+#else
+// Linux port: the menu reads pads through the SDK's input system (SDL); the XInput / Win32 pieces below are the
+// fallbacks for "nothing found", so the existing code paths take over (SDK input, 1080p fonts, window assumed in front).
+#include <xenos/win_compat.h>
+using WORD = uint16_t; using BYTE = uint8_t; using SHORT = int16_t; using HWND = void*; using HMODULE = void*;
+#define __cdecl
+#define ERROR_SUCCESS 0
+struct XINPUT_GAMEPAD { WORD wButtons; BYTE bLeftTrigger; BYTE bRightTrigger; SHORT sThumbLX, sThumbLY, sThumbRX, sThumbRY; };
+struct XINPUT_STATE { DWORD dwPacketNumber; XINPUT_GAMEPAD Gamepad; };
+enum : WORD {
+  XINPUT_GAMEPAD_DPAD_UP = 0x0001, XINPUT_GAMEPAD_DPAD_DOWN = 0x0002, XINPUT_GAMEPAD_DPAD_LEFT = 0x0004,
+  XINPUT_GAMEPAD_DPAD_RIGHT = 0x0008, XINPUT_GAMEPAD_START = 0x0010, XINPUT_GAMEPAD_BACK = 0x0020,
+  XINPUT_GAMEPAD_LEFT_THUMB = 0x0040, XINPUT_GAMEPAD_RIGHT_THUMB = 0x0080, XINPUT_GAMEPAD_LEFT_SHOULDER = 0x0100,
+  XINPUT_GAMEPAD_RIGHT_SHOULDER = 0x0200, XINPUT_GAMEPAD_A = 0x1000, XINPUT_GAMEPAD_B = 0x2000,
+  XINPUT_GAMEPAD_X = 0x4000, XINPUT_GAMEPAD_Y = 0x8000 };
+enum { VK_LBUTTON = 1, VK_RBUTTON = 2, VK_MBUTTON = 4, VK_RETURN = 0x0D, VK_ESCAPE = 0x1B };
+inline HMODULE GetModuleHandleW(const wchar_t*) { return nullptr; }
+inline HMODULE LoadLibraryW(const wchar_t*) { return nullptr; }
+inline void* GetProcAddress(HMODULE, const char*) { return nullptr; }
+inline HWND GetForegroundWindow() { return nullptr; }
+inline SHORT GetAsyncKeyState(int) { return 0; }
+#define MAX_PATH 260
+#define ASFW_ANY (DWORD(-1))
+inline BOOL AllowSetForegroundWindow(DWORD) { return 1; }
+inline unsigned GetWindowsDirectoryW(wchar_t* b, unsigned) { if (b) b[0] = 0; return 0; }   // no system CJK fonts
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -297,6 +324,9 @@ std::string Trim(std::string s) {
   return s.substr(i);
 }
 
+#ifndef _WIN32
+std::string Widen(const std::string& s) { return s; }   // Linux port: paths are UTF-8 already
+#else
 std::wstring Widen(const std::string& s) {
   if (s.empty()) return {};
   const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
@@ -304,6 +334,7 @@ std::wstring Widen(const std::string& s) {
   if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
   return w;
 }
+#endif
 
 MenuFile LoadMenuFile(const std::string& path) {
   MenuFile m;
@@ -540,6 +571,9 @@ const xenos::menu::Fonts& MenuFonts() {
 }
 // The tallest display mode of the PC's monitors (physical pixels, not DPI-scaled): the size the fonts are baked for.
 float MonitorHeight() {
+#ifndef _WIN32
+  return 1080.0f;   // Linux port: the fonts are baked for 1080p (TODO: SDL_GetCurrentDisplayMode)
+#else
   DWORD best = 0;
   DISPLAY_DEVICEW dd{};
   dd.cb = sizeof dd;
@@ -550,6 +584,7 @@ float MonitorHeight() {
     if (EnumDisplaySettingsW(dd.DeviceName, ENUM_CURRENT_SETTINGS, &dm)) best = std::max(best, dm.dmPelsHeight);
   }
   return best ? float(best) : 1080.0f;
+#endif
 }
 
 // ---- the menu itself --------------------------------------------------------------------------------------------
@@ -1222,6 +1257,7 @@ void ToggleSocialOnUIThread() {
 // again on the next poll while the OS still shows it. Moves of 2 px or less (sensor noise, a desk shaken by rumble) are
 // ignored; pad input after the last real move hides it at once (0.4 s) instead of after 3 s. Each hide / show is logged
 // (rate-limited), and why a hide is held back.
+#ifdef _WIN32
 namespace {
 std::atomic<rex::ui::Window*> g_idle_window{nullptr};
 std::atomic<bool> g_idle_stop{false};
@@ -1513,6 +1549,18 @@ void IdleCursorWatch() {
   }
 }
 }  // namespace
+#else  // Linux port: no idle-cursor watcher (it subclasses the Win32 window); SDL manages the cursor
+namespace {
+std::atomic<rex::ui::Window*> g_idle_window{nullptr};
+std::atomic<bool> g_idle_stop{false};
+std::thread g_idle_thread;
+std::atomic<bool> g_idle_hidden{false};
+rex::ui::Window::CursorVisibility g_idle_before = rex::ui::Window::CursorVisibility::kVisible;
+void IdleCursorWatch() {}
+void IdleUninstallCursorProc() {}
+void* IdleCacheHwnd(rex::ui::Window*) { return nullptr; }
+}  // namespace
+#endif
 
 void XenosSetPromptGame(uint32_t title_id) {
   ::xenos::renderer::prompt::GlobalPromptCompositor().SetGameTitle(title_id);

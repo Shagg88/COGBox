@@ -25,10 +25,12 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xvideo.h>
 #include <rex/thread.h>
+#ifdef _WIN32
 #include <rex/ui/d3d12/d3d12_provider.h>
+#endif
 // SDK Vulkan classes: the SDK built with REXGLUE_USE_VULKAN, and renderdoc_app.h reachable (rex/ui/vulkan/instance.h
 // includes it; job 375: rex::runtime doesn't pass that include folder on, CMakeLists links rex::renderdoc for it).
-#if defined(REX_HAS_VULKAN) && REX_HAS_VULKAN && __has_include(<renderdoc_app.h>)
+#if (defined(REX_HAS_VULKAN) && REX_HAS_VULKAN && __has_include(<renderdoc_app.h>)) || !defined(_WIN32)  // Linux port: always Vulkan
 #define GN_SDK_VULKAN 1
 #else
 #define GN_SDK_VULKAN 0
@@ -137,6 +139,10 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
                   "renderdoc_app.h not found): the window uses D3D12 and our Vulkan picture is not shown");
 #endif
     }
+#ifndef _WIN32
+    REXLOG_ERROR("gow2_gpu: no Vulkan provider - the Linux build has no D3D12");
+    return false;
+#else
     EnableDred();
     bool set_adapter = false;
     if (card.ok && !PlayerSet("d3d12_adapter")) {   // GitHub #304, unless the player set --d3d12_adapter
@@ -153,6 +159,7 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
     if (set_adapter) rex::cvar::SetFlagByName("d3d12_adapter", "-1");
     provider_api_ = "D3D12";
     return provider_ != nullptr;
+#endif
   }
   const char* provider_api_ = "D3D12";
 
@@ -278,7 +285,7 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
   // lists - the Intel one. Unless the player set vulkan_device, pick the first discrete GPU (then integrated, then any)
   // by the loader's own order, the order the SDK numbers vulkan_device in.
   void PreferDiscreteVulkanDevice() {
-#if GN_SDK_VULKAN
+#if GN_SDK_VULKAN && defined(_WIN32)  // Linux port: one card, the loader picks it
     if (PlayerSet("vulkan_device")) return;   // the player's choice
     HMODULE lib = LoadLibraryW(L"vulkan-1.dll");
     if (!lib) return;
@@ -360,7 +367,7 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
 
   // GitHub #304: the Vulkan device with the chosen DXGI adapter's LUID (VkPhysicalDeviceIDProperties, Vulkan 1.1).
   bool UseVulkanDeviceByLuid(const ChosenCard& card) {
-#if GN_SDK_VULKAN
+#if GN_SDK_VULKAN && defined(_WIN32)  // Linux port: one card, the loader picks it
     if (PlayerSet("vulkan_device")) return true;   // the player's choice
     HMODULE lib = LoadLibraryW(L"vulkan-1.dll");
     if (!lib) return false;

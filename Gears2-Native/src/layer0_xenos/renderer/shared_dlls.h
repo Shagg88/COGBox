@@ -10,6 +10,7 @@
 // rexruntime.dll / rexgpu-xenos.dll (load-time imports of the exe: Windows only looks beside the exe, System32 and PATH).
 // Header only (the four games glob layer 0's sources; no CMake change). Our code (MIT).
 #pragma once
+#ifdef _WIN32  // Linux port: no vendor DLLs (DLSS, FidelityFX DX12, DXC) to find
 
 #include <windows.h>
 
@@ -83,3 +84,4 @@ inline std::string Narrow(const std::wstring& w) {
 }
 
 }  // namespace gn_shared_dlls
+#endif  // _WIN32

@@ -18,7 +18,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifdef _WIN32
 #include <windows.h>   // GetModuleFileNameA (the screenshot's game name)
+#else
+#include <unistd.h>
+#include <xenos/win_compat.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -177,6 +182,14 @@ class Screenshot final : public DrawObserver {
     // Explorer's Pictures was elsewhere): SHGetKnownFolderPath(FOLDERID_Pictures), looked up at run time so no
     // game needs to link shell32 / ole32; %USERPROFILE%\Pictures if that fails.
     std::filesystem::path base;
+#ifndef _WIN32  // Linux port: $XDG_PICTURES_DIR is not parsed; ~/Pictures (or ~/Imagens) is enough
+    {
+      const char* home = std::getenv("HOME");
+      const std::filesystem::path h = home && *home ? home : ".";
+      base = std::filesystem::exists(h / "Imagens") ? h / "Imagens" : h / "Pictures";
+      return base / "COGBox" / game_;
+    }
+#else
     using KnownFolderFn = HRESULT(WINAPI*)(const GUID&, DWORD, HANDLE, PWSTR*);
     using FreeFn = void(WINAPI*)(LPVOID);
     static const GUID kPictures = {0x33E28130, 0x4E1E, 0x4676, {0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB}};
@@ -193,6 +206,7 @@ class Screenshot final : public DrawObserver {
       base = up && *up ? std::filesystem::path(up) / "Pictures" : std::filesystem::current_path();
     }
     return base / "COGBox" / game_;
+#endif
   }
   std::atomic<bool> pending_{false};
 };
@@ -211,7 +225,11 @@ void XenosInstallFrameCaptureIfRequested() {
   {  // Shagg 3 Nov: the screenshot key, every game, always
     static Screenshot shot;
     char exe[260] = {};
+#ifdef _WIN32
     if (GetModuleFileNameA(nullptr, exe, sizeof(exe))) {
+#else
+    if (readlink("/proc/self/exe", exe, sizeof(exe) - 1) > 0) {
+#endif
       const std::string stem = std::filesystem::path(exe).stem().string();
       shot.game_ = stem == "gow1" ? "Gears1" : stem == "gow2" ? "Gears2" : stem == "gow3" ? "Gears3" : stem == "gowj" ? "Judgment" : stem;
     }

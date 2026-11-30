@@ -35,6 +35,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #pragma comment(lib, "Synchronization.lib")  // job 225: WaitOnAddress / WakeByAddressAll
+#else
+#include <xenos/win_compat.h>
 #endif
 #include <memory>
 #include <string>
