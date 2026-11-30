@@ -382,7 +382,8 @@ struct FrameStats {
            watch_stale = 0, watch_stale_bytes = 0, unknown_colour_tiles = 0, disagree_tiles = 0, tainted_tiles = 0, colour_to_depth_tiles = 0, transfer_passes = 0,
            unclipped_depth_draws = 0, mrt_duplicates = 0, colour_drawn = 0, colour_transferred_tiles = 0,
            colour_unknown_tiles = 0, resolve_view_targets = 0, msaa_colour_resolves = 0, learned_clears = 0, msaa2x_colour_draws = 0, msaa2x_resolve_clears = 0, msaa2x_twin_clears = 0, msaa_twin_clears = 0, msaa_up_transfers = 0, colour_resolves_compared = 0, fixed16_multiplicative_blends = 0,
-           colour_word_transferred_tiles = 0, colour_clears_resolve = 0, repeat_resolves = 0, repeat_resolves_skipped = 0;
+           colour_word_transferred_tiles = 0, colour_clears_resolve = 0, repeat_resolves = 0, repeat_resolves_skipped = 0,
+           dead_resolves = 0, dead_resolves_skipped = 0, dead_resolves_wrong = 0;
   uint64_t colour_not_modelled[16] = {};  // per colour storage class: draws into it we don't render yet
   double cpu_ms = 0.0;
   std::map<std::string, uint64_t> skipped;
@@ -1918,6 +1919,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       backend_->NotePlayFrame();
     }
     draw_index_ = 0;
+    DeadEndFrame();   // 0.7.0 dead copies: before the copy numbering starts again
     copy_index_ = 0;
     resolve_sig_valid_ = false;  // GitHub #257: repeats are only looked for within a frame
     pending_this_frame_ = shader_errors_this_frame_ = pipeline_failures_this_frame_ = 0;
@@ -10504,6 +10506,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const bool native_ui_bind=hdr_ && needs_ps && fc_.hdr_ui_automatic && native_hdr_valid_ &&
         colour_rt[0] && colour_rt[0]->key==native_hdr_key_;
 
+    // 0.7.0 dead copies: every fetch this draw may make counts as a read of the copies still open this frame
+    DeadReadsOfDraw(r, t2d | tcube | t3d, vsg.vfetch_constants);
     bool tex_memo_hit = false;
     if (!scene_ui_bind && (!native_ui_bind || native_hdr_ui_views_current_) && texture_memo_ && (t2d | tcube | t3d) && use_textures_ && tex_memo_valid_ && tex_memo_frame_ == frame_ &&
         tex_memo_epoch_ == release_epoch_ && tex_memo_gen_ == tex_gen_ && tex_memo_masks_[0] == t2d &&
@@ -14436,6 +14440,37 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         }
       }
     }
+    // 0.7.0 dead copies (gow2_renderer_skip_dead_resolves): earlier copies this one covers, with no read in between,
+    // were dead; then this copy is skipped if it was dead for N frames in a row (same index in the frame, same registers)
+    if (info.dest_extent_length) {
+      const bool clears = Bits(cc, 8, 1) || rg.depth_clear_enable;
+      uint64_t key = (uint64_t(copy) << 48) ^ XXH3_64bits(resolve_sig_.data(), sizeof(uint32_t) * kResolveSigWords) ^ f1;
+      const int32_t need = std::clamp(REXCVAR_GET(gow2_renderer_dead_resolve_frames), 2, 600);
+      const auto st = dead_streak_.find(key);
+      const bool skip = REXCVAR_GET(gow2_renderer_skip_dead_resolves) && !clears && !front_bases_.count(info.dest_base) &&
+                        !up_active_ && ao_mode_ != rr::ao::Mode::kGtao && !hl_format_ && !vel_seen_ && !trace_on_ &&
+                        !hdr_ && !resolve_readback_ && !dead_banned_.count(key) && st != dead_streak_.end() &&
+                        st->second >= uint32_t(need);
+      // a skipped copy writes nothing: the copies before it stay open until a copy that really writes
+      if (!skip)
+      for (size_t i = 0; i < dead_open_.size();) {
+        const DeadCandidate& c = dead_open_[i];
+        if (c.start >= info.dest_extent_start &&
+            uint64_t(c.start) + c.length <= uint64_t(info.dest_extent_start) + info.dest_extent_length) {
+          if (!c.skipped) { ++dead_streak_[c.key]; ++stats_.dead_resolves; }
+          dead_open_[i] = dead_open_.back();
+          dead_open_.pop_back();
+        } else {
+          ++i;
+        }
+      }
+      if (!clears) dead_open_.push_back({info.dest_extent_start, info.dest_extent_length, key, skip});
+      if (skip) {
+        ++stats_.dead_resolves_skipped;
+        ++resolve_early_["dead copy: overwritten before it is read (learned)"];
+        return;
+      }
+    }
     // The emulator writes the destination (to guest memory with --readback_resolve): textures and vertex ranges there
     // are stale for us from now on.
     if (info.dest_extent_length) watch_->Bump(info.dest_extent_start, info.dest_extent_length);
@@ -15588,13 +15623,14 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                   "format / from depth) unknown source {} | colour -> depth tiles {} | colour resolve-clears {} | 16-bit "
                   "fixed draws blending multiplicatively (1/32 scale wrong there) {} | colour resolves done {}, "
                   "compared {} matched {} (all time) | resolve-only view targets created {} | as draws (0119) {} | exact "
-                  "repeats (#257) {} skipped {}",
+                  "repeats (#257) {} skipped {} | dead copies {} skipped {} wrong {}",
                   frame_ - uint64_t(log_every_) + 1, frame_, stats_.colour_drawn,
                   not_modelled.empty() ? std::string("none") : not_modelled, stats_.mrt_duplicates,
                   stats_.colour_transferred_tiles, stats_.colour_word_transferred_tiles, stats_.colour_unknown_tiles,
                   stats_.colour_to_depth_tiles, stats_.colour_clears_resolve, stats_.fixed16_multiplicative_blends,
                   stats_.colour_resolves_compared, colour_compared_, colour_matched_, stats_.resolve_view_targets,
-                  stats_.resolve_draws, stats_.repeat_resolves, stats_.repeat_resolves_skipped);
+                  stats_.resolve_draws, stats_.repeat_resolves, stats_.repeat_resolves_skipped, stats_.dead_resolves,
+                  stats_.dead_resolves_skipped, stats_.dead_resolves_wrong);
     }
     if (queries_mode_ != QueriesMode::kOff) {  // upl-s4c
       const OcclusionStats& o = occ_stats_;
@@ -15943,6 +15979,63 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // GitHub #257: the registers (and rectangle vertex words) of the previous copy, to recognise an exact repeat
   static constexpr size_t kResolveSigWords = 23;
   std::array<uint32_t, kResolveSigWords> resolve_sig_{};
+  // 0.7.0 dead copies (gow2_renderer_skip_dead_resolves): this frame's copies not yet read or overwritten
+  struct DeadCandidate { uint32_t start = 0, length = 0; uint64_t key = 0; bool skipped = false; };
+  std::vector<DeadCandidate> dead_open_;
+  std::unordered_map<uint64_t, uint32_t> dead_streak_;   // copy key -> frames in a row it was dead
+  std::unordered_set<uint64_t> dead_banned_;             // copies once skipped wrongly: never skipped again
+  uint32_t dead_wrong_logged_ = 0;
+  void DeadReadRange(uint32_t start, uint32_t length) {   // a draw fetches guest addresses [start, start + length)
+    if (!length) return;
+    const uint64_t end = uint64_t(start) + length;
+    for (size_t i = 0; i < dead_open_.size();) {
+      const DeadCandidate& c = dead_open_[i];
+      if (uint64_t(c.start) < end && start < uint64_t(c.start) + c.length) {
+        if (c.skipped) DeadWrong(c.key, "its destination was read before it was copied over");
+        else dead_streak_[c.key] = 0;   // read: this copy is live
+        dead_open_[i] = dead_open_.back();
+        dead_open_.pop_back();
+      } else {
+        ++i;
+      }
+    }
+  }
+  void DeadWrong(uint64_t key, const char* why) {
+    dead_banned_.insert(key);
+    dead_streak_.erase(key);
+    ++stats_.dead_resolves_wrong;
+    if (dead_wrong_logged_++ < 20)
+      REXLOG_WARN("gow2_renderer: a skipped dead copy (key {:016X}) was needed - {}; never skipped again", key, why);
+  }
+  // the guest addresses a draw's texture and vertex fetches may read (sizes over-estimated: more reads = fewer skips)
+  void DeadReadsOfDraw(const uint32_t* r, uint32_t tex_slots, const uint32_t vfetch[3]) {
+    if (dead_open_.empty()) return;
+    for (uint32_t m = tex_slots; m; m &= m - 1) {
+      const uint32_t* tf = &r[kRegFetchConst + 6 * uint32_t(std::countr_zero(m))];
+      const uint32_t pitch = std::max(1u, Bits(tf[0], 22, 9)) * 32u;
+      const uint32_t w = Bits(tf[2], 0, 13) + 1u, h = Bits(tf[2], 13, 13) + 1u;
+      const uint64_t layers = 64;   // 3D depth / cube faces / array slices: at most this many (over-estimate)
+      const uint64_t bytes = uint64_t(std::max(pitch, (w + 31u) & ~31u)) * ((h + 31u) & ~31u) * 16u * layers;
+      const uint32_t base = tf[1] & 0xFFFFF000u, mip = tf[5] & 0xFFFFF000u;
+      const uint32_t len = uint32_t(std::min<uint64_t>(bytes, 0x20000000u));
+      DeadReadRange(base, len);
+      if (mip) DeadReadRange(mip, len);
+      if (dead_open_.empty()) return;
+    }
+    for (uint32_t k = 0; k < 3; ++k)
+      for (uint32_t m = vfetch[k]; m; m &= m - 1) {
+        const uint32_t j = 32 * k + uint32_t(std::countr_zero(m));
+        const uint32_t* vf = &r[kRegFetchConst + 2 * j];
+        DeadReadRange(vf[0] & ~3u, Bits(vf[1], 2, 24) * 4u);
+      }
+  }
+  void DeadEndFrame() {   // copies neither read nor copied over this frame: live (a skipped one was wrong)
+    for (const DeadCandidate& c : dead_open_) {
+      if (c.skipped) DeadWrong(c.key, "nothing copied over it by the end of the frame");
+      else dead_streak_[c.key] = 0;
+    }
+    dead_open_.clear();
+  }
   bool resolve_sig_valid_ = false;
   uint32_t resolve_sig_f1_ = 0;
   uint32_t pending_this_frame_ = 0, shader_errors_this_frame_ = 0, pipeline_failures_this_frame_ = 0;

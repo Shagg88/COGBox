@@ -177,6 +177,8 @@ REXCVAR_DECLARE(bool, gow2_renderer_resolve_reuse);
 REXCVAR_DECLARE(int32_t, gow2_renderer_dest_evict_frames);
 REXCVAR_DECLARE(int32_t, gow2_renderer_dest_budget_mb);
 REXCVAR_DECLARE(bool, gow2_renderer_skip_repeat_resolves);
+REXCVAR_DECLARE(bool, gow2_renderer_skip_dead_resolves);
+REXCVAR_DECLARE(int32_t, gow2_renderer_dead_resolve_frames);
 REXCVAR_DECLARE(bool, gow2_renderer_resolve_view_targets);
 REXCVAR_DECLARE(bool, gow2_renderer_textures);
 REXCVAR_DECLARE(bool, gow2_renderer_upload_watch);

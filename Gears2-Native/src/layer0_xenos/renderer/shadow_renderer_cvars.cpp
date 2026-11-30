@@ -733,6 +733,17 @@ REXCVAR_DEFINE_INT32(gow2_renderer_dest_budget_mb, -1, "Gears2",
 REXCVAR_DEFINE_BOOL(gow2_renderer_skip_repeat_resolves, false, "Gears2",
                     "GitHub #257 test: a colour resolve identical to the one just before it (no draw between, no clear) "
                     "is not done again; the repeats are counted in the stats either way");
+// 0.7.0 (Gears 1 speed, jobs 2412 / 2414): a colour or depth copy whose destination is copied over again later in the
+// same frame (same destination, at least as large) with no draw fetching those addresses (texture or vertex fetch) in
+// between is "dead": its result is never read. Gears 1 at 1440p makes 12 full-screen copies a frame, its post chain
+// copies to the same destination six times. Each copy (by its index in the frame and its registers) is watched; one that
+// was dead for N frames in a row is skipped; if a skipped copy's destination is then read before it is overwritten (or
+// is not overwritten by the end of the frame), that copy is never skipped again this session (log line).
+REXCVAR_DEFINE_BOOL(gow2_renderer_skip_dead_resolves, false, "Gears2",
+                    "Skip copies whose result is overwritten in the same frame before anything reads it (learned per "
+                    "copy over --gow2_renderer_dead_resolve_frames frames; counted in the stats either way)");
+REXCVAR_DEFINE_INT32(gow2_renderer_dead_resolve_frames, 8, "Gears2",
+                     "With --gow2_renderer_skip_dead_resolves: frames in a row a copy must be dead before it is skipped (2-600)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_resolve_view_targets, true, "Gears2",
                     "Colour resolves from a format view no draw used (Gears 3: 7e3 scene resolved as 2_10_10_10 raw) "
                     "create that target and transfer the tiles in, instead of skipping the resolve");
