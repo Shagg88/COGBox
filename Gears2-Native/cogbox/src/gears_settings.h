@@ -201,6 +201,12 @@ bool fsr_vulkan_on(const Settings& s, const Environment& env);   // ...and "FSR 
 // #345: the render scale the game will use (1-4): the chosen one, 1 for 720p / 1080p, and for "Match my monitor" what the
 // game picks - the smallest scale covering the monitor (by width with Ultrawide on); 2 when the monitor size is unknown
 int expected_render_scale(Game g, const Settings& s, const Environment& env);
+// 0.7.0 (Shagg 29 Nov, GitHub #438): with Ultrawide really sent and the monitor known, the picture a whole-scale
+// Resolution choice (index 0-3: 720p / 1440p / 4K / 5K) draws - 1280 x (1280 x monitor height / width), times the scale
+// ("2560x1072" on a 3440x1440 screen at 1440p); "" otherwise. sharpest = the first scale at least as wide as the screen.
+std::string ultrawide_picture_size(Game g, int index, const Settings& s, const Environment& env, bool* sharpest);
+// the whole scale (1-4) whose ultrawide picture is first at least as wide as the screen; 0 = Ultrawide not sent / unknown
+int ultrawide_sharp_scale(Game g, const Settings& s, const Environment& env);
 // #345 / GitHub #98: Scene resolution mode m (1 Quality, 2 Performance, 3 Ultra performance) has a whole-number scene size
 // at render scale `out` - otherwise the upscaler only anti-aliases (DLAA / native AA)
 // perf1080 (performance_1080_base): at 3x (4K) Performance fits too - the scene is then the game's own 1920x1080

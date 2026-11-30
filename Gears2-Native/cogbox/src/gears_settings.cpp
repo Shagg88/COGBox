@@ -842,6 +842,31 @@ bool fsr_vulkan(const Environment& e) {
 }
 // Review: and the player turned "FSR on Vulkan (experimental)" on (--gow2_fsr_vulkan defaults to false)
 bool fsr_vulkan_on(const Settings& s, const Environment& e) { return s.b("FsrVulkan") && fsr_vulkan(e); }
+int ultrawide_sharp_scale(Game g, const Settings& s, const Environment& e) {
+    const Option* uw = find_option(g, "Ultrawide");   // as build_args' on(): only when Ultrawide is really sent
+    const bool wide = uw && s.b("Ultrawide") && available(*uw, g, effective_version(g, s, e), s, e).ok;
+    if (!wide || e.monitor_w <= 0 || e.monitor_h <= 0) return 0;
+    // (review) only an exe that takes the monitor's shape (build_args sends --gowN_aspect only then; else Canary's 21:9)
+    if (!cap_exe(e, g == Game::Gears3 ? "gow3_aspect" : g == Game::Judgment ? "gowj_aspect" : g == Game::Gears1 ? "gow1_aspect" : "gow2_aspect")) return 0;
+    if (!(double(e.monitor_w) / e.monitor_h > 16.0 / 9.0 + 0.01)) return 0;   // the games keep 16:9 / Canary's 21:9 then
+    return std::clamp(static_cast<int>(std::ceil(e.monitor_w / 1280.0 - 1e-9)), 1, 4);
+}
+// the scene rows each game makes for the monitor's shape (wider than 16:9): Gears 2 / Judgment an even number
+// (gow2 / gowj game_patches.cpp), Gears 3 / Gears 1 a multiple of 8 (ue3/aspect.h SceneRows); 240-720 in all four
+static long ultrawide_rows(Game g, const Environment& e) {
+    const double rows = 1280.0 * e.monitor_h / e.monitor_w;
+    const long step = (g == Game::Gears2 || g == Game::Judgment) ? 2 : 8;
+    return std::clamp(std::lround(rows / step) * step, 240L, 720L);
+}
+std::string ultrawide_picture_size(Game g, int index, const Settings& s, const Environment& e, bool* sharpest) {
+    if (sharpest) *sharpest = false;
+    const int sharp = ultrawide_sharp_scale(g, s, e);
+    if (!sharp || index < 0 || index > 3) return std::string();
+    const int k = index + 1;
+    const long h = ultrawide_rows(g, e);   // 3440x1440 -> scene 1280x536 in all four
+    if (sharpest) *sharpest = k == sharp;
+    return std::to_string(1280 * k) + "x" + std::to_string(h * k);
+}
 int expected_render_scale(Game g, const Settings& s, const Environment& e) {
     const int r = s.i("Resolution") + 1;   // 1-4 = 1x-4x, 5 = Match my monitor, 6 = 1080p (drawn at 1x)
     if (r >= 1 && r <= 4) return r;

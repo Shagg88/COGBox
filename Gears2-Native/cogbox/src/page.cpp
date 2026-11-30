@@ -1228,6 +1228,8 @@ static void option_row(App &a, int g, const gs::Option &o)
     gs::Version ver = gs::effective_version(G, a.cur[g], a.env[g]);
     gs::Availability av = gs::available(o, G, ver, a.cur[g], a.env[g]);
     std::string tip = tr(gs::tooltip_for(o, G, av, a.env[g]));   // 0.2.0
+    if (o.id == "Resolution" && gs::ultrawide_sharp_scale(G, a.cur[g], a.env[g]) > 0)   // 0.7.0 (GitHub #438)
+        tip += std::string("\n\n") + tr("With Ultrawide on, each choice draws a wider but shorter picture than its name - its real size is shown next to it. Pick the one marked \"sharpest for your screen\": a smaller one is stretched up and looks blurry.");
     if (!gs::wine_note(o, a.env[g]).empty()) tip += "\n" + tr(gs::wine_note(o, a.env[g]));   // proton049 (Proton / Wine only)
     ImGui::PushID(o.id.c_str());
     ImVec2 rowA = ImGui::GetCursorScreenPos();
@@ -1249,6 +1251,15 @@ static void option_row(App &a, int g, const gs::Option &o)
         // 0.7.0 (Shagg 29 Nov): Vulkan is shown as experimental on Proton / Wine too (DirectX 12 is the default there since 0.6.8)
         for (std::string &it : items) it = tr(it);   // 0.2.0
         // notes/83: AMD FSR frame generation runs on Vulkan too, experimental there
+        // 0.7.0 (Shagg 29 Nov, GitHub #438): with Ultrawide on, "1440p" etc. draw a shorter picture than their name
+        // (2560x1072 on a 3440x1440 screen) - each whole-scale choice shows the size it really draws, and the sharp one
+        if (o.id == "Resolution")
+            for (int i = 0; i < 4 && i < (int)items.size(); ++i) {
+                bool sharp = false;
+                const std::string sz = gs::ultrawide_picture_size((gs::Game)g, i, a.cur[g], a.env[g], &sharp);
+                static const char *const k_short[4] = { "720p", "1440p", "4K", "5K" };   // the long names' notes are for 16:9
+                if (!sz.empty()) items[i] = std::string(k_short[i]) + " - " + sz + (sharp ? std::string(" - ") + tr("sharpest for your screen") : std::string());
+            }
         if (o.id == "FrameGen" && items.size() > 1 && gs::runs_vulkan(a.cur[g], a.env[g])) items[1] += std::string(" ") + tr("(experimental on Vulkan)");
         // #345 / GitHub #98: a Scene resolution with no whole-number scene size at the render resolution (Match my monitor
         // included: 4K picks 3x) only anti-aliases - said in the list and the closed box
@@ -1665,6 +1676,9 @@ static AutoPlan auto_plan(App &a, int g)
     // scale is named. High end: 2x up to a 1440p screen, 3x above. Mid range: the 1080p mode on a 1080p screen (2x there
     // is 1440p drawn and shrunk - GitHub #388, an RTX 2070 at 46 fps), else 2x.
     int res = p.tier == 2 ? (sh <= 1440 ? 1 : 2) : p.tier == 1 ? (sh <= 1080 ? 5 : 1) : (sw >= 1920 ? 5 : 0);
+    // 0.7.0 (GitHub #438, Shagg: "all the way up through 32:9"): with Ultrawide on, a high-end card gets the first scale as
+    // wide as the screen - 3440x1440: 4K = 3840x1608 (not 1440p = 2560x1072 stretched up); 5120x1440 (32:9): 5K = 5120x1440
+    if (p.tier == 2) { const int k = gs::ultrawide_sharp_scale((gs::Game)g, a.cur[g], a.env[g]); if (k >= 2) res = k - 1; }
     // Frame rate limit (FrameCap indices): 0 = 30, 2 = 45, 3 = 60, 5 = 120. Job 638: the Steam Deck gets 45.
     int fps = p.tier == 2 ? (hz >= 115 ? 5 : 3) : p.tier == 1 ? (hz >= 115 ? 5 : 3) : (deck ? 2 : 3);
     if (p.tier == 1 && res == 1 && sh > 1080) fps = 3;   // mid cards at 1440p: 60
