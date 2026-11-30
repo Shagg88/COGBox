@@ -1922,7 +1922,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     draw_index_ = 0;
     DeadEndFrame();   // 0.7.0 dead copies: before the copy numbering starts again
     // GitHub #516: the FPS bar's details line - what we draw, a few times a second (the largest picture copied since)
-    if ((frame_ & 31) == 0) {
+    if ((frame_ & 31) == 0 && !REXCVAR_GET(gow2_fps_bar_details)) ov_time_ = {};   // review: nothing while it is off
+    if ((frame_ & 31) == 0 && REXCVAR_GET(gow2_fps_bar_details)) {
       if (ov_renderer_.empty() && backend_) ov_renderer_ = backend_->Describe();
       XenosOverlayInfo oi;
       oi.renderer = ov_renderer_;
@@ -1933,12 +1934,14 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       // GPU busy: our timed GPU work (all command lists) over the wall time since the last publish
       const auto ov_now = std::chrono::steady_clock::now();
       const double ov_gpu = backend_ ? backend_->Stats().gpu_ms : 0.0;
-      if (ov_time_.time_since_epoch().count()) {
+      const uint64_t ov_lists = backend_ ? backend_->Stats().gpu_lists_timed : 0;
+      if (ov_time_.time_since_epoch().count() && ov_lists > ov_lists_) {   // review: no timed lists = unknown, not 0%
         const double wall = std::chrono::duration<double, std::milli>(ov_now - ov_time_).count();
         if (wall > 0.0 && ov_gpu >= ov_gpu_ms_) oi.gpu_busy = std::min(1.0, (ov_gpu - ov_gpu_ms_) / wall);
       }
       ov_time_ = ov_now;
       ov_gpu_ms_ = ov_gpu;
+      ov_lists_ = ov_lists;
       if (backend_) backend_->VideoMemory(&oi.vram_used, &oi.vram_budget);
       XenosOverlaySet(oi);
       ov_w_ = ov_h_ = 0;
@@ -16039,6 +16042,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint32_t ov_w_ = 0, ov_h_ = 0;     // GitHub #516: the largest colour copy (not the front buffer) since the last publish
   std::chrono::steady_clock::time_point ov_time_{};   // GitHub #516: GPU busy share
   double ov_gpu_ms_ = 0.0;
+  uint64_t ov_lists_ = 0;
   std::unordered_map<uint64_t, uint32_t> dead_streak_;   // copy key -> frames in a row it was dead
   std::unordered_set<uint64_t> dead_banned_;             // copies once skipped wrongly: never skipped again
   uint32_t dead_wrong_logged_ = 0;

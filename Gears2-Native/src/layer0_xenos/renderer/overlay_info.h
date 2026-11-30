@@ -3,6 +3,8 @@
 // The renderer publishes it a few times a second (render thread); the FPS bar reads it (UI thread). Our code (MIT).
 #pragma once
 
+#include <rex/cvar.h>
+
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -15,6 +17,8 @@ struct XenosOverlayInfo {
   double gpu_busy = -1.0;              // our GPU work's share of wall time since the last publish, 0-1 (-1 = unknown)
   uint64_t vram_used = 0, vram_budget = 0;   // this process's video memory and the OS budget (D3D12; 0 = unknown)
 };
+
+REXCVAR_DECLARE(bool, gow2_fps_bar_details);   // ui/fps_bar.cpp: the renderer publishes only while it is on
 
 inline std::mutex g_xenos_overlay_mutex;
 inline XenosOverlayInfo g_xenos_overlay;

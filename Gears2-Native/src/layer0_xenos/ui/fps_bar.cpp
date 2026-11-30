@@ -156,7 +156,7 @@ class FpsBar final : public rex::ui::ImGuiDialog {
 #endif
         info_time_ = now;
       }
-      std::string line = info_.renderer.empty() ? std::string("renderer starting") : info_.renderer;
+      std::string line = info_.renderer.empty() ? std::string("--") : info_.renderer;
       if (info_.scene_w && info_.scene_h)
         line += "     picture " + std::to_string(info_.scene_w) + "x" + std::to_string(info_.scene_h) + " (" +
                 std::to_string(info_.scale) + "x) on " + std::to_string(int(io.DisplaySize.x)) + "x" + std::to_string(int(io.DisplaySize.y));
