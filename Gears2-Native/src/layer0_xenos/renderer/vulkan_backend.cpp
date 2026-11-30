@@ -56,6 +56,14 @@ std::unique_ptr<Backend> CreateVulkanBackend() { return nullptr; }
 
 #include <rex/filesystem.h>  // path_to_utf8 (F-12)
 #include <rex/logging/macros.h>
+#include <rex/cvar.h>
+
+// Linux port (REA/Frida 30 Nov: ~33% of a new texture's load was its guest-memory upload - per call an end of pass,
+// a full memory barrier and its own copy command, ~450 a frame entering a new area): with this on, uploads only copy
+// into the ring and are recorded together, as one copy command with all their regions, right before the next GPU
+// work (EndPass, which every dispatch / copy / submit goes through, or BeginPass) - as Xenia batches its shared memory.
+REXCVAR_DEFINE_BOOL(gow2_renderer_vulkan_batch_guest_uploads, false, "Gears2",
+                    "Linux port: guest-memory uploads recorded as one batched copy before the next GPU work");
 
 #include <array>
 #include <functional>
@@ -1095,6 +1103,17 @@ class VulkanBackend final : public Backend {
     uint64_t at = 0;
     if (!RingAlloc(size, 16, at)) return;
     std::memcpy(ring_.mapped + at, data, size);
+    if (batch_guest_uploads_) {   // Linux port: recorded with the others by FlushGuestCopies
+      if (!gcopies_.empty() && gcopies_.back().srcOffset + gcopies_.back().size == at &&
+          gcopies_.back().dstOffset + gcopies_.back().size == guest_physical)
+        gcopies_.back().size += size;   // contiguous in both: one region
+      else
+        gcopies_.push_back(VkBufferCopy{at, guest_physical, size});
+      stats_.upload_bytes += size;
+      stats_.guest_upload_bytes += size;
+      guest_written_ = true;
+      return;
+    }
     EndPass(2);
     GuestBarrier(false);
     VkBufferCopy c{at, guest_physical, size};
@@ -2808,7 +2827,19 @@ class VulkanBackend final : public Backend {
     }
     return t.bits_view;
   }
+  // Linux port: the batched guest uploads, as one copy (before the GPU work that may read them).
+  void FlushGuestCopies() {
+    if (gcopies_.empty() || gflushing_) return;
+    gflushing_ = true;
+    EndPass(2);
+    GuestBarrier(false);
+    vk_.vkCmdCopyBuffer(C(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT), ring_.buffer, guest_.buffer, uint32_t(gcopies_.size()),
+                        gcopies_.data());
+    gcopies_.clear();
+    gflushing_ = false;
+  }
   bool BeginPass() {
+    if (!gcopies_.empty()) FlushGuestCopies();   // Linux port: uploads first (this ends an open pass)
     if (in_pass_) return true;
     if (targets_.bits)  // patch 0087: a bits (UINT) attachment view needs a mutable image
       for (uint32_t i = 0; i < targets_.count; ++i)
@@ -2898,6 +2929,7 @@ class VulkanBackend final : public Backend {
   // 3 texture upload, 4 compute dispatch, 5 clear, 6 a draw reads a texture written in the pass, 7 readback / copy,
   // 8 submit, 9 texture created / destroyed.
   void EndPass(uint32_t why = 0) {
+    if (!gflushing_ && !gcopies_.empty()) FlushGuestCopies();   // Linux port: batched uploads before the next GPU work
     if (cs_run_open_ && why != 4) FullBarrier();  // vkpass049: anything but another dispatch waits for the run
     if (why != 1) outside_dirty_ = true;  // patch 0089: GPU work outside a pass follows (or a submit / an unknown)
     if (!in_pass_) return;
@@ -5095,6 +5127,9 @@ class VulkanBackend final : public Backend {
   std::unordered_map<uint64_t, SamplerObject> sampler_objects_;
   TargetSet targets_;
   bool in_pass_ = false;
+  std::vector<VkBufferCopy> gcopies_;   // Linux port: guest uploads waiting for FlushGuestCopies
+  bool gflushing_ = false;
+  const bool batch_guest_uploads_ = REXCVAR_GET(gow2_renderer_vulkan_batch_guest_uploads);
   std::vector<TextureHandle> att_layout_;  // patch 0100: textures put in an attachment layout, not yet back in GENERAL
   std::vector<VkImageMemoryBarrier2> pending_img_;  // patch 0082: queued barriers, sent by FlushBarriers
   bool pending_mem_ = false;
