@@ -104,6 +104,9 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   Gears 3, Judgment). **Camera shake (walking)** (#474, #487). Social pop-ups can be turned off (#485).
 - **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
   prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
+- **RecompLauncher**: the release carries `recomplauncher.json`: RecompLauncher shows the four games as tiles and starts
+  them through COGBox (`CogBox.exe --play <game>`), never a game program directly. Started by RecompLauncher
+  (`RECOMPLAUNCHER=1`), COGBox leaves updating to it; started any other way, nothing changes.
 - **Launcher**: Discord / GitHub buttons (#486); Detect best settings section (#488, #493); controller steps (#479, #483,
   #489); player lists follow controllers plugged in or out (#469); untranslated texts (#499); resolutions by name; import
   saves picks the profile; safer updates and save imports.

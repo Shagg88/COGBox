@@ -2037,3 +2037,5 @@ needs a CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer, about 2009
 this CPU lacks an instruction the build needs (0xC000001D) - the ports are built for CPUs with SSE4.2 (about 2009 and newer) = 此 CPU 缺少该版本需要的指令 (0xC000001D) - 移植版是为支持 SSE4.2 的 CPU（约 2009 年及以后）构建的
 Gears 1's engine (2006) is not offered this (its character LOD was never tested). = Gears 1 的引擎（2006）不提供此选项（其角色 LOD 从未测试过）。
 Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one. = Steam Deck：推荐上限为 60。LCD 版 Deck 设为 40（屏幕 40 Hz），OLED 版 Deck 设为 45（屏幕 45 Hz），在 Steam 的性能菜单中设置，省电且依然流畅。使用此项时请关闭 Steam 自带的帧率限制。
+- RecompLauncher keeps it up to date. = - 由 RecompLauncher 保持最新。
+RecompLauncher keeps COGBox up to date - update it there. = COGBox 由 RecompLauncher 保持最新，请在 RecompLauncher 中更新。

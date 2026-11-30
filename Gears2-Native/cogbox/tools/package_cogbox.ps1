@@ -282,6 +282,13 @@ $exeText = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes
 if ($exeText.Contains('built without FFmpeg') -or -not $exeText.Contains('avcodec_find_decoder')) {
   throw 'CogBox.exe was built without FFmpeg (no library music) - rebuild it with FFMPEG_DIR set (cogbox\build.sh)' }
 Copy-Item (Join-Path $cogbox 'README.txt') $stage
+# 0.7.0 (Shagg 29 Nov): RecompLauncher's recomplauncher.json beside CogBox.exe - it starts CogBox.exe (--play <game>), never a
+# game exe directly. Only RecompLauncher reads it. Missing or not JSON = stop.
+$rlj = Join-Path $cogbox 'recomplauncher.json'
+if (-not (Test-Path $rlj)) { throw 'cogbox\recomplauncher.json is missing' }
+try { $rlParsed = Get-Content -Raw -LiteralPath $rlj | ConvertFrom-Json } catch { throw "cogbox\recomplauncher.json is not valid JSON: $($_.Exception.Message)" }
+if ($rlParsed.start.program[0] -ne 'CogBox.exe') { throw 'cogbox\recomplauncher.json must start CogBox.exe (our launcher), not a game' }
+Copy-Item $rlj $stage
 # Launcher translations (0.2.0): cogbox\lang\<code>.txt -> lang\ beside CogBox.exe.
 $langSrc = Join-Path $cogbox 'lang'
 if (Test-Path $langSrc) { $langDst = Join-Path $stage 'lang'; New-Item -ItemType Directory -Force $langDst | Out-Null; Copy-Item (Join-Path $langSrc '*.txt') $langDst } else { throw 'cogbox\lang is missing' }

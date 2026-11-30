@@ -2037,3 +2037,5 @@ needs a CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer, about 2009
 this CPU lacks an instruction the build needs (0xC000001D) - the ports are built for CPUs with SSE4.2 (about 2009 and newer) = このCPUにはビルドが必要とする命令がありません (0xC000001D) - 移植版はSSE4.2対応CPU（2009年頃以降）向けにビルドされています
 Gears 1's engine (2006) is not offered this (its character LOD was never tested). = Gears 1のエンジン（2006年）ではこの設定は使えません（キャラクターのLODは未検証です）。
 Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one. = Steam Deck：推奨の上限は60です。LCD版Deckでは40（画面40 Hz）、OLED版Deckでは45（画面45 Hz）をSteamのパフォーマンスメニューで設定すると、バッテリーを節約しつつ滑らかです。これを使うときはSteam自体のフレーム制限をオフにしてください。
+- RecompLauncher keeps it up to date. = - RecompLauncher が最新の状態に保ちます。
+RecompLauncher keeps COGBox up to date - update it there. = COGBox は RecompLauncher が最新の状態に保ちます。RecompLauncher で更新してください。

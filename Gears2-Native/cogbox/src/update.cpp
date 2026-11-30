@@ -382,10 +382,25 @@ static DWORD WINAPI check(void *)
     return 0;
 }
 
+// 0.7.0 (Shagg 29 Nov): RecompLauncher (recomplauncher.com) installs and updates COGBox when it starts it, and sets
+// RECOMPLAUNCHER=1 for that one start only (its guide: a self-update under it replaces files it tracks). Then COGBox
+// neither checks nor installs updates; started any other way the variable isn't there and nothing changes.
+bool update_managed_elsewhere()
+{
+    const char *v = getenv("RECOMPLAUNCHER");
+    return v && strcmp(v, "1") == 0;
+}
+
 void update_check_start(const std::string &current)
 {
     if (InterlockedExchange(&g_started, 1)) return;
     g_current = current;
+    if (update_managed_elsewhere()) {   // no request goes out; update_newer() stays empty
+        ulog("RECOMPLAUNCHER=1: RecompLauncher keeps COGBox up to date - no update check");
+        save_log();
+        InterlockedExchange(&g_done, 1);
+        return;
+    }
     HANDLE h = CreateThread(NULL, 0, check, NULL, 0, NULL);
     if (h) CloseHandle(h);
     else InterlockedExchange(&g_done, 1);
@@ -725,6 +740,7 @@ static DWORD WINAPI install_thread(void *) { install(g_iversion); save_log(); re
 void update_install_start(const std::string &version)
 {
     if (g_istate == 1 || g_istate == 2 || g_istate == 3) return;
+    if (update_managed_elsewhere()) { fail("RecompLauncher keeps COGBox up to date - update it there."); return; }
     g_exe_dir = exe_dir_here();
     if (GetFileAttributesW(journal_path(g_exe_dir).c_str()) != INVALID_FILE_ATTRIBUTES) {   // to-do list 25 Nov (P0)
         fail("An earlier update didn't finish - its kept copies (*.old-cogbox) would be lost. Download COGBox from its page "
