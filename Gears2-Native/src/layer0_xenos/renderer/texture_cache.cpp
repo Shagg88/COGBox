@@ -54,6 +54,13 @@ REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_load_budget_ms, 0.0, "Gears2",
                       "pack or not, there should be no white textures\"; 0.6.8 / 0.6.9 had 4 - G2 level start 112 -> 64 ms "
                       "worst frame, under the game's fade-in, jobs 2378e / 2378i). Texture-pack files have their own budget "
                       "(--gow2_renderer_texture_pack_budget_ms), which never draws a stand-in");
+REXCVAR_DEFINE_BOOL(gow2_renderer_texture_load_hash, true, "Gears2",
+                    "Linux port (REA/Frida, 30 Nov: ~28% of a new texture's load): hash its pages when it loads, so a "
+                    "later write that leaves the bytes as they were keeps the upload. false = as the SDK's renderer: "
+                    "hashed only at its first write (that check then reloads it once)");
+REXCVAR_DEFINE_UINT32(gow2_renderer_pending_rgba, 0xFF808080u, "Gears2",
+                      "Linux port: colour (A8B8G8R8, 0xAABBGGRR) drawn for a new texture held back by "
+                      "--gow2_renderer_texture_load_budget_ms instead of the white default (0xFFFFFFFF = white as before)");
 REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_reload_budget_ms, 0.0, "Gears2",
                       "Linux port: once re-checking / reloading textures whose guest bytes changed has taken this many ms "
                       "in a frame, the frame's other changed textures keep their previous content and are re-checked on "
@@ -753,6 +760,22 @@ gpu::TextureHandle TextureCache::ConstantTexture() {
   return constant_texture_;
 }
 
+gpu::TextureHandle TextureCache::PendingTexture() {
+  if (pending_texture_ || pending_texture_failed_) return pending_texture_;
+  gpu::TextureDesc td;
+  td.format = gpu::Format::kR8G8B8A8Unorm;
+  td.usage = gpu::kUsageSampled;
+  td.debug_name = "gow2 pending-texture colour";
+  pending_texture_ = backend_.CreateTexture(td);
+  if (!pending_texture_) {
+    pending_texture_failed_ = true;
+    return 0;
+  }
+  const uint32_t px = REXCVAR_GET(gow2_renderer_pending_rgba);
+  backend_.UploadTexture(pending_texture_, 0, 0, &px, 4, 1, 1);
+  return pending_texture_;
+}
+
 void TextureCache::StandIn(const std::string& why) {
   ++stats_.stand_ins;
   ++stats_.stand_in_reasons[why];
@@ -1006,6 +1029,17 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
       Entry& e = Lookup(tf, kind, frame);
       e.last_used = frame;
       sc.entries[kind] = &e;
+      if (kind == 0 && e.deferred && e.failure.empty() && !e.texture &&
+          REXCVAR_GET(gow2_renderer_pending_rgba) != 0xFFFFFFFFu) {   // Linux port: held back by the load budget
+        if (const gpu::TextureHandle pt = PendingTexture()) {
+          v.texture = pt;
+          for (uint32_t i = 0; i < 4; ++i) v.components[i] = comp[i];
+          v.signed_view = false;
+          StandIn("held back by the load budget (pending colour)");
+          ++stand_ins;   // keeps the slot cache from remembering it: checked again next frame
+          continue;
+        }
+      }
       if (!e.failure.empty() || !e.texture) {
         StandIn(e.failure.empty() ? "texture not created" : e.failure);
         ++stand_ins;
@@ -2084,7 +2118,7 @@ void TextureCache::Load(Entry& e, const uint32_t* tf, uint32_t host_kind) {
     watch_.Watch(e.base_start, e.base_length);
     if (e.mip_length) watch_.Watch(e.mip_start, e.mip_length);
   }
-  {
+  if (REXCVAR_GET(gow2_renderer_texture_load_hash)) {
     PhaseScope ps(g_phase.hash);  // job 299
     (void)PagesChanged(e, false);  // record the page hashes this load reads (a fresh entry hashes every page once)
   }

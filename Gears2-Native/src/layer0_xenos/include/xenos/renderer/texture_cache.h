@@ -258,6 +258,7 @@ class TextureCache {
   // 0.7.0 (Canary ec5e0f40e): a 1x1 white RGBA8 texture, made on first use, viewed through the swizzle of a header
   // that has no data and asks only for constant components.
   gpu::TextureHandle ConstantTexture();
+  gpu::TextureHandle PendingTexture();   // Linux port
   gpu::TextureHandle constant_texture_ = 0;
   bool constant_texture_failed_ = false;
   struct OverlayVariant {
@@ -366,6 +367,8 @@ class TextureCache {
   std::unordered_map<uint64_t, PackShared> pack_shared_;
   uint64_t frame_now_ = 0;  // Lookup's frame (ReleasePack stamps it)
   double frame_load_ms_ = 0.0;      // 23 Nov: time spent loading new textures this frame (load budget)
+  gpu::TextureHandle pending_texture_ = 0;   // Linux port: the 1x1 colour drawn for a held-back new texture
+  bool pending_texture_failed_ = false;
   double frame_reload_ms_ = 0.0;    // Linux port: time spent re-checking / reloading changed textures this frame
   uint64_t reloads_deferred_ = 0;   // Linux port: reloads held back by --gow2_renderer_texture_reload_budget_ms
   // #481 (white textures with a 4x pack): time spent making pack textures from files this frame. It has a budget of its
