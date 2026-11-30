@@ -854,11 +854,16 @@ int ultrawide_sharp_scale(Game g, const Settings& s, const Environment& e) {
     if (!(double(e.monitor_w) / e.monitor_h > 16.0 / 9.0 + 0.01)) return 0;   // the games keep 16:9 / Canary's 21:9 then
     return std::clamp(static_cast<int>(std::ceil(e.monitor_w / 1280.0 - 1e-9)), 1, 4);
 }
-// the scene rows each game makes for the monitor's shape (wider than 16:9): Gears 2 / Judgment an even number
-// (gow2 / gowj game_patches.cpp), Gears 3 / Gears 1 a multiple of 8 (ue3/aspect.h SceneRows); 240-720 in all four
+// the scene rows each game makes for the monitor's shape (wider than 16:9): Gears 2 an even number (gow2
+// game_patches.cpp), Gears 3 / Gears 1 a multiple of 8 (ue3/aspect.h SceneRows), Judgment an even number then the next
+// multiple of 8 (gowj uwshape::Height, then GowjWideHeight (h + 4) / 8 * 8, GitHub #396); 240-720 in all four
 static long ultrawide_rows(Game g, const Environment& e) {
     const double rows = 1280.0 * e.monitor_h / e.monitor_w;
-    const long step = g == Game::Gears2 ? 2 : 8;   // review: Judgment rounds to 8 too (GowjWideHeight, GitHub #396)
+    if (g == Game::Judgment) {   // 0.7.0 review: the game's two steps exactly
+        const long even = std::clamp(std::lround(rows / 2.0) * 2, 240L, 720L);
+        return std::clamp((even + 4) / 8 * 8, 240L, 720L);
+    }
+    const long step = g == Game::Gears2 ? 2 : 8;
     return std::clamp(std::lround(rows / step) * step, 240L, 720L);
 }
 std::string ultrawide_picture_size(Game g, int index, const Settings& s, const Environment& e, bool* sharpest) {

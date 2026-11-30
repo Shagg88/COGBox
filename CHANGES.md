@@ -107,7 +107,8 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
 - **Regular stutter in long sessions fixed** (all four games): every few seconds the renderer cleaned up old vertex data all
   at once, a 50-110 ms hitch after an hour or more of play. It now cleans a little every frame.
 - **Mouse wheel** (PR #515 by Flippage): the wheel can be bound like a key (Mouse wheel up / down), and Controls ->
-  "Mouse wheel switches weapons" steps through weapons 1-4 (Judgment: switch weapon). Off by default.
+  "Mouse wheel switches weapons" steps through weapons 1-4 (Judgment: switch weapon). Off by default (SDK patch 143,
+  runtime 084).
 - **Gears 1 about 6% faster at high resolutions** (without DLSS / FSR): it copied one picture twice every frame; the repeat is skipped now
   (176 -> 187 fps at 1440p on an RTX 3080 Ti, same picture).
 - **Render details in the FPS bar** (#516): Display -> "Show render details" adds a line under the FPS bar with the graphics
