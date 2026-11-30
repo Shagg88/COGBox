@@ -104,6 +104,8 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   Gears 3, Judgment). **Camera shake (walking)** (#474, #487). Social pop-ups can be turned off (#485).
 - **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
   prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
+- **Regular stutter in long sessions fixed** (all four games): every ~4 seconds the renderer cleaned up old vertex data all
+  at once, a 50-110 ms hitch after an hour or more of play. It now cleans a little every frame.
 - **Mouse wheel** (PR #515 by Flippage): the wheel can be bound like a key (Mouse wheel up / down), and Controls ->
   "Mouse wheel switches weapons" steps through weapons 1-4 (Judgment: switch weapon). Off by default.
 - **Gears 1 about 6% faster at high resolutions**: it copied one picture twice every frame; the repeat is skipped now

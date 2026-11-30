@@ -2159,6 +2159,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       LogPresent();
     }
     if ((frame_ & 511u) == 0) EvictStaleUploads();  // patch 0149 (the stats copy that stood here was never read)
+    EvictStaleRangesSlice();   // 0.7.0: the watched vertex ranges, a slice a frame (was all at once above: 50-110 ms hitches)
     std::copy(std::begin(part_ticks_), std::end(part_ticks_), std::begin(hitch_ticks_));  // patch 0010 (after the
     XENOS_SITE(1);
     // summary, which zeroes part_ticks_): the next frame's parts are measured from here
@@ -14651,20 +14652,37 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         ++it;
       }
     }
-    for (auto it = vertex_versions_.begin(); it != vertex_versions_.end();) {
-      if (it->second.last_frame < cut) {
-        it = vertex_versions_.erase(it);
-        ++ranges;
-      } else {
-        ++it;
-      }
-    }
+    // 0.7.0 (RecompLauncher report, Gears 1, 1 h 35 min in): walking every watched vertex range at once (200,000+,
+    // ~38,000 erased) made a 50-110 ms hitch every 512 frames, exactly in the windows that had a sweep. The ranges are
+    // now swept a slice of buckets per frame (EvictStaleRangesSlice, every frame); only the index buffers are here.
     cached_ib_ = nullptr;
     index_ptr_ = &indices_;  // it may point into an erased entry (review of 0149)
+    ranges = stale_ranges_dropped_;
+    stale_ranges_dropped_ = 0;
     if (indices || ranges)
       REXLOG_INFO("gow2_renderer: stale uploads dropped at frame {}: {} index buffer(s) ({:.1f} MB), {} watched vertex "
-                  "range(s); kept {} / {}", frame_, indices, double(bytes) / 1048576.0, ranges, index_cache_.size(),
-                  vertex_versions_.size());
+                  "range(s) (since the last line); kept {} / {}", frame_, indices, double(bytes) / 1048576.0, ranges,
+                  index_cache_.size(), vertex_versions_.size());
+  }
+  // 0.7.0: a slice of vertex_versions_'s buckets per frame (keys collected first: erasing never touches another bucket,
+  // but a rehash between frames only moves where the sweep goes on - every entry is still reached within a few sweeps)
+  uint64_t stale_ranges_dropped_ = 0;
+  size_t stale_bucket_ = 0;
+  std::vector<uint64_t> stale_keys_;
+  void EvictStaleRangesSlice() {
+    if (frame_ < kStaleUploadFrames || vertex_versions_.empty()) return;
+    const uint64_t cut = frame_ - kStaleUploadFrames;
+    const size_t buckets = vertex_versions_.bucket_count();
+    if (stale_bucket_ >= buckets) stale_bucket_ = 0;
+    const size_t slice = std::max<size_t>(64, buckets / 512 + 1);   // the whole table about every 512 frames
+    const size_t end = std::min(buckets, stale_bucket_ + slice);
+    stale_keys_.clear();
+    for (size_t b = stale_bucket_; b < end; ++b)
+      for (auto it = vertex_versions_.begin(b); it != vertex_versions_.end(b); ++it)
+        if (it->second.last_frame < cut) stale_keys_.push_back(it->first);
+    for (uint64_t k : stale_keys_) vertex_versions_.erase(k);
+    stale_ranges_dropped_ += stale_keys_.size();
+    stale_bucket_ = end >= buckets ? 0 : end;
   }
   void EvictDestinations() {
     const int32_t age = REXCVAR_GET(gow2_renderer_dest_evict_frames);
