@@ -48,5 +48,8 @@ int PropertySize(uint32_t cls, const char* property);    // ElementSize, -1 when
 int PropertyArrayDim(uint32_t cls, const char* property);  // static array length (1 = not an array), -1 when not found
 uint32_t BoolMask(uint32_t cls, const char* property);   // 0 for any other property type
 std::string PropertyType(uint32_t cls, const char* property);   // "IntProperty", "FloatProperty"...; "" when not found
+// SDK patch 143 (wheel weapon cycling): the first ByteProperty of `cls` (or a parent) whose enum has a name containing
+// `want` - its offset (-1 when none), and optionally its name and the enum's names in value order.
+int FindEnumProperty(uint32_t cls, const char* want, std::string* property, std::vector<std::string>* names);
 
 }  // namespace ue3::obj
