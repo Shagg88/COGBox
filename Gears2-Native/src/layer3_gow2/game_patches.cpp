@@ -1194,7 +1194,11 @@ void Gow2LogBinkTracks(std::string_view guest_path, const std::filesystem::path*
   auto le32 = [](const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
   uint8_t h[256] = {};
   size_t got = 0;
+#ifdef _WIN32
   if (FILE* fp = _wfopen(host_path->c_str(), L"rb")) {
+#else
+  if (FILE* fp = std::fopen(host_path->c_str(), "rb")) {
+#endif
     got = std::fread(h, 1, sizeof(h), fp);
     std::fclose(fp);
   }

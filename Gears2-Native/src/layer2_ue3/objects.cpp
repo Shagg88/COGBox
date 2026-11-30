@@ -19,6 +19,12 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/uio.h>
+#include <unistd.h>
+#include <cstdio>
+#include <fstream>
+#include <vector>
 #endif
 
 namespace ue3::obj {
@@ -30,7 +36,7 @@ Layout g_L;
 std::unordered_map<std::string, uint32_t> g_classCache;
 bool NameKey(const std::string& full, uint32_t* index, uint32_t* number);  // below
 
-uint32_t Swap(uint32_t v) { return _byteswap_ulong(v); }
+uint32_t Swap(uint32_t v) { return __builtin_bswap32(v); }
 
 uint8_t* Host(uint32_t address) {
   auto* rt = rex::Runtime::instance();
@@ -39,6 +45,18 @@ uint8_t* Host(uint32_t address) {
 
 // only plain committed memory: a guard page (guest stacks) would lose its guard, and the GPU register pages fault on
 // purpose for the emulated device; neither may be touched from here
+#ifndef _WIN32
+// Linux port: process_vm_readv / writev on our own process fail with EFAULT on a bad page instead of faulting.
+bool SafeRead(void* out, const void* src, size_t size) {
+  struct iovec local{out, size}, remote{const_cast<void*>(src), size};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(size);
+}
+bool PageReadable(const uint8_t* host) {
+  uint8_t b;
+  return host && SafeRead(&b, host, 1);
+}
+bool CopyRaw(void* out, const void* src, size_t size) { return SafeRead(out, src, size); }
+#else
 bool PageReadable(const uint8_t* host) {
   MEMORY_BASIC_INFORMATION mbi;
   if (!host || !VirtualQuery(host, &mbi, sizeof(mbi))) return false;
@@ -53,6 +71,7 @@ bool CopyRaw(void* out, const void* src, size_t size) {
     return false;
   }
 }
+#endif
 
 // guest pages (4 KB) seen readable, each asked about once (Gears3-Native's: a VirtualQuery per read stalled the title)
 std::atomic<uint32_t> g_readablePages[0xC0000000ull / 4096 / 32];
@@ -77,6 +96,36 @@ bool Copy(uint32_t address, void* out, size_t size) {
   return false;
 }
 
+#ifndef _WIN32
+// Linux port: the readable mappings of [from, to) from /proc/self/maps (no SEH: the one-time searches run on regions
+// the kernel lists as readable at that moment).
+template <class F>
+void ForEachRegion(uint64_t from, uint64_t to, F&& f) {
+  auto* rt = rex::Runtime::instance();
+  if (!rt) return;
+  const uintptr_t base = reinterpret_cast<uintptr_t>(rt->virtual_membase());
+  std::ifstream maps("/proc/self/maps");
+  std::vector<std::pair<uint64_t, uint64_t>> runs;
+  for (std::string line; std::getline(maps, line);) {
+    unsigned long lo = 0, hi = 0;
+    char perms[5] = {};
+    if (std::sscanf(line.c_str(), "%lx-%lx %4s", &lo, &hi, perms) != 3 || perms[0] != 'r') continue;
+    if (hi <= base + from || lo >= base + to) continue;
+    const uint64_t a = std::max<uint64_t>(lo - base, from), e = std::min<uint64_t>(hi - base, to);
+    if (!runs.empty() && runs.back().second == a) runs.back().second = e; else runs.emplace_back(a, e);
+  }
+  for (auto [a, e] : runs) {
+    // the GPU register pages fault on purpose for the emulated device: split around them
+    const uint64_t gl = 0x7FC00000, gh = 0x80000000;
+    if (a < gh && e > gl) {
+      if (a < gl && !f(uint32_t(a), Host(uint32_t(a)), size_t(gl - a))) return;
+      if (e > gh && !f(uint32_t(gh), Host(uint32_t(gh)), size_t(e - gh))) return;
+      continue;
+    }
+    if (!f(uint32_t(a), Host(uint32_t(a)), size_t(e - a))) return;
+  }
+}
+#else
 template <class F>
 bool GuardedScan(F& f, uint32_t a, const uint8_t* host, size_t n) {
   bool r = true;
@@ -102,6 +151,7 @@ void ForEachRegion(uint64_t from, uint64_t to, F&& f) {
     a = end;
   }
 }
+#endif
 
 // a name entry's text: 8-bit characters, or 16-bit big-endian ones (Gears of War 2006's TCHAR names), up to the 0
 std::string EntryText(uint32_t entry, uint32_t at, bool wide) {
@@ -456,6 +506,12 @@ bool Readable(uint32_t address, uint32_t size) {
 
 // 0.6.0 review (as Gears3-Native's): the readable-page bitmap never forgets a page, so a page the game freed since it
 // was read still passes Readable; the write itself is caught like CopyRaw's read, and that page is asked about again.
+#ifndef _WIN32
+bool WriteRaw(void* dst, const void* src, size_t size) {
+  struct iovec local{const_cast<void*>(src), size}, remote{dst, size};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(size);
+}
+#else
 bool WriteRaw(void* dst, const void* src, size_t size) {
   __try {
     std::memcpy(dst, src, size);
@@ -464,6 +520,7 @@ bool WriteRaw(void* dst, const void* src, size_t size) {
     return false;
   }
 }
+#endif
 
 void ForgetPage(uint32_t address) {
   if (address < 0xC0000000u) g_readablePages[address >> 17].fetch_and(~(1u << ((address >> 12) & 31)), std::memory_order_relaxed);

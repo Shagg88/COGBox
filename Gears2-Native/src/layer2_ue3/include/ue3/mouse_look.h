@@ -83,7 +83,11 @@
 #include <mutex>
 #include <thread>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <xenos/win_compat.h>
+#endif
 
 REXCVAR_DEFINE_BOOL(ue3_mouse_look, false, "COGBox",
                     "Native mouse look: the mouse turns the camera through the engine's own PC mouse axes (no stick "
@@ -241,6 +245,10 @@ inline void Drain(double* dx, double* dy) {
 // when a menu opens, and when capture ends. --ue3_mouse_confine=false = as before.
 inline std::atomic<bool> g_clipped{false};
 inline void Confine(rex::ui::Window* w, bool want) {
+#ifndef _WIN32
+  (void)w; (void)want;   // Linux port: SDL's relative mouse mode holds the pointer natively (the #430 drift is Wine's)
+  return;
+#else
   if (!REXCVAR_GET(ue3_mouse_confine)) want = false;
   HWND fg = nullptr;
   if (want) {
@@ -278,6 +286,7 @@ inline void Confine(rex::ui::Window* w, bool want) {
       REXLOG_INFO("ue3_mouse_confine: pointer kept inside the game window ({}x{}) while mouse look has it", want_rect.right - want_rect.left,
                   want_rect.bottom - want_rect.top);
   }
+#endif
 }
 inline bool CameraOwnsMouse(rex::ui::Window* w) {
   return w && w->IsMouseCaptureRequested() && rex::input::mnk::IsMouseLookActive() && !XenosInGameMenuIsOpen();
@@ -293,6 +302,10 @@ inline FocusListener g_focus_listener;
 inline std::atomic<int64_t> g_focus_heal_last{0};
 inline std::atomic<int> g_focus_heals{0};
 inline void FocusHeal(rex::ui::Window* w) {
+#ifndef _WIN32
+  (void)w;   // Linux port: no Win32 focus messages to replay
+  return;
+#else
   if (!w || w->HasFocus()) return;
   HWND fg = GetForegroundWindow();
   DWORD pid = 0;
@@ -307,6 +320,7 @@ inline void FocusHeal(rex::ui::Window* w) {
   SetFocus(nullptr);
   SetFocus(fg);
   w->Focus();
+#endif
 }
 
 class Listener : public rex::ui::WindowInputListener {
@@ -346,12 +360,19 @@ class Listener : public rex::ui::WindowInputListener {
 inline Listener g_listener;
 
 inline bool SafeCall(PPCFunc* fn, PPCContext* c, uint8_t* base) {
+#ifndef _WIN32
+  // Linux port: no SEH. The SDK owns SIGSEGV (write watches / MMIO), so the call is made plainly; a fault here would
+  // end the game instead of skipping one mouse-look frame. TODO: sigsetjmp guard chained to the SDK's handler.
+  fn(*c, base);
+  return true;
+#else
   __try {
     fn(*c, base);
     return true;
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return false;
   }
+#endif
 }
 
 // The motion of this frame, scaled and signed for the game (y up), in whole steps the engine keeps. False when none.

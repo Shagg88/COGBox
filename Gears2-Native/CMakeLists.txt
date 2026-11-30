@@ -342,11 +342,15 @@ add_custom_command(TARGET gow2 POST_BUILD
         ${CMAKE_SOURCE_DIR}/cogbox/licenses/PsychoV35-LICENSE.txt $<TARGET_FILE_DIR:gow2>/licenses/PsychoV35-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/cogbox/licenses/RenoDX-Grading-LICENSE.txt $<TARGET_FILE_DIR:gow2>/licenses/RenoDX-Grading-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow2>
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/assets/glyphs $<TARGET_FILE_DIR:gow2>/assets/glyphs
-    COMMENT "Copying dxcompiler.dll, dxil.dll, and assets/glyphs next to gow2.exe")
+    COMMENT "Copying the licenses and assets/glyphs next to gow2")
+if(WIN32)  # Linux port: no DXC (Vulkan only)
+    add_custom_command(TARGET gow2 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow2>
+        COMMENT "Copying dxcompiler.dll and dxil.dll next to gow2.exe")
+endif()
 
 # Upscalers (notes/64, notes/65): DLSS and FSR are built in when their SDKs are in third_party (never committed;
 # jobs 250 and 270 download them). GN_WITH_DLSS / GN_WITH_FSR switch one off (e.g. if a future SDK does
