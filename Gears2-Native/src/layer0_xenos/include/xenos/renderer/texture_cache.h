@@ -288,6 +288,7 @@ class TextureCache {
     uint64_t retry_frame = ~0ull;
     bool deferred = false;  // 23 Nov (stutter): new texture held back - this frame's load budget was used (loads later)
     uint64_t deferred_frame = ~0ull;  // first frame it was held back (loaded anyway 8 frames later)
+    uint64_t reload_deferred_frame = ~0ull;  // Linux port: first frame its changed-content reload was held back
     uint32_t retry_count = 0;
     bool dimension_mismatch = false;  // the failure is a fetch-dimension mismatch (zero view, see SetMismatchZero)
     bool gpu_storage = false;  // created with UAV access: loads go through the GPU untile
@@ -365,6 +366,8 @@ class TextureCache {
   std::unordered_map<uint64_t, PackShared> pack_shared_;
   uint64_t frame_now_ = 0;  // Lookup's frame (ReleasePack stamps it)
   double frame_load_ms_ = 0.0;      // 23 Nov: time spent loading new textures this frame (load budget)
+  double frame_reload_ms_ = 0.0;    // Linux port: time spent re-checking / reloading changed textures this frame
+  uint64_t reloads_deferred_ = 0;   // Linux port: reloads held back by --gow2_renderer_texture_reload_budget_ms
   // #481 (white textures with a 4x pack): time spent making pack textures from files this frame. It has a budget of its
   // own (the same number of ms), so big pack uploads no longer hold the game's own new textures back as stand-ins;
   // a pack file that does not fit this frame waits, with the game's own texture drawn meanwhile.

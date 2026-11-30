@@ -54,6 +54,10 @@ REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_load_budget_ms, 0.0, "Gears2",
                       "pack or not, there should be no white textures\"; 0.6.8 / 0.6.9 had 4 - G2 level start 112 -> 64 ms "
                       "worst frame, under the game's fade-in, jobs 2378e / 2378i). Texture-pack files have their own budget "
                       "(--gow2_renderer_texture_pack_budget_ms), which never draws a stand-in");
+REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_reload_budget_ms, 0.0, "Gears2",
+                      "Linux port: once re-checking / reloading textures whose guest bytes changed has taken this many ms "
+                      "in a frame, the frame's other changed textures keep their previous content and are re-checked on "
+                      "the next frame (at most 8 frames late; pages our GPU wrote are never held back). 0 = off");
 REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_pack_budget_ms, 4.0, "Gears2",
                       "GitHub #481: once texture-pack uploads in a frame have taken this many ms, further pack files wait "
                       "for a later frame - the game's own texture is drawn until then, never a stand-in. 0 = no limit");
@@ -824,7 +828,7 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
   last_scaled_mask_ = 0;
   // b2397c (gn_tests): the texture-load budget is per frame - a Bind of a new frame starts it again even when EndFrame
   // was not called in between (the tests never call it, so one big load held back every later new texture)
-  if (frame != budget_frame_) { frame_load_ms_ = 0.0; frame_pack_ms_ = 0.0; budget_frame_ = frame; }
+  if (frame != budget_frame_) { frame_load_ms_ = 0.0; frame_pack_ms_ = 0.0; frame_reload_ms_ = 0.0; budget_frame_ = frame; }
   const uint64_t epoch = watch_.Epoch();
   if (epoch != last_bind_epoch_) {  // patch 0137
     ++stats_.epoch_changes;
@@ -1240,14 +1244,41 @@ TextureCache::Entry& TextureCache::Lookup(const uint32_t* tf, uint32_t host_kind
     ++stats_.lookup_epoch_hits;  // patch 0137
     return done(e, "hit: no write anywhere since its last check");
   }
+  const uint64_t prev_checked_frame = e.checked_frame, prev_callbacks = e.callbacks_at_check;
   e.checked_frame = frame;
   e.callbacks_at_check = epoch;
   const uint64_t version = watch_.Version(e.base_start, e.base_length) + watch_.Version(e.mip_start, e.mip_length);
   stats_.version_pages += ((uint64_t(e.base_length) + 4095) >> 12) + ((uint64_t(e.mip_length) + 4095) >> 12);  // 0137
   if (version == e.version) {
     ++stats_.lookup_version_hits;  // patch 0137
+    e.reload_deferred_frame = ~0ull;
     return done(e, "hit: its pages not written since");
   }
+  // Linux port (REA/Frida, 30 Nov): entering a new area, UE3's streaming rewrites 200+ existing textures in one frame and
+  // each was re-hashed + reloaded at once (35-45 ms on the FX). With --gow2_renderer_texture_reload_budget_ms the rest of
+  // the frame's changed textures keep drawing their previous content (never a white stand-in) and are re-checked next
+  // frame; at most 8 frames late. Pages our GPU wrote (resolves / memexport) are never held back.
+  if (const double rbudget = REXCVAR_GET(gow2_renderer_texture_reload_budget_ms);
+      rbudget > 0.0 && frame_reload_ms_ >= rbudget &&
+      (e.reload_deferred_frame == ~0ull || frame < e.reload_deferred_frame + 8)) {
+    bool gpu = false;
+    for (uint32_t p = e.base_start >> GuestWatch::kPageShift;
+         e.base_length && p <= (e.base_start + e.base_length - 1) >> GuestWatch::kPageShift && !gpu; ++p)
+      gpu = watch_.GpuCurrent(p);
+    if (!gpu) {
+      if (e.reload_deferred_frame == ~0ull) e.reload_deferred_frame = frame;
+      e.checked_frame = prev_checked_frame;   // checked again on its next use (next frame)
+      e.callbacks_at_check = prev_callbacks;
+      ++reloads_deferred_;
+      return done(e, "deferred: this frame's texture-reload budget is used (previous content drawn)");
+    }
+  }
+  e.reload_deferred_frame = ~0ull;
+  const auto reload_t0 = std::chrono::steady_clock::now();
+  struct ReloadClock {   // the re-check and reload below, on every return path
+    double& ms; std::chrono::steady_clock::time_point t0;
+    ~ReloadClock() { ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+  } reload_clock{frame_reload_ms_, reload_t0};
   ++stats_.lookup_rechecks;  // patch 0137
   // Something in its pages was written (or a whole 4 MB block was bumped): re-arm the watch, then compare the bytes of
   // just the pages that moved. Unchanged bytes keep the upload (upl-n108: job 110's texture cost grew with the cache
