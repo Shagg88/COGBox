@@ -1,0 +1,5 @@
+In file included from src/music.cpp:14:
+src/app.h:5:10: fatal error: 'windows.h' file not found
+    5 | #include <windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.

@@ -1,0 +1,4 @@
+src/achievements_tab_logic.cpp:4:10: fatal error: 'windows.h' file not found
+    4 | #include <windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.

@@ -52,6 +52,7 @@ struct Running {
     int64_t started = 0;
     std::string logDir;
     std::string exe;        // GitHub #194: the port program started (play_poll's missing-DLL check)
+    bool native = false;   // Linux port: a native Linux build started through Wine (proc is the waiting thread)
     bool prepare = false;   // job 641: a "Prepare all shaders" run (the game builds the pack, then exits)
     std::shared_ptr<CrashDumpStatus> crashDump;   // GitHub #286: the crash minidump watcher (crash_dump.h)
     bool autoWineDx = false;   // 0.6.8 (GitHub #443): Automatic DirectX 12 under Proton / Wine - Vulkan if it closes at start

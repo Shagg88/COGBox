@@ -600,6 +600,75 @@ void play_start(App &a, int g, bool prepare)
         }
         envBlock.push_back(L'\0');
     }
+    // Linux port: under Proton / Wine, a native Linux build of the game in <game folder>\native (cogbox-native.sh, the
+    // native gow2 beside it) runs instead of the exe, started through Wine's own __wine_unix_spawnvp (ntdll) - no Wine
+    // in between. Windows paths (Z:\...) in the arguments become Linux paths. Without that folder nothing changes.
+    if (a.env[g].wine && !a.env[g].mac) {
+        const std::string gameDir = exe.substr(0, exe.substr(0, exe.find_last_of("\\/")).find_last_of("\\/"));
+        const std::string natWin = join(join(gameDir, "native"), "cogbox-native.sh");
+        typedef LONG(__cdecl * spawnvp_t)(char *const argv[], int wait);
+        HMODULE nt = GetModuleHandleA("ntdll.dll");
+        spawnvp_t spawn = nt ? (spawnvp_t)(void *)GetProcAddress(nt, "__wine_unix_spawnvp") : nullptr;
+        if (file_exists(natWin) && spawn) {
+            auto unixPath = [](std::string s) {   // Z:\home\x -> /home/x (each ';'-separated part); other text as is
+                std::string out;
+                size_t i = 0;
+                while (i <= s.size()) {
+                    size_t j = s.find(';', i);
+                    if (j == std::string::npos) j = s.size();
+                    std::string part = s.substr(i, j - i);
+                    if (part.size() >= 3 && (part[0] == 'Z' || part[0] == 'z') && part[1] == ':' && (part[2] == '\\' || part[2] == '/')) {
+                        part = part.substr(2);
+                        for (char &c : part) if (c == '\\') c = '/';
+                    }
+                    out += (out.empty() && i == 0 ? "" : ";") + part;
+                    i = j + 1;
+                }
+                return out;
+            };
+            struct Spawn { spawnvp_t fn; std::vector<std::string> argv; };
+            auto *sp = new Spawn{spawn, {}};
+            sp->argv.push_back(unixPath(natWin));
+            for (std::string s : args) {
+                s.erase(std::remove(s.begin(), s.end(), '"'), s.end());
+                const size_t eq = s.find('=');
+                if (eq != std::string::npos) s = s.substr(0, eq + 1) + unixPath(s.substr(eq + 1));
+                sp->argv.push_back(s);
+            }
+            std::string line = "launcher: native Linux build " + natWin + " (__wine_unix_spawnvp)";
+            append_line(join(logDir, "args.txt"), line);
+            HANDLE th = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+                    auto *s = static_cast<Spawn *>(p);
+                    std::vector<char *> v;
+                    for (std::string &x : s->argv) v.push_back(x.data());
+                    v.push_back(nullptr);
+                    const LONG st = s->fn(v.data(), 1);
+                    delete s;
+                    return st == 0 ? 0u : 1u;
+                }, sp, 0, nullptr);
+            if (!th) {
+                delete sp;
+                set_message(a, std::string(d.name) + " (native) couldn't be started.", true);
+                return;
+            }
+            a.run.proc = th;
+            a.run.native = true;
+            a.run.game = g;
+            a.run.started = unix_now();
+            a.run.logDir = logDir;
+            a.run.exe = natWin;
+            a.run.prepare = prepare;
+            a.run.logLevel = logLevel;
+            a.run.autoWineDx = false;
+            a.run.joinCode = prepare ? std::string() : joinCode;
+            if (prepare) return;
+            a.ini.seti("LastPlayed", d.key, a.run.started);
+            a.ini.save();
+            a.playWasMax = (SDL_GetWindowFlags(a.win) & SDL_WINDOW_MAXIMIZED) != 0;
+            SDL_MinimizeWindow(a.win);
+            return;
+        }
+    }
     std::wstring dir = widen(exe.substr(0, exe.find_last_of('\\')));
     STARTUPINFOW si = {};
     si.cb = sizeof si;
@@ -679,8 +748,9 @@ void play_poll(App &a)
     }
     if (!a.run.proc || WaitForSingleObject(a.run.proc, 0) != WAIT_OBJECT_0) return;
     DWORD code = 0;
-    bool known = GetExitCodeProcess(a.run.proc, &code) != 0;
-    a.raisePid = GetProcessId(a.run.proc);   // review 0.4.5: the closing game's windows don't count as "another program"
+    bool known = a.run.native ? GetExitCodeThread(a.run.proc, &code) != 0 : GetExitCodeProcess(a.run.proc, &code) != 0;
+    a.raisePid = a.run.native ? 0 : GetProcessId(a.run.proc);
+    a.run.native = false;   // review 0.4.5: the closing game's windows don't count as "another program"
     CloseHandle(a.run.proc);
     a.run.proc = nullptr;
     achievements_tab_reload();   // achievements part 4: its new unlocks

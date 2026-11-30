@@ -1,0 +1,4 @@
+src/fabricator_model.cpp:19:10: fatal error: 'windows.h' file not found
+   19 | #include <windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.

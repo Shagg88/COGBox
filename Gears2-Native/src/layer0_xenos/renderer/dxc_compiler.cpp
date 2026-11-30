@@ -68,7 +68,8 @@ class DxcCompiler final : public ShaderCompiler {
     for (const auto& t : tries) {
       module_ = dlopen(t.c_str(), RTLD_NOW | RTLD_LOCAL);
       if (module_) { dll_text = t.string(); break; }
-      tried += (tried.empty() ? "" : "; ") + std::string(dlerror() ? dlerror() : t.c_str());
+      const char* why = dlerror();   // read once: dlerror() clears the error, a second call returns null
+      tried += (tried.empty() ? "" : "; ") + std::string(why ? why : t.c_str());
     }
     if (!module_) {
       error = "could not load libdxcompiler.so (" + tried + ")";

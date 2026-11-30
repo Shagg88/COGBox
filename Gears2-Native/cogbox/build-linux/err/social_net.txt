@@ -1,0 +1,4 @@
+src/social_net.cpp:7:10: fatal error: 'windows.h' file not found
+    7 | #include <windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.

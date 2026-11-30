@@ -1,0 +1,6 @@
+In file included from src/fabricator_state.cpp:2:
+In file included from src/fabricator_state.h:11:
+src/app.h:5:10: fatal error: 'windows.h' file not found
+    5 | #include <windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.

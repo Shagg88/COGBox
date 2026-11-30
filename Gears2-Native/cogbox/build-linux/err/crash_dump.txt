@@ -1,0 +1,5 @@
+In file included from src/crash_dump.cpp:7:
+src/crash_dump.h:5:10: fatal error: 'windows.h' file not found
+    5 | #include <windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.
