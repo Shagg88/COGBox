@@ -208,8 +208,10 @@ void upgrade_cleanup_startup(App &a, const std::string &prevVersionIn)
             const int was = a.cur[g].i("Pool");
             const bool lockedG2 = g == G_GEARS2 && was == 0 && prev.compare(0, 5, "0.7.0") == 0;
             if (was != 1 && !lockedG2) continue;
-            gs::set_value((gs::Game)g, a.cur[g], "Pool", 2);
-            a.store.commit((gs::Game)g, a.cur[g], a.env[g]);
+            // (final review) only this one value: set_value would turn a High preset into Custom, and commit would save the
+            // game's whole page into the shared values and change the game the launcher opens on
+            a.cur[g].set("Pool", 2);
+            a.store.set_saved((gs::Game)g, "Pool", 2);
             changedAny = true;
             log += std::string("settings.ini: ") + game_def(g).shortName + " Texture memory " + (was == 1 ? "Standard" : "Game's own") +
                    " -> Large (256 MB)\r\n";

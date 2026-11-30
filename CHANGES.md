@@ -26,8 +26,8 @@ pipeline cut back to what Xenia Canary / Edge do.
   `pipelines.list` are built or loaded on every worker at start-up, at most 180 s, instead of as a low-priority backlog
   while the game is played (`--gow2_renderer_precreate_wait`, on; backlog priority and play-worker limit now 0).
 - **Other additions on top of Canary / Edge switched off** (all four games; the switches stay for tests): our own D3D12
-  pipeline library file (`--gow2_renderer_pipeline_library`; the graphics driver's own cache keeps built pipelines, as
-  with Canary / Edge), guessed pipelines for shaders the game creates while loading (`--gow2_renderer_shader_precreate`,
+  pipeline library file and Vulkan pipeline cache file (`--gow2_renderer_pipeline_library`; the graphics driver's own
+  cache keeps built pipelines, as with Canary / Edge), guessed pipelines for shaders the game creates while loading (`--gow2_renderer_shader_precreate`,
   `..._guess_play`), compiling shaders ahead of their draw (`--gow2_renderer_shader_prefetch`) and the look-ahead of
   queued draws (`--gow2_renderer_shader_lookahead`) and the queue jump for waited-for pipelines
   (`--gow2_renderer_pipeline_wait_urgent`). Shagg's play tests, empty caches, 256 MB, gameplay only, all extras off vs
@@ -40,8 +40,12 @@ pipeline cut back to what Xenia Canary / Edge do.
   recipe packs; it is offered once the game has saved some. Play no longer asks to prepare first.
 - README: the `_old-files` folder (what updates move aside, never delete) can be cleared after an update - all but
   `dlss-backup\` (Restore COGBox's DLSS) and `shipped\` (the past file lists); `deleted-profile-*` only if unwanted.
+- Presets: High now uses Large texture memory. The one-time move to Large changes only that setting (a High preset stays
+  High, nothing else of the page is saved again; final review).
 - `stale_known.txt` lines with a byte-order mark or leading spaces are read (0.7.0 sweep).
 - 0.7.0 notes: #471 (Hungarian translation, hevesij) is part of 0.7.0.
+- Thanks: Mr. Jericho (Discord; PC and Steam Deck tests of 0.6.9 / 0.7.0 / the hotfix, #522), Dron-Pro (#519),
+  valeriyjurievich-ctrl (#519), hevesij (#519), and everyone on Discord who reported the stutter.
 
 ## 0.7.0
 

@@ -1704,7 +1704,7 @@ void apply_preset(Settings& s, int p) {
     struct P { int res, aa; bool aniso, tri, mip; int pool, draw; bool blur, dof, flare; int shake, fov; };
     static const P v[3] = {        // PS1 579-581
         { 0, 0, false, false, false, 0, 0, true, true, true, 0, 100 },
-        { 1, 1, true, true, true, 1, 1, true, true, true, 0, 100 },
+        { 1, 1, true, true, true, 2, 1, true, true, true, 0, 100 },   // 0.7.1: High = Large texture memory (the default)
         { 1, 1, true, true, true, 2, 2, true, true, true, 0, 100 },   // 0.6.6: 2x (was Match my monitor)
     };
     const P& x = v[p];
@@ -1899,6 +1899,12 @@ void Store::remember(Game g, const Settings& s) {   // PS1 450-455
     if (g != Game::Judgment && g != Game::Gears1) own[gi]["Version"] = s.f("Version");
     for (const Option& o : options(g)) if (o.scope == Scope::GameOwn && o.id != "Version") own[gi][o.id] = s.f(o.id);   // GitHub #222: AimTurn, HideNotes, UnlockInsane (now OriginalUnlocks), HordeBots were never kept
     for (const Option& o : options(g)) if (o.scope == Scope::PerGame) per[gi][o.id] = s.f(o.id);   // PS1 419-427
+}
+
+void Store::set_saved(Game g, const std::string& id, double v) {
+    const int gi = static_cast<int>(g);
+    if (per[gi].count(id)) per[gi][id] = v;
+    else top[id] = v;
 }
 
 void Store::commit(Game g, const Settings& s, const Environment& env) {   // PS1 759-774

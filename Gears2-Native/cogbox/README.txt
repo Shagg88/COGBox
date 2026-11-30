@@ -95,7 +95,7 @@ New in 0.7.1 (hotfix)
   start). Later updates keep the cache unless the shader translator itself changes.
 - Simpler shaders, as Xenia Canary / Edge: no recipe packs, no reading of the game's files at start-up. Shaders are built
   as the game first draws them, and the ones you have already played are created at each start before the game goes on.
-  Same or smoother play in our tests, and Gears 3 about 20% more fps in the first sessions.
+  Same or smoother play in our tests, and Gears 3 about 10-20% more fps in the first sessions.
 - After an update you can clear out the _old-files folder in the COGBox folder (old shader caches, settings
   backups, replaced files) - keep dlss-backup and shipped in it (see "Where things are").
 - Prepare all shaders builds the shaders your own play has saved, so the graphics driver keeps them (useful after a
