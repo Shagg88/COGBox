@@ -283,6 +283,13 @@ void env_refresh(App &a, int g)
     e.has_v2 = a.hasV2;
     e.wine = a.wine;   // job 523
     e.mac = a.mac;     // job 643
+    {   // Linux port: <game folder>\\native\\cogbox-native.sh (the native build play_start starts through Wine)
+        const std::string ex = !a.st[g].portExeTu.empty() ? a.st[g].portExeTu : a.st[g].portExeDisc;
+        const size_t s1 = ex.find_last_of("\\/");
+        const size_t s2 = s1 == std::string::npos ? std::string::npos : ex.substr(0, s1).find_last_of("\\/");
+        e.native = a.wine && !a.mac && s2 != std::string::npos &&
+                   file_exists(join(join(ex.substr(0, s2), "native"), "cogbox-native.sh"));
+    }
     e.steam_deck = a.proton.steamDeck;   // proton049
     e.low_port_start = a.proton.lowPortStart;   // 0.6.2 R4
     e.deck_lcd = a.proton.deckLcd;

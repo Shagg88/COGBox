@@ -994,6 +994,7 @@ bool framegen_choice_hidden(int index, const Environment& env) {
 
 // Notes/83: the game runs on Vulkan - chosen, or Proton / Wine's Automatic / Vulkan (as in the arguments below)
 bool runs_vulkan(const Settings& s, const Environment& env) {
+    if (env.native) return true;   // Linux port: the native build has only the Vulkan renderer
     if (env.mac) return false;   // r4 bug 1: never Vulkan on a Mac (CrossOver's Vulkan 1.2; the renderer needs 1.3)
     const int wapi = s.i("WineApi");
     // 0.6.8 (GitHub #443, Shagg 24 Nov): Automatic is DirectX 12 under Proton / Wine too (smoother than Vulkan on Steam
@@ -1549,6 +1550,9 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
     else if (o.id == "Monitor") on = env.screen_count >= 2;                           // PS1 335
     else if (o.id == "AspectRatio") on = !s.b("Ultrawide");                          // 0.4.9: 4:3 not with ultrawide
     else if (o.id == "WineApi") on = env.wine && s.i("Api") == 0;                     // Shagg 13:16, job 643
+    if ((o.id == "Api" || o.id == "WineApi") && env.native) {                          // Linux port
+        a.ok = false; a.why = "Native Linux build: it always runs on Vulkan."; return a;
+    }
     else if (o.id == "HDR" && env.wine && env.deck_lcd) {                            // proton049
         a.ok = false; a.why = "The Steam Deck LCD's screen has no HDR."; return a;
     }
@@ -2315,9 +2319,10 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // GitHub #36 / #40), Vulkan on SteamOS / Linux (DirectX 12 there still being tested).
         // 0.7.0 (Shagg 29 Nov): DirectX 12 is the default everywhere (Automatic = DirectX 12 since 0.6.8), Vulkan experimental
         const int wapi = s.i("WineApi");
-        const bool wineDx = env.wine && (env.mac || (s.i("Api") == 0 && (wapi == 2 || wapi == 0)));   // r4 bug 1: a Mac is always DirectX 12; 0.6.8: Automatic = DirectX 12
+        const bool wineDx = env.wine && !env.native && (env.mac || (s.i("Api") == 0 && (wapi == 2 || wapi == 0)));   // r4 bug 1: a Mac is always DirectX 12; 0.6.8: Automatic = DirectX 12
         const bool vk = runs_vulkan(s, env);
-        if (env.mac) notes.push_back("launcher: Mac (CrossOver) - DirectX 12 (D3DMetal): Vulkan can't start there");
+        if (env.native) notes.push_back("launcher: native Linux build - Vulkan");
+        else if (env.mac) notes.push_back("launcher: Mac (CrossOver) - DirectX 12 (D3DMetal): Vulkan can't start there");
         else if (env.wine && s.i("Api") != 1) notes.push_back(wineDx ? (s.i("WineApi") == 0 ? "launcher: Proton / Wine - DirectX 12 (Automatic; if it closes at start the launcher moves this game to Vulkan)"
                                                                                 : "launcher: Proton / Wine - DirectX 12 (chosen in the launcher)")
                                                                : "launcher: Proton / Wine - Vulkan (Graphics API on Proton / Wine)");
