@@ -1,3 +1,17 @@
+> [!IMPORTANT]
+> **This is an unofficial fork: COGBox-linux.** It adds a **native Linux build of Gears of War 2** (Vulkan, no Proton
+> for the game) on top of COGBox **0.7.0**. The COGBox launcher still runs under Proton and starts the native game.
+>
+> - Everything Linux-specific lives in the **[`linux-native`](https://github.com/deadlynch/COGBox-linux/tree/linux-native)**
+>   branch; build, install and measurement steps are in **[`linux/README.md`](linux/README.md)**.
+> - Only **Gears of War 2** is ported. Gears 1, 3 and Judgment are unchanged (Windows / Proton only).
+> - Tested on an AMD FX-6300 + Radeon RX 580 (RADV, Mesa) at 60 FPS. Other hardware is untested.
+> - **Not supported by Shagg or the COGBox team.** Please don't send problem reports about the Linux build upstream;
+>   report them to this fork instead.
+> - Same rule as upstream: you need your own copy of the game and its title update. No game files here, ever.
+>
+> The original COGBox README follows, unchanged.
+
 # Gears of War Native - PC ports of Gears of War, Gears of War 2, Gears of War 3 and Gears of War: Judgment
 
 Hello all, I'm Shagg. These are my personal **native Windows versions** of the four Xbox 360 Gears of War games, made by static
