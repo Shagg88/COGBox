@@ -9984,6 +9984,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (ps.skip) {
       if (rr::SkipUnlessVertexMemexport(ps.skip_reason) && vsg0.memexport) {
         if (memexport_) {
+          // 0.7.0 dead copies (review): a memexport-only draw fetches too
+          DeadReadsOfDraw(r, vsg0.texture_slots_2d | vsg0.texture_slots_cube | vsg0.texture_slots_3d, vsg0.vfetch_constants);
           MemexportOnlyDraw(r, vsg0, prim, index_count, ib);
           return;
         }
@@ -10507,7 +10509,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         colour_rt[0] && colour_rt[0]->key==native_hdr_key_;
 
     // 0.7.0 dead copies: every fetch this draw may make counts as a read of the copies still open this frame
-    DeadReadsOfDraw(r, t2d | tcube | t3d, vsg.vfetch_constants);
+    {   // review: pixel shaders can vertex-fetch too
+      uint32_t vfx[3] = {vsg.vfetch_constants[0], vsg.vfetch_constants[1], vsg.vfetch_constants[2]};
+      if (needs_ps) for (int k = 0; k < 3; ++k) vfx[k] |= psg->vfetch_constants[k];
+      DeadReadsOfDraw(r, t2d | tcube | t3d, vfx);
+    }
     bool tex_memo_hit = false;
     if (!scene_ui_bind && (!native_ui_bind || native_hdr_ui_views_current_) && texture_memo_ && (t2d | tcube | t3d) && use_textures_ && tex_memo_valid_ && tex_memo_frame_ == frame_ &&
         tex_memo_epoch_ == release_epoch_ && tex_memo_gen_ == tex_gen_ && tex_memo_masks_[0] == t2d &&
@@ -14446,16 +14452,22 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const bool clears = Bits(cc, 8, 1) || rg.depth_clear_enable;
       uint64_t key = (uint64_t(copy) << 48) ^ XXH3_64bits(resolve_sig_.data(), sizeof(uint32_t) * kResolveSigWords) ^ f1;
       const int32_t need = std::clamp(REXCVAR_GET(gow2_renderer_dead_resolve_frames), 2, 600);
+      // the rectangle this copy writes in its destination (pixels): the destination offset + the source rectangle's size
+      const int32_t dx0 = int32_t(info.dest_offset_x_div_8) * 8, dy0 = int32_t(info.dest_offset_y_div_8) * 8;
+      const int32_t dx1 = dx0 + (info.x1 - info.x0), dy1 = dy0 + (info.y1 - info.y0);
       const auto st = dead_streak_.find(key);
       const bool skip = REXCVAR_GET(gow2_renderer_skip_dead_resolves) && !clears && !front_bases_.count(info.dest_base) &&
                         !up_active_ && ao_mode_ != rr::ao::Mode::kGtao && !hl_format_ && !vel_seen_ && !trace_on_ &&
                         !hdr_ && !resolve_readback_ && !dead_banned_.count(key) && st != dead_streak_.end() &&
-                        st->second >= uint32_t(need);
+                        st->second >= uint32_t(need) && info.dest_supported;
       // a skipped copy writes nothing: the copies before it stay open until a copy that really writes
       if (!skip)
       for (size_t i = 0; i < dead_open_.size();) {
         const DeadCandidate& c = dead_open_[i];
-        if (c.start >= info.dest_extent_start &&
+        if (info.dest_supported && c.base == rg.copy_dest_base && c.pitch == rg.copy_dest_pitch &&
+            c.height == rg.copy_dest_height && c.bpp == info.dest_bpp_log2 && c.array == rg.copy_dest_array &&
+            c.slice == rg.copy_dest_slice && dx0 <= c.rx0 && dy0 <= c.ry0 && dx1 >= c.rx1 && dy1 >= c.ry1 &&
+            c.start >= info.dest_extent_start &&
             uint64_t(c.start) + c.length <= uint64_t(info.dest_extent_start) + info.dest_extent_length) {
           if (!c.skipped) { ++dead_streak_[c.key]; ++stats_.dead_resolves; }
           dead_open_[i] = dead_open_.back();
@@ -14464,7 +14476,14 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           ++i;
         }
       }
-      if (!clears) dead_open_.push_back({info.dest_extent_start, info.dest_extent_length, key, skip});
+      if (!clears && info.dest_supported) {
+        DeadCandidate c;
+        c.start = info.dest_extent_start; c.length = info.dest_extent_length; c.key = key; c.skipped = skip;
+        c.base = rg.copy_dest_base; c.pitch = rg.copy_dest_pitch; c.height = rg.copy_dest_height;
+        c.bpp = info.dest_bpp_log2; c.array = rg.copy_dest_array; c.slice = rg.copy_dest_slice;
+        c.rx0 = dx0; c.ry0 = dy0; c.rx1 = dx1; c.ry1 = dy1;
+        dead_open_.push_back(c);
+      }
       if (skip) {
         ++stats_.dead_resolves_skipped;
         ++resolve_early_["dead copy: overwritten before it is read (learned)"];
@@ -15980,7 +15999,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   static constexpr size_t kResolveSigWords = 23;
   std::array<uint32_t, kResolveSigWords> resolve_sig_{};
   // 0.7.0 dead copies (gow2_renderer_skip_dead_resolves): this frame's copies not yet read or overwritten
-  struct DeadCandidate { uint32_t start = 0, length = 0; uint64_t key = 0; bool skipped = false; };
+  // review: the destination surface (base register, pitch, height, bpp, array slice) and the rectangle in it - a later
+  // copy covers this one only on the same surface with a rectangle containing this one's (an extent only bounds bytes)
+  struct DeadCandidate {
+    uint32_t start = 0, length = 0; uint64_t key = 0; bool skipped = false;
+    uint32_t base = 0, pitch = 0, height = 0, bpp = 0, slice = 0; bool array = false;
+    int32_t rx0 = 0, ry0 = 0, rx1 = 0, ry1 = 0;
+  };
   std::vector<DeadCandidate> dead_open_;
   std::unordered_map<uint64_t, uint32_t> dead_streak_;   // copy key -> frames in a row it was dead
   std::unordered_set<uint64_t> dead_banned_;             // copies once skipped wrongly: never skipped again
@@ -16026,7 +16051,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       for (uint32_t m = vfetch[k]; m; m &= m - 1) {
         const uint32_t j = 32 * k + uint32_t(std::countr_zero(m));
         const uint32_t* vf = &r[kRegFetchConst + 2 * j];
-        DeadReadRange(vf[0] & ~3u, Bits(vf[1], 2, 24) * 4u);
+        DeadReadRange(vf[0] & 0x1FFFFFFCu, Bits(vf[1], 2, 24) * 4u);
       }
   }
   void DeadEndFrame() {   // copies neither read nor copied over this frame: live (a skipped one was wrong)
