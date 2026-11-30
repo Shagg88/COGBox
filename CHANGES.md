@@ -69,7 +69,7 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
 - **Gears 1 waits**: a thread that keeps yielding (Sleep(0) back to back) for over 2 ms sleeps 1 ms per look instead, so a
   long wait (loading, waiting on another thread) no longer keeps a CPU core busy (`--gow1_idle_sleep=false` = as before).
 - **Shadow detail Performance+** (Gears 2, Gears 3, Judgment; experimental): as Performance, and at most 12 to 20 object
-  shadows drawn a frame (boma's Smart Shadow Cuts; in Gears 3 also its shadow-cache part). Can lift the frame rate a lot
+  shadows drawn a frame (boma's Smart Shadow Cuts). Can lift the frame rate a lot
   in busy scenes; some objects lose their shadow.
 - **Judgment load crash** (about 1 in 12 loads): the engine's string-set lookup that read memory being moved now returns
   "not found" and the load goes on, instead of the game closing (logged; `--gowj_find_guard=false` = as before). The cause
@@ -104,8 +104,10 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   Gears 3, Judgment). **Camera shake (walking)** (#474, #487). Social pop-ups can be turned off (#485).
 - **Button prompts** follow the controller layout (#500); "Xbox" became "Xbox One" and "Original" keeps the games' own
   prompts (#492 by Flippage); launcher pictures follow the style with Steam Deck / Steam Controller pictures (#464, #482).
+- **Mouse wheel** (PR #515 by Flippage): the wheel can be bound like a key (Mouse wheel up / down), and Controls ->
+  "Mouse wheel switches weapons" steps through weapons 1-4 (Judgment: switch weapon). Off by default.
 - **Gears 1 about 6% faster at high resolutions**: it copied one picture twice every frame; the repeat is skipped now
-  (177 -> 187 fps at 1440p on an RTX 3080 Ti, same picture).
+  (176 -> 187 fps at 1440p on an RTX 3080 Ti, same picture).
 - **Render details in the FPS bar** (#516): Display -> "Show render details" adds a line under the FPS bar with the graphics
   API and card, the picture size the game really draws against your screen, the anti-aliasing / upscaler in use, and CPU,
   GPU, video memory and memory use.

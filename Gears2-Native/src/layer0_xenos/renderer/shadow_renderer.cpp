@@ -14479,7 +14479,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     // 0.7.0 dead copies (gow2_renderer_skip_dead_resolves): earlier copies this one covers, with no read in between,
     // were dead; then this copy is skipped if it was dead for N frames in a row (same index in the frame, same registers)
-    if (info.dest_extent_length) {
+    if (info.dest_extent_length && REXCVAR_GET(gow2_renderer_skip_dead_resolves)) {   // review: no bookkeeping while off
       const bool clears = Bits(cc, 8, 1) || rg.depth_clear_enable;
       uint64_t key = (uint64_t(copy) << 48) ^ XXH3_64bits(resolve_sig_.data(), sizeof(uint32_t) * kResolveSigWords) ^ f1;
       const int32_t need = std::clamp(REXCVAR_GET(gow2_renderer_dead_resolve_frames), 2, 600);

@@ -136,7 +136,7 @@ class Gow1App : public rex::ReXApp {
     game_default("gow2_ao_add_at_scene_copy", "true");
     game_default("gow2_renderer_resolve_through", "true");
     game_default("gow2_renderer_fused_scaled_resolve", "true");
-    // 0.7.0 (jobs 2414 / 2415): Gears 1 makes one exact repeat copy a frame; skipping it = 177 -> 187 fps at 1440p, the
+    // 0.7.0 (jobs 2414 / 2415): Gears 1 makes one exact repeat copy a frame; skipping it = 176 -> 187 fps at 1440p, the
     // same picture (screenshots: mean difference 0.3 / 255, run-to-run noise)
     game_default("gow2_renderer_skip_repeat_resolves", "true");
     game_default("gow2_renderer_fused_scaled_kinds", "1");

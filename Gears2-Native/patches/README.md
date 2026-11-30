@@ -411,7 +411,7 @@ Gears 3 and Judgment use the same runtime.
   and fibers share their thread's already-initialised context.
 - Runtime 082 also carries `sdk-patch29-utf8-tolerant.diff` (invalid UTF-8 in a content name no longer stops the game;
   content_manager.h reads the name with strnlen).
-- `sdk-patch143-mouse-wheel.diff` (after 142, PR #515 by Flippage, renumbered from 138; the runtime; NOT BUILT into a release yet): the mouse wheel in the
+- `sdk-patch143-mouse-wheel.diff` (after 142, PR #515 by Flippage, renumbered from 138; the runtime; built into runtime 084 for 0.7.0, job b2416): the mouse wheel in the
   keyboard-and-mouse driver (`src/input/mnk/mnk_input_driver.cpp`). A notch is held briefly as the bindable keys `WheelUp` /
   `WheelDown` (`VirtualKey` 0x0E / 0x0F, unassigned in Windows; named in `keybinds.cpp`): 60 ms down, then 40 ms up before
   the next, at most 4 waiting, so a game that reads the pad once a frame sees every notch. A high-resolution wheel adds

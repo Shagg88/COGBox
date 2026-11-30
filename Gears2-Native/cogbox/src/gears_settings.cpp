@@ -2646,7 +2646,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                     if (cap_exe(env, "gow2_shadow_value_cap")) a.push_back("--gow2_shadow_value_cap=400");
                 } else if (isG3) {
                     if (cap_exe(env, "gow3_shadow_cap")) a.push_back("--gow3_shadow_cap=20");
-                    if (cap_exe(env, "gow3_shadow_cache_skip")) a.push_back("--gow3_shadow_cache_skip=true");
+                    // 0.7.0 review: the cache-skip hook ran for the first time with 2762537f and is untested - not sent
+                    // until a Gears 3 run has checked it (--gow3_shadow_cache_skip stays as a switch)
                 } else if (cap_exe(env, "gowj_shadow_cap")) a.push_back("--gowj_shadow_cap=20");
             }
         }
