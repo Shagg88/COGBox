@@ -258,7 +258,7 @@ A newly loaded sharper texture shows at once instead of fading in over 0.3-2 sec
 Pool = Пул
 Texture memory = Память текстур
 Game's own (smallest) = Встроенная в игру (наименьшая)
-Standard (196 MB / Gears 3 200 MB) = Стандартная (196 МБ / Gears 3 200 МБ)
+Standard (196 MB) = Стандартная (196 МБ)
 Large (256 MB) = Большая (256 МБ)
 Larger (320 MB, not long-tested) = Ещё больше (320 МБ, долго не тестировалось)
 Texture cache (video memory) = Кэш текстур (видеопамять)

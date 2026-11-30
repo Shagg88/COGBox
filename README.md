@@ -164,8 +164,8 @@ every game, the rest is kept per game.
 
 For longer battery life: 720p (original) instead of 800p, 40 / 45 fps, and Dynamic shadows off (Gears 2, Gears 3, Judgment).
 
-The first minutes of each game can stutter while shaders are built; **Prepare all shaders now** on the Graphics tab
-does it in one go.
+Shaders are built as each game first draws them and kept; after a graphics driver update, **Prepare all shaders now**
+on the Graphics tab builds the ones your play has saved in one go.
 
 **Hosting from Linux / Steam Deck:** the games host System Link on network port 1000, and Linux only lets
 administrator programs use ports below 1024, so without the step below a game hosted on Linux can't be joined (joining
@@ -312,7 +312,7 @@ repository the texts are in `Gears2-Native/THIRD_PARTY_NOTICES.md` and `Gears2-N
 
 | Component (shipped in the download) | Version | Licence | Text in the download |
 |---|---|---|---|
-| COGBox launcher and the ports' own code | 0.7.0 | MIT | `LICENSE.txt` |
+| COGBox launcher and the ports' own code | 0.7.1 | MIT | `LICENSE.txt` |
 | rexglue SDK runtime (`rexruntime.dll`, `rexgpu-xenos.dll`), derived from Xenia | 0.10.0-dev (bd833a2 + our patches) | BSD-3-Clause | `licenses\rexglue-sdk\` (+ its bundled libraries' licences) |
 | Xenia / Canary / Edge code ported into the renderer | Canary a4ef31cdf, Edge f61c88877 | BSD-3-Clause | `licenses\Xenia-LICENSE.txt` |
 | FFmpeg XMA decoder (`avcodec-63.dll`, `avutil-61.dll`; also linked into `rexruntime.dll`) | 9.0.2 (launcher); Xenia fork (runtime) | LGPL-2.1-or-later (not a GPL build) | `licenses\FFmpeg-NOTICE.txt`, `FFmpeg-LGPL-2.1.txt` |

@@ -280,7 +280,12 @@ void stale_cleanup_startup(App &a, const std::string &prevVersion)
                 size_t e = t.find('\n', at);
                 if (e == std::string::npos) e = t.size();
                 std::string ln = t.substr(at, e - at);
+                if (at == 0 && ln.size() >= 3 && (unsigned char)ln[0] == 0xEF && (unsigned char)ln[1] == 0xBB && (unsigned char)ln[2] == 0xBF)
+                    ln.erase(0, 3);   // 0.7.1 (0.7.0 sweep): a UTF-8 byte-order mark
                 while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t')) ln.pop_back();
+                size_t lead = 0;   // 0.7.1 (0.7.0 sweep): leading spaces / tabs
+                while (lead < ln.size() && (ln[lead] == ' ' || ln[lead] == '\t')) ++lead;
+                ln.erase(0, lead);
                 for (char &c : ln) c = (char)std::tolower((unsigned char)c);
                 if (is_hex64(ln)) { extra.insert(ln); ++n; }
                 at = e + 1;
