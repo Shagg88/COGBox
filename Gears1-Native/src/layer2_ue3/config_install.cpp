@@ -63,6 +63,14 @@ REXCVAR_DEFINE_STRING(ue3_mods, "", "Gears3",
 REXCVAR_DEFINE_STRING(ue3_voice_language, "", "Gears3",
                       "GitHub #87: the voices' language as the packages name it (INT, FRA, DEU, ITA, ESN, ESM, ...); "
                       "empty = the game's language");
+// Linux port: folders written with Windows separators ("WarGame\\CookedXenon"); on the host file system they must be
+// '/' (guest-side comparisons keep the backslashes).
+static std::string HostRel(std::string s) {
+#ifndef _WIN32
+  for (char& c : s) if (c == '\\') c = '/';
+#endif
+  return s;
+}
 REXCVAR_DEFINE_STRING(ue3_ini_bundle_dir, "GearGame\\CookedXbox360", "Gears3",
                       "Folder of the Coalesced_*.bin config bundles, relative to the game data root");
 REXCVAR_DEFINE_BOOL(gow1_split_vertical, false, "Gears 1",
@@ -706,7 +714,7 @@ void AddSplitPackagePatch(rex::Runtime* runtime, std::map<std::string, std::file
     return;
   }
   const std::string rel = "WarGame\\CookedXenon";
-  const fs::path dir = runtime->game_data_root() / fs::path(rel);
+  const fs::path dir = runtime->game_data_root() / fs::path(HostRel(rel));
   std::error_code ec;
   std::string real;
   for (const auto& e : ReadFolder(dir))
@@ -768,7 +776,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   if (edits.empty()) return;
   namespace fs = std::filesystem;
   std::string rel = REXCVAR_GET(ue3_ini_bundle_dir);
-  const fs::path src_dir = runtime->game_data_root() / fs::path(rel);
+  const fs::path src_dir = runtime->game_data_root() / fs::path(HostRel(rel));
   const fs::path out_root = runtime->user_data_root() / "ini-edits";
   std::error_code ec;
   if (!fs::is_directory(src_dir, ec)) {

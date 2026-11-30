@@ -1,6 +1,7 @@
 #!/bin/bash
 # Compila o SDK e/ou o Gears 2 nativo dentro do container cogbox-void-build (ver Containerfile.void).
-# Uso: linux/build.sh [sdk|game|all]   (padrão: all)
+# Uso: linux/build.sh [sdk|game|gow1|all]   (game = Gears 2; gow1 = Gears 1; all = sdk + Gears 2; padrão: all)
+#   MOUNT_ROOT=<pasta>  monta outra pasta no container (quando WORK ou os links de third_party apontam para fora do repo)
 #   EXTRA_FLAGS="-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" BUILD_SUFFIX=-fp  -> build de medição (perf)
 #   MARCH_FLAGS=...  troca o alvo de CPU (padrão: o que um FX/Piledriver e um Ryzen têm em comum)
 set -euo pipefail
@@ -10,7 +11,7 @@ WORK=${WORK:-$HERE/work}
 WHAT=${1:-all}
 if [ -z "${IN_CONTAINER:-}" ]; then
   exec podman run --rm -e IN_CONTAINER=1 -e EXTRA_FLAGS -e BUILD_SUFFIX -e MARCH_FLAGS -e WORK \
-    -v "$REPO:$REPO:z" -w "$REPO" --userns=keep-id cogbox-void-build bash "$HERE/build.sh" "$WHAT"
+    -v "${MOUNT_ROOT:-$REPO}:${MOUNT_ROOT:-$REPO}:z" -w "$REPO" --userns=keep-id cogbox-void-build bash "$HERE/build.sh" "$WHAT"
 fi
 # x86-64-v2 + AVX/FMA/F16C/BMI: roda em Piledriver (FX-6300) e em Zen (sem FMA4/XOP, que o Zen não tem)
 FLAGS="${MARCH_FLAGS:--march=x86-64-v2 -mavx -mfma -mf16c -mbmi -mtune=bdver2} ${EXTRA_FLAGS:-}"
@@ -34,4 +35,13 @@ if [ "$WHAT" = game ] || [ "$WHAT" = all ]; then
     -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
   ninja -C build/linux-tu6${BUILD_SUFFIX:-} gow2
   echo "Jogo: $REPO/Gears2-Native/build/linux-tu6${BUILD_SUFFIX:-}/gow2"
+fi
+if [ "$WHAT" = gow1 ]; then
+  cd "$REPO/Gears1-Native"
+  cmake -S . -B build/linux${BUILD_SUFFIX:-} -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
+    -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
+    -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
+  ninja -C build/linux${BUILD_SUFFIX:-} gow1
+  echo "Jogo: $REPO/Gears1-Native/build/linux${BUILD_SUFFIX:-}/gow1"
 fi

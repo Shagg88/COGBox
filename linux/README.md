@@ -1,11 +1,12 @@
-# COGBox — Gears of War 2 nativo para Linux
+# COGBox — Gears of War e Gears of War 2 nativos para Linux
 
-Build **nativo Linux** (Vulkan, sem Proton/Wine para o jogo) do Gears of War 2 do COGBox, feito a partir do COGBox
+Build **nativo Linux** (Vulkan, sem Proton/Wine para o jogo) do Gears of War 2 e do Gears of War (1) do COGBox, feito a partir do COGBox
 0.7.0. O launcher (`CogBox.exe`) continua rodando no Proton e, quando acha a pasta `native/`, inicia o jogo nativo.
 
 > Native Linux (Vulkan) build of COGBox's Gears of War 2, based on COGBox 0.7.0. The Windows launcher keeps running
 > under Proton and starts the native game through `__wine_unix_spawnvp`. Branch `linux-native`.
 
+Os dois jogos usam o mesmo renderer (`Gears2-Native/src/layer0_xenos`), então as correções valem para ambos.
 Testado num FX-6300 + RX 580 (RADV, sem ReBAR), Void Linux, a 60 FPS. Exige o **mesmo** jogo/TU que o COGBox exige.
 
 ## O que mudou em relação ao COGBox 0.7.0
@@ -38,7 +39,12 @@ Descartado: `VK_EXT_external_memory_host` (`tools/hostimport.c`). O RADV recusa 
 podman build -t cogbox-void-build -f linux/Containerfile.void linux/   # 1x: glibc 2.41, clang 21, DXC, MinGW
 linux/setup-sdk.sh                                                      # 1x: rexglue-sdk + patches em linux/work/
 linux/build.sh all                                                      # SDK + gow2 (depois: linux/build.sh game)
+linux/build.sh gow1                                                     # Gears 1 (Gears1-Native/build/linux/gow1)
 ```
+
+O build gera o código recompilado a partir do jogo: coloque `default.xex` + `default.xexp` (o seu, nunca versionado)
+em `Gears2-Native/game/tu6/patched/` (Gears 2, TU6) e `Gears1-Native/game/tu5/patched/` (Gears 1: disco 0.0.0.1, título
+`4D5307D5`, mídia `76E9DF5B`, + TU5). `setup-sdk.sh` liga `Gears2-Native/third_party/{rexglue-sdk,stb}`.
 
 O container fixa a glibc em 2.41 para o binário rodar em distros mais antigas que a do host de build.
 
@@ -55,9 +61,10 @@ No container (tem MinGW), com SDL3 MinGW baixado (`SDL3-devel-*-mingw`):
 <COGBox>/Gears2/native/lib/               <- librexruntime.so, librexgpu-xenos.so (do SDK) e libdxcompiler.so
 <COGBox>/Gears2/native/cogbox-native.sh   <- linux/runtime/
 <COGBox>/Gears2/native/native-extra-args.txt
+<COGBox>/Gears1/native/                   <- o mesmo, com Gears1-Native/build/linux/gow1 no lugar do gow2
 ```
 
-`cogbox-native.sh` limpa o ambiente do Proton, põe `lib/` no `LD_LIBRARY_PATH`, desliga o lsfg-vk (`FG_ON=1` liga),
+`cogbox-native.sh` roda o binário que estiver na pasta (gow1/gow2/gow3/gowj), limpa o ambiente do Proton, põe `lib/` no `LD_LIBRARY_PATH`, desliga o lsfg-vk (`FG_ON=1` liga),
 soma `native-extra-args.txt` e roda com `gamemoderun` se existir.
 
 ## Medição

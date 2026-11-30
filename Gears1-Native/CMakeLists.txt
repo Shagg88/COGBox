@@ -34,6 +34,12 @@ include(${GN_LAYER0_HOME}/cmake/rexglue.cmake)  # ONE copy (Gears 2's), shared b
 file(GLOB GN_LAYER0_SOURCES CONFIGURE_DEPENDS ${GN_LAYER0_DIR}/*.cpp ${GN_LAYER0_DIR}/renderer/*.cpp ${GN_LAYER0_DIR}/ui/*.cpp ${GN_LAYER0_DIR}/ui/input/*.cpp ${GN_LAYER0_DIR}/devtools/*.cpp)
 # The vendor-SDK wrappers are added below only when their SDK is there (job 052).
 list(FILTER GN_LAYER0_SOURCES EXCLUDE REGEX "(dlss|fsr)_upscaler\\.cpp$")
+# Linux port: the Windows-only developer tools are replaced by devtools/linux_devtools.cpp (and the other way round)
+if(WIN32)
+    list(FILTER GN_LAYER0_SOURCES EXCLUDE REGEX "devtools/linux_devtools\\.cpp$")
+else()
+    list(FILTER GN_LAYER0_SOURCES EXCLUDE REGEX "devtools/(crash_report|save_watch|system_report)\\.cpp$")
+endif()
 add_library(gn_layer0_xenos STATIC ${GN_LAYER0_SOURCES})
 target_include_directories(gn_layer0_xenos PUBLIC ${GN_LAYER0_DIR}/include)
 include(${GN_LAYER0_HOME}/cmake/gn_translator_id.cmake)  # 0.7.0: the DXBC store keyed by the translator
@@ -41,6 +47,9 @@ gn_translator_id(gn_layer0_xenos ${GN_LAYER0_DIR})
 include(${GN_LAYER0_HOME}/cmake/spirv_opt.cmake)  # 0.6.1: SPIRV-Tools' optimiser for the Vulkan shader path
 gn_add_spirv_opt(gn_layer0_xenos ${GN_THIRD_PARTY})
 target_include_directories(gn_layer0_xenos PRIVATE ${GN_THIRD_PARTY}/flip/src/cpp/tool)
+if(NOT WIN32)  # Linux port: stb_image / stb_image_write (public domain), as in Gears 2
+    target_include_directories(gn_layer0_xenos PRIVATE ${GN_THIRD_PARTY}/stb)
+endif()
 target_link_libraries(gn_layer0_xenos PUBLIC rex::runtime)
 set(GN_DEPS_THIRD_PARTY ${GN_THIRD_PARTY})
 include(${GN_LAYER0_HOME}/cmake/gn_deps.cmake)   # GN_DXC_DIR, GN_AGILITY_DIR (0.4.9)
@@ -153,10 +162,12 @@ else()
 endif()
 # GPU_PLUGINS xenos: the SDK's Xenos GPU emulation, the reference our renderer is compared with (developer builds).
 rexglue_setup_target(gow1 GPU_PLUGINS xenos)
-add_custom_command(TARGET gow1 POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow1>
-    COMMENT "Copying dxcompiler.dll + dxil.dll next to gow1.exe")
+if(WIN32)  # Linux port: DXC comes from libdxcompiler.so at run time
+    add_custom_command(TARGET gow1 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow1>
+        COMMENT "Copying dxcompiler.dll + dxil.dll next to gow1.exe")
+endif()
 
 # Upscalers (job 052, from Gears 2 notes/64 and notes/65): DLSS and FSR are built in when their SDKs are in
 # Gears 2's third_party folder (read-only, never committed). GN_WITH_DLSS / GN_WITH_FSR switch one off.

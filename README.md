@@ -1,10 +1,11 @@
 > [!IMPORTANT]
-> **This is an unofficial fork: COGBox-linux.** It adds a **native Linux build of Gears of War 2** (Vulkan, no Proton
-> for the game) on top of COGBox **0.7.0**. The COGBox launcher still runs under Proton and starts the native game.
+> **This is an unofficial fork: COGBox-linux.** It adds **native Linux builds of Gears of War and Gears of War 2**
+> (Vulkan, no Proton for the game) on top of COGBox **0.7.0**. The COGBox launcher still runs under Proton and starts the native game.
 >
 > - Everything Linux-specific lives in the **[`linux-native`](https://github.com/deadlynch/COGBox-linux/tree/linux-native)**
 >   branch; build, install and measurement steps are in **[`linux/README.md`](linux/README.md)**.
-> - Only **Gears of War 2** is ported. Gears 1, 3 and Judgment are unchanged (Windows / Proton only).
+> - **Gears of War** and **Gears of War 2** are ported. Gears 3 and Judgment are unchanged: native Windows ports that
+>   run on Linux through Proton as usual.
 > - Tested on an AMD FX-6300 + Radeon RX 580 (RADV, Mesa) at 60 FPS. Other hardware is untested.
 > - **Not supported by Shagg or the COGBox team.** Please don't send problem reports about the Linux build upstream;
 >   report them to this fork instead.

@@ -16,6 +16,9 @@
 #include <filesystem>
 #include <system_error>
 #include <immintrin.h>
+#ifndef _WIN32
+#include <xenos/win_compat.h>  // Linux port: QueryPerformanceCounter, Sleep
+#endif
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>

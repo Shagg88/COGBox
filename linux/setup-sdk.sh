@@ -16,4 +16,9 @@ git submodule update --init --recursive
 git apply --index --whitespace=nowarn "$HERE/sdk/rexglue-sdk.diff"
 git submodule update --init --recursive   # os submódulos que o diff move de commit (catch2, imgui, sdl3, tracy, VMA)
 git -C thirdparty/FFmpeg apply --whitespace=nowarn "$HERE/sdk/ffmpeg.diff"
+# o CMake do jogo procura o SDK e o stb em Gears2-Native/third_party (o Gears 1 usa a mesma pasta)
+TP="$HERE/../Gears2-Native/third_party"
+mkdir -p "$TP"
+ln -sfn "$SDK" "$TP/rexglue-sdk"
+ln -sfn ../../linux/third_party/stb "$TP/stb"
 echo "SDK pronto em $SDK"
