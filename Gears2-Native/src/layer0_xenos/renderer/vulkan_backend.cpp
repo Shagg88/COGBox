@@ -485,9 +485,11 @@ class VulkanBackend final : public Backend {
     }
     t.live = true;
     TextureHandle h = 0;
-    for (TextureHandle i = 1; i < textures_.size(); ++i)
+    // Linux port: the search starts at the lowest slot that may be free (free_hint_), not at 1 every time
+    for (TextureHandle i = std::max<TextureHandle>(free_hint_, 1); i < textures_.size(); ++i)
       if (!textures_[i].live) { h = i; break; }
     if (!h) { h = TextureHandle(textures_.size()); textures_.push_back({}); }
+    free_hint_ = h + 1;
     textures_[h] = t;
     // Depth starts at its clear value (TextureDesc::clear_depth), colour at 0, both defined (no garbage).
     if (Record()) {
@@ -521,6 +523,7 @@ class VulkanBackend final : public Backend {
     if (t.bits_view) Defer(VK_NULL_HANDLE, t.bits_view, VK_NULL_HANDLE, VK_NULL_HANDLE);
     for (auto& [k, v] : t.views) Defer(VK_NULL_HANDLE, v, VK_NULL_HANDLE, VK_NULL_HANDLE);
     t = {};
+    if (h < free_hint_) free_hint_ = h;   // Linux port: this slot is free again
     BumpTextureGen(h);  // perf 22 Nov: sets that named this texture's views can never match again (was: view_sets_.clear())
     // VKA4 (Judgment purple / wrong textures): the BOUND set may name this texture's old views too, and SetTextures
     // sees no change when a reused handle comes back in the same slot - so look the set up again (fresh views).
@@ -2929,7 +2932,9 @@ class VulkanBackend final : public Backend {
   // 3 texture upload, 4 compute dispatch, 5 clear, 6 a draw reads a texture written in the pass, 7 readback / copy,
   // 8 submit, 9 texture created / destroyed.
   void EndPass(uint32_t why = 0) {
-    if (!gflushing_ && !gcopies_.empty()) FlushGuestCopies();   // Linux port: batched uploads before the next GPU work
+    // Linux port: batched uploads before the next GPU work - not for a new texture's first clear (why 9), which only
+    // writes that image, so a burst of new textures keeps one batch
+    if (!gflushing_ && !gcopies_.empty() && why != 9) FlushGuestCopies();
     if (cs_run_open_ && why != 4) FullBarrier();  // vkpass049: anything but another dispatch waits for the run
     if (why != 1) outside_dirty_ = true;  // patch 0089: GPU work outside a pass follows (or a submit / an unknown)
     if (!in_pass_) return;
@@ -5128,6 +5133,7 @@ class VulkanBackend final : public Backend {
   TargetSet targets_;
   bool in_pass_ = false;
   std::vector<VkBufferCopy> gcopies_;   // Linux port: guest uploads waiting for FlushGuestCopies
+  TextureHandle free_hint_ = 1;          // Linux port: no live texture below this slot (CreateTexture's search start)
   bool gflushing_ = false;
   const bool batch_guest_uploads_ = REXCVAR_GET(gow2_renderer_vulkan_batch_guest_uploads);
   std::vector<TextureHandle> att_layout_;  // patch 0100: textures put in an attachment layout, not yet back in GENERAL
