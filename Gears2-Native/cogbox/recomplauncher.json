@@ -4,20 +4,117 @@
   "name": "COGBox",
   "repo": "Shagg88/COGBox",
   "start": {
-    "program": ["CogBox.exe"]
+    "program": [
+      "CogBox.exe"
+    ]
   },
   "games": [
-    { "id": "gears1", "name": "Gears of War", "args": ["--play", "gears1"], "title_id": "4D5307D5", "saves": ["{install}/Gears1/user"] },
-    { "id": "gears2", "name": "Gears of War 2", "args": ["--play", "gears2"], "title_id": "4D53082D", "saves": ["{install}/Gears2/user"] },
-    { "id": "gears3", "name": "Gears of War 3", "args": ["--play", "gears3"], "title_id": "4D5308AB", "saves": ["{install}/Gears3/user"] },
-    { "id": "judgment", "name": "Gears of War: Judgment", "args": ["--play", "judgment"], "title_id": "4D530A26", "saves": ["{install}/Judgment/user"] }
+    {
+      "id": "gears1",
+      "name": "Gears of War",
+      "args": [
+        "--play",
+        "gears1"
+      ],
+      "title_id": "4D5307D5",
+      "saves": [
+        "{install}/Gears1/user/B13EBABEBABEBABE",
+        "{install}/Gears1/user/4D5307D5/profile",
+        "{install}/Gears1/user/achievements",
+        "{install}/Gears1/user-p2/B13EBABEBABEBABE",
+        "{install}/Gears1/user-p2/4D5307D5/profile",
+        "{install}/Gears1/user-p2/achievements",
+        "{install}/Gears1/user-p3/B13EBABEBABEBABE",
+        "{install}/Gears1/user-p3/4D5307D5/profile",
+        "{install}/Gears1/user-p3/achievements",
+        "{install}/Gears1/user-p4/B13EBABEBABEBABE",
+        "{install}/Gears1/user-p4/4D5307D5/profile",
+        "{install}/Gears1/user-p4/achievements"
+      ]
+    },
+    {
+      "id": "gears2",
+      "name": "Gears of War 2",
+      "args": [
+        "--play",
+        "gears2"
+      ],
+      "title_id": "4D53082D",
+      "saves": [
+        "{install}/Gears2/user/B13EBABEBABEBABE",
+        "{install}/Gears2/user/4D53082D/profile",
+        "{install}/Gears2/user/achievements",
+        "{install}/Gears2/user-p2/B13EBABEBABEBABE",
+        "{install}/Gears2/user-p2/4D53082D/profile",
+        "{install}/Gears2/user-p2/achievements",
+        "{install}/Gears2/user-p3/B13EBABEBABEBABE",
+        "{install}/Gears2/user-p3/4D53082D/profile",
+        "{install}/Gears2/user-p3/achievements",
+        "{install}/Gears2/user-p4/B13EBABEBABEBABE",
+        "{install}/Gears2/user-p4/4D53082D/profile",
+        "{install}/Gears2/user-p4/achievements"
+      ]
+    },
+    {
+      "id": "gears3",
+      "name": "Gears of War 3",
+      "args": [
+        "--play",
+        "gears3"
+      ],
+      "title_id": "4D5308AB",
+      "saves": [
+        "{install}/Gears3/user/B13EBABEBABEBABE",
+        "{install}/Gears3/user/4D5308AB/profile",
+        "{install}/Gears3/user/achievements",
+        "{install}/Gears3/user-p2/B13EBABEBABEBABE",
+        "{install}/Gears3/user-p2/4D5308AB/profile",
+        "{install}/Gears3/user-p2/achievements",
+        "{install}/Gears3/user-p3/B13EBABEBABEBABE",
+        "{install}/Gears3/user-p3/4D5308AB/profile",
+        "{install}/Gears3/user-p3/achievements",
+        "{install}/Gears3/user-p4/B13EBABEBABEBABE",
+        "{install}/Gears3/user-p4/4D5308AB/profile",
+        "{install}/Gears3/user-p4/achievements"
+      ]
+    },
+    {
+      "id": "judgment",
+      "name": "Gears of War: Judgment",
+      "args": [
+        "--play",
+        "judgment"
+      ],
+      "title_id": "4D530A26",
+      "saves": [
+        "{install}/Judgment/user/B13EBABEBABEBABE",
+        "{install}/Judgment/user/4D530A26/profile",
+        "{install}/Judgment/user/achievements",
+        "{install}/Judgment/user-p2/B13EBABEBABEBABE",
+        "{install}/Judgment/user-p2/4D530A26/profile",
+        "{install}/Judgment/user-p2/achievements",
+        "{install}/Judgment/user-p3/B13EBABEBABEBABE",
+        "{install}/Judgment/user-p3/4D530A26/profile",
+        "{install}/Judgment/user-p3/achievements",
+        "{install}/Judgment/user-p4/B13EBABEBABEBABE",
+        "{install}/Judgment/user-p4/4D530A26/profile",
+        "{install}/Judgment/user-p4/achievements"
+      ]
+    }
   ],
   "looks": {
     "allowed": false,
     "reason": "COGBox has its own picture options (sharpening, HDR, upscalers). A ReShade dxgi.dll beside the games can break DLSS and frame generation."
   },
   "system": {
-    "windows": { "version": "10", "graphics": { "d3d12": "12_0" } }
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "d3d12": "12_0"
+      }
+    }
   },
-  "exit_codes": { "0": "ok" }
+  "exit_codes": {
+    "0": "ok"
+  }
 }

@@ -2135,9 +2135,11 @@ static void about_tab(App &a, int g)
     bool bl = a.borderless;   // job 523
     if (ImGui::Checkbox(tr("Borderless window (no title bar)"), &bl)) set_borderless(a, bl);
     ui_tip(k_winTip);
-    bool chk = a.ini.geti("Updates", "Check", 1) != 0;
-    if (ImGui::Checkbox(tr("Check GitHub for a newer COGBox at start"), &chk)) { a.ini.seti("Updates", "Check", chk ? 1 : 0); a.ini.save(); }
-    ui_tip("Only the release page's address is asked for; nothing about you or this PC is sent.");
+    if (!update_managed_elsewhere()) {   // review E (L1): RecompLauncher keeps COGBox up to date - the box would do nothing
+        bool chk = a.ini.geti("Updates", "Check", 1) != 0;
+        if (ImGui::Checkbox(tr("Check GitHub for a newer COGBox at start"), &chk)) { a.ini.seti("Updates", "Check", chk ? 1 : 0); a.ini.save(); }
+        ui_tip("Only the release page's address is asked for; nothing about you or this PC is sent.");
+    }
     bool askq = ask_before_closing(a.ini);   // GitHub #443 ([Launcher] AskQuit; PR #444's text)
     if (ImGui::Checkbox(tr("Ask before closing COGBox"), &askq)) { a.ini.seti("Launcher", "AskQuit", askq ? 1 : 0); a.ini.save(); }
     ui_tip("EXIT, Esc and Start on the library ask \"Close COGBox?\" first. Off: they close COGBox at once. While a game is running "

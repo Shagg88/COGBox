@@ -287,7 +287,8 @@ Copy-Item (Join-Path $cogbox 'README.txt') $stage
 $rlj = Join-Path $cogbox 'recomplauncher.json'
 if (-not (Test-Path $rlj)) { throw 'cogbox\recomplauncher.json is missing' }
 try { $rlParsed = Get-Content -Raw -LiteralPath $rlj | ConvertFrom-Json } catch { throw "cogbox\recomplauncher.json is not valid JSON: $($_.Exception.Message)" }
-if ($rlParsed.start.program[0] -ne 'CogBox.exe') { throw 'cogbox\recomplauncher.json must start CogBox.exe (our launcher), not a game' }
+$rlProg = @($rlParsed.start.program); $rlArgs = @($rlParsed.games | ForEach-Object { $_.args[0] })
+if ($rlProg.Count -ne 1 -or $rlProg[0] -ne 'CogBox.exe' -or @($rlArgs | Where-Object { $_ -ne '--play' }).Count) { throw 'cogbox\recomplauncher.json must start CogBox.exe (our launcher) and every game with --play, never a game program' }
 Copy-Item $rlj $stage
 # Launcher translations (0.2.0): cogbox\lang\<code>.txt -> lang\ beside CogBox.exe.
 $langSrc = Join-Path $cogbox 'lang'
