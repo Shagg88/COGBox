@@ -274,27 +274,22 @@ std::vector<Option> make_options(Game g) {
     // Job 521 (Shagg 19:02): Vulkan opened for testing - the play exes have the full Vulkan renderer.
     // Shagg 3 Nov: experimental again in Gears 3 and Judgment (Gears 3: black eyes on Vulkan, fine on DirectX 12)
     // 0.4.7 (Shagg 6 Nov): not experimental any more - the Vulkan texture fix (#202 / #213 / #131) tested in both games
-    const bool vkExp = false;
-    static const char* const kVkTip =
-               "Vulkan is a full alternative to DirectX 12, and the usual choice on Steam Deck / Linux. "
-               "\n"
-               "On Vulkan, DLSS is not available and FSR is experimental (\"FSR on Vulkan (experimental)\"); otherwise SMAA is used, "
-               "frame generation is AMD FSR only (experimental), "
-               "and Reflex / Anti-Lag are off. If something looks wrong, make a problem report and send it to us.";
+    // 0.7.0 (Shagg 29 Nov 20:12): DirectX 12 is the default everywhere and Vulkan is labelled experimental again in every
+    // game and on Proton / Wine (DirectX 12 is the tested renderer and gets every fix first)
     static const char* const kVkTipExp =
-               "Experimental in this game - some things still look wrong on Vulkan (in Gears 3, black eyes); DirectX 12 is "
-               "the tested renderer.\n"
+               "Experimental - DirectX 12 is the tested renderer and gets every fix first. Vulkan stays for testing, and on "
+               "Proton / Wine COGBox falls back to it when DirectX 12 can't start.\n"
                "On Vulkan, DLSS is not available and FSR is experimental (\"FSR on Vulkan (experimental)\"); otherwise SMAA is used, "
                "frame generation is AMD FSR only (experimental), "
                "and Reflex / Anti-Lag are off. If something looks wrong, make a problem report and send it to us.";
-    add(choice("Api", "Graphics API", Tab::Graphics, PG, { "DirectX 12 (recommended)", vkExp ? "Vulkan (experimental)" : "Vulkan" }, 0,
-               vkExp ? kVkTipExp : kVkTip, 0));
+    add(choice("Api", "Graphics API", Tab::Graphics, PG, { "DirectX 12 (recommended)", "Vulkan (experimental)" }, 0,
+               kVkTipExp, 0));
     // Shagg 13:16: Vulkan is no longer forced under Proton / Wine - this box lets Steam Deck / Linux / CrossOver
     // players run DirectX 12 there (off = Vulkan, which is known to get in game there).
     // Job 643 (Shagg: "the default for SteamOS / Mac should be the currently better API"): was the WineD3D12 box (on =
     // DirectX 12); a saved WineD3D12=1 becomes DirectX 12 here (Store::load_ini).
     add(choice("WineApi", "Graphics API on Proton / Wine", Tab::Graphics, PG,
-               { "Automatic", "Vulkan", "DirectX 12" }, 0,
+               { "Automatic", "Vulkan (experimental)", "DirectX 12" }, 0,
                "Steam Deck, Linux and Mac (CrossOver) only. Automatic = DirectX 12: smoother on Steam Deck and it gets "
                "every upscaler and frame generation (0.6.8, GitHub #443); a Mac always uses DirectX 12 (D3DMetal). If DirectX "
                "12 closes as the game starts, COGBox starts it again on Vulkan and keeps Vulkan for that game. If the game "
@@ -1585,11 +1580,7 @@ std::string tooltip_for(const Option& o, Game g, const Availability& a, const En
     std::string base = o.tooltip;
     if (o.id == "Api" && env.mac)   // 0.6.2 review: CrossOver runs DirectX 12 through D3DMetal; Vulkan does not start there
         return "On a Mac (CrossOver) the games run DirectX 12 through D3DMetal (Apple Silicon). Vulkan does not start there.";
-    if (o.id == "Api" && env.wine && (g == Game::Gears3 || g == Game::Judgment))   // Shagg 3 Nov: Vulkan is the Proton path
-        base = "On Steam Deck / Linux (Proton) Vulkan is the usual choice - DirectX 12 can crash there.\n"
-               "On Vulkan, DLSS is not available and FSR is experimental (\"FSR on Vulkan (experimental)\"); otherwise SMAA is used, "
-               "frame generation is AMD FSR only (experimental), "
-               "and Reflex / Anti-Lag are off. If something looks wrong, make a problem report and send it to us.";
+    // 0.7.0: the old Proton note ("Vulkan is the usual choice there") is gone - DirectX 12 is the default there too (0.6.8)
     if (o.id == "DoF" && g == Game::Gears1)   // GitHub #179
         base += "\nGears 1: off turns off the game's blur pass, which the bloom uses too - the glow is softer.";
     if (o.id == "SoftShadows")   // notes/80 s.16
@@ -2287,6 +2278,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // Shagg 13:16: no longer forced - Vulkan by default there, DirectX 12 when "DirectX 12 on Proton / Wine" is on
         // Job 643: Automatic = DirectX 12 on a Mac (Vulkan can't start there: CrossOver has 1.2, the renderer needs 1.3,
         // GitHub #36 / #40), Vulkan on SteamOS / Linux (DirectX 12 there still being tested).
+        // 0.7.0 (Shagg 29 Nov): DirectX 12 is the default everywhere (Automatic = DirectX 12 since 0.6.8), Vulkan experimental
         const int wapi = s.i("WineApi");
         const bool wineDx = env.wine && (env.mac || (s.i("Api") == 0 && (wapi == 2 || wapi == 0)));   // r4 bug 1: a Mac is always DirectX 12; 0.6.8: Automatic = DirectX 12
         const bool vk = runs_vulkan(s, env);

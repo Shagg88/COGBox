@@ -1246,8 +1246,7 @@ static void option_row(App &a, int g, const gs::Option &o)
     case gs::Kind::Choice: {
         std::vector<std::string> items = o.id == "Monitor" ? monitor_choices() : o.choices;
         int idx = std::max(0, std::min((int)items.size() - 1, (int)v));
-        // Shagg 3 Nov: on Proton / Wine Vulkan is the recommended path (DirectX 12 crashes there), so not "experimental"
-        if (o.id == "Api" && a.env[g].wine && items.size() > 1 && items[1] == "Vulkan (experimental)") { items[0] = "DirectX 12"; items[1] = "Vulkan"; }
+        // 0.7.0 (Shagg 29 Nov): Vulkan is shown as experimental on Proton / Wine too (DirectX 12 is the default there since 0.6.8)
         for (std::string &it : items) it = tr(it);   // 0.2.0
         // notes/83: AMD FSR frame generation runs on Vulkan too, experimental there
         if (o.id == "FrameGen" && items.size() > 1 && gs::runs_vulkan(a.cur[g], a.env[g])) items[1] += std::string(" ") + tr("(experimental on Vulkan)");

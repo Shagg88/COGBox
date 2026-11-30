@@ -950,8 +950,9 @@ bool make_report(App &a, int g, const std::string &session, const std::string &w
     {   // Shagg 31 Oct: name the experimental settings that were on, so a report shows them at once
         const gs::Settings &cs = a.cur[g];
         std::string exp;
-        // Vulkan: experimental again in Gears 3 and Judgment (Shagg 3 Nov), not in Gears 1 / 2
-        if (cs.i("Api") == 1 && (g == G_GEARS3 || g == G_JUDGMENT) && !a.wine) exp += "Vulkan, ";   // (the Proton path is Vulkan)
+        // 0.7.0 (Shagg 29 Nov): Vulkan is experimental in every game, Proton / Wine included (runs_vulkan: the saved choice,
+        // the Proton fallback after a DirectX 12 start failure; never on a Mac)
+        if (gs::runs_vulkan(cs, a.env[g])) exp += "Vulkan, ";
         // DLSS experimental again (Shagg 3 Nov: flickering in Gears 1 #147 and Judgment, smearing in Gears 3 #150); SMAA T2x is not
         if (cs.i("AAMode") >= 2 && cs.i("AAMode") <= 3) exp += std::string(cs.i("AAMode") == 2 ? "FSR" : "DLSS") + ", ";
         if (cs.i("FrameGen") > 0) exp += "frame generation, ";
