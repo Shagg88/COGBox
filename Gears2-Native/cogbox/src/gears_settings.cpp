@@ -207,7 +207,7 @@ std::vector<Option> make_options(Game g) {
                "the game's built-in FPS / frame-time column.", 336));
     // GitHub #516 (Mr. Jericho): what the game really renders, under the FPS bar
     add(make("FpsDetails", "Show render details", Tab::Display, Kind::Bool, OWN, 0,
-             "One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom).", 0));
+             "One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom).", 0), "fpsdetails");
     add(make("ShowPing", "Show ping", Tab::Display, Kind::Bool, OWN, 0,
              "Online: your ping to the host of the match or party, in the FPS bar (or in a bar of its own at the top when "
              "the FPS counter is off). When you host, the worst ping among your players.", 0));
@@ -858,7 +858,7 @@ int ultrawide_sharp_scale(Game g, const Settings& s, const Environment& e) {
 // (gow2 / gowj game_patches.cpp), Gears 3 / Gears 1 a multiple of 8 (ue3/aspect.h SceneRows); 240-720 in all four
 static long ultrawide_rows(Game g, const Environment& e) {
     const double rows = 1280.0 * e.monitor_h / e.monitor_w;
-    const long step = (g == Game::Gears2 || g == Game::Judgment) ? 2 : 8;
+    const long step = g == Game::Gears2 ? 2 : 8;   // review: Judgment rounds to 8 too (GowjWideHeight, GitHub #396)
     return std::clamp(std::lround(rows / step) * step, 240L, 720L);
 }
 std::string ultrawide_picture_size(Game g, int index, const Settings& s, const Environment& e, bool* sharpest) {
@@ -1094,6 +1094,8 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
             return no(not_yet(gi, f == "start" ? "its chapter list is coming" : "needs its chapter list"));
     } else if (f == "presentsharpen") {   // GitHub #496: the shared renderer's present RCAS
         if (!cap_exe(env, "gow2_present_sharpen")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "fpsdetails") {   // GitHub #516: 0.7.0 review - greyed for an exe without the details line
+        if (!cap_exe(env, "gow2_fps_bar_details")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "loglevel") {   // docs/logging.md: the shared renderer's frame log (layer 0) marks an exe that has the switches
         if (!cap_exe(env, "Frame log: every frame's time and its cause")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "achpopups") {   // achievements part 2: the text is in cogbox_ach_style's description
@@ -3332,7 +3334,7 @@ std::map<std::string, std::vector<std::string>> live_lines(Game g, Version ver, 
         { "Sharpening", { { "gow2_present_sharpen", "0" } } },   // GitHub #496: the same cvar, the same rule
         { "FpsMode", { { "gow2_fps_bar", "off" } } },
         { "ShowPing", { { "cogbox_show_ping", "false" } } },
-        { "FpsDetails", { { "gow2_fps_bar_details", "false" } } },   // GitHub #516
+        { "FpsDetails", { { "gow2_fps_bar_details", "false" }, { "gow2_fps_bar", "off" } } },   // GitHub #516 (review: the bar follows)
         { "MatchChat", { { "cogbox_match_chat", "true" } } },
         { "MatchChatBackground", { { "cogbox_match_chat_background", "dark" } } },
         { "HideNotes", { { "gow2_hide_onscreen_notes", "false" } } },

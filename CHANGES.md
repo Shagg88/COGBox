@@ -25,7 +25,7 @@ the Steam Deck, upstream memory fixes, and the fixes from Xenia Edge and Xenia C
   memset / memcpy clear 128 bytes at a time; 32 bytes left three quarters of each block as it was - ReXGlue d8dbcd56);
   the RTL critical-section lock count is big-endian like the rest of the structure (ReXGlue a04d6fcf / Xenia Edge
   27d11a29a); sprintf-family stack arguments 9+ read at r1+0x50 (Xenia Canary 5fce020fa). The packer refuses a runtime
-  other than the one 0.7.0 ships (081 = 075 + SDK patches 132-135 + 137-139; cogbox/tools/runtime.sha256).
+  other than the one 0.7.0 ships (084 = 075 + SDK patches 29, 132-135, 137-139 and 141-143; cogbox/tools/runtime.sha256).
 - **From Xenia Edge and Xenia Canary** (their findings rewritten for our renderer and SDK; Edge f61c88877, Canary
   a4ef31cdf). On by default; each has a switch for testing:
   - **Shaders translated in the background** (Edge's rule): pixel shaders and vertex shaders first met during play are
