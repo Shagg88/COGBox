@@ -672,6 +672,11 @@ std::vector<Option> make_options(Game g) {
     add(make("SkipLogos", "Skip the intro logos", Tab::Gameplay, Kind::Bool, PG, 0,
              "Starts at the title screen without the publisher / studio logo films. The loading film and cutscenes still play.", 326),
         "skiplogos");
+    // a pasted mod: Xe-GearUI.ini [Engine.UIScreenObject] AnimationDebugMultiplier=8.0 - the engine's UI animation
+    // time multiplier, so the menus' animations play 8 times faster and every screen feels snappier
+    add(make("UiAnimSpeed", "Fast menu animations", Tab::Gameplay, Kind::Bool, PG, 0,
+             "Menu animations play 8 times faster (the game's own UI animation multiplier), so screens, lists and "
+             "pop-ups feel snappier. Original: the game as it shipped.", 0), "uianimspeed");
     // insane050 (Shagg, 0.5.0): Insane is unlocked from the start in all four games; this setting (off) brings back the
     // original rule. GitHub #174 (Flippage's Gears 3 recomp, 26d6448): the menus see Insane unlocked; the profile is untouched
     add(make("OriginalUnlocks", "Original unlock rules", Tab::Gameplay, Kind::Bool, OWN, 0,
@@ -1168,6 +1173,8 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "skiplogos" || f == "trilinear") {
         if (g == Game::Gears2 && !env.g2_disc_ini_edits) return no(not_yet(0, "needs the next Gears 2 build"));
         if (g == Game::Gears1 && !cap_exe(env, f == "skiplogos" ? "gow1_skip_logos" : "gow1_trilinear")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "uianimspeed") {
+        if (g != Game::Gears2) return no("Gears 2 only.");
     } else if (f == "originalunlocks") {   // insane050: the exe must have the unlock (else the game's own rule applies anyway)
         // 0.6.1 (GitHub #284): Gears 1's unlock works since 0.5.0 (UIAction_IsInsaneUnlocked hook, checked by Shagg) but
         // the launcher still hid it from job 1519's first try - offered when the exe has that hook (its log text names it)
@@ -2637,6 +2644,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             else if (isG1) a.push_back("--gow1_skip_logos=true");
             else a.push_back("--gowj_skip_logos=true");
         }
+        if (g == Game::Gears2 && on("UiAnimSpeed"))   // the pasted mod: the menus' animations 8x faster
+            ini.push_back("Xe-GearUI.ini|Engine.UIScreenObject|AnimationDebugMultiplier=8.0");
         // 0.6.4 Shadow detail: the engine's own minimum and fade-in sizes for per-object shadows and pre-shadows, scaled
         // (the games' values: Gears 2 64 / 128; Gears 3 and Judgment 64 / 128 and pre-shadows 8 / 16). Missing keys are
         // left alone (a scale only changes a key the game has).
