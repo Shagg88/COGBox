@@ -20,18 +20,19 @@ Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Ot
 
 ## Download
 
-**New: [AppImage pre-release](https://github.com/deadlynch/COGBox-linux/releases/tag/v0.7.0-linux.2)**. The COGBox
-launcher ported to Linux plus native Gears 1, 2 and 3 in one file: no Proton, no Wine. It's experimental, so read its
-notes first.
+**[Latest release](https://github.com/deadlynch/COGBox-linux/releases/latest)**: `COGBox-linux-…-x86_64.AppImage`, one
+file with the COGBox launcher **ported to Linux** and the native Gears 1, 2 and 3. No Proton, no Wine.
 
+```bash
+chmod +x COGBox-linux-*.AppImage && ./COGBox-linux-*.AppImage
+```
 
-**[Latest release](https://github.com/deadlynch/COGBox-linux/releases/latest)**: a `.tar.zst` add-on that you extract
-into an existing COGBox 0.7.0 folder that already runs through Proton. `install.sh` (in the archive) checks the
-requirements and installs (`--check`, `--uninstall`); `INSTALL.md` has the details. It needs glibc 2.41+ and a CPU with
-AVX/FMA.
+- Your data goes to `~/.local/share/COGBox-linux`.
+- `COGBOX_HOME=~/Games/COGBox` uses an existing COGBox folder, and Proton keeps working with it.
+- It needs glibc 2.41+, an AVX/FMA CPU and Vulkan. See the release notes for the details and what's been tested.
 
-> This add-on is a **stopgap**: setup still goes through the Windows launcher under Proton. A self-contained
-> **AppImage** with the COGBox launcher ported to Linux (no Proton, no Wine) is planned and will replace it.
+The older add-on for a COGBox install under Proton is still available as
+[v0.7.0-linux.1](https://github.com/deadlynch/COGBox-linux/releases/tag/v0.7.0-linux.1).
 
 ## How it works
 
