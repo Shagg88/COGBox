@@ -13022,10 +13022,10 @@ index 00000000..a790f6f5
 +}  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/net/master_client.cpp b/src/kernel/xam/net/master_client.cpp
 new file mode 100644
-index 00000000..68c28d1d
+index 00000000..20c77c1b
 --- /dev/null
 +++ b/src/kernel/xam/net/master_client.cpp
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,537 @@
 +// COGBox SDK patch 79: the master-server client over WinHTTP.
 +#include <rex/kernel/xam/net/master_protocol.h>   // MaskedIp / PlainHttpAllowed
 +#include <nlohmann/json.hpp>
@@ -13035,6 +13035,10 @@ index 00000000..68c28d1d
 +#if defined(_WIN32)
 +#include <windows.h>
 +#include <winhttp.h>
++#else
++#include <curl/curl.h>
++#include <sys/select.h>
++#include <mutex>
 +#endif
 +
 +#include <chrono>
@@ -13078,6 +13082,20 @@ index 00000000..68c28d1d
 +  }();
 +  return s;
 +}
++#else
++// COGBox-linux: the same client over libcurl (HTTPS and the signaling WebSocket); the Windows build keeps WinHTTP.
++void CurlInit() {
++  static std::once_flag once;
++  std::call_once(once, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
++}
++std::string Ascii(const std::wstring& w) { return std::string(w.begin(), w.end()); }   // host names and methods
++std::wstring Wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
++size_t CurlAppend(char* p, size_t size, size_t n, void* user) {
++  auto* out = static_cast<std::string*>(user);
++  if (out->size() > (1u << 20)) return 0;  // 1 MB is far more than any answer
++  out->append(p, size * n);
++  return size * n;
++}
 +#endif
 +
 +}  // namespace
@@ -13110,8 +13128,35 @@ index 00000000..68c28d1d
 +  secure_ = uc.nScheme == INTERNET_SCHEME_HTTPS;
 +  return true;
 +#else
-+  (void)base_url;
-+  return false;
++  std::string rest = base_url;
++  bool secure;
++  if (rest.rfind("https://", 0) == 0) secure = true, rest.erase(0, 8);
++  else if (rest.rfind("http://", 0) == 0) secure = false, rest.erase(0, 7);
++  else {
++    REXKRNL_WARN("cogbox_online: master server address '{}' is not http(s)://host[:port]", base_url);
++    return false;
++  }
++  rest = rest.substr(0, rest.find('/'));
++  std::string host = rest;
++  uint16_t port = secure ? 443 : 80;
++  if (const size_t colon = rest.rfind(':'); colon != std::string::npos) {
++    host = rest.substr(0, colon);
++    port = uint16_t(std::strtoul(rest.c_str() + colon + 1, nullptr, 10));
++  }
++  if (host.empty() || port == 0) {
++    REXKRNL_WARN("cogbox_online: master server address '{}' is not http(s)://host[:port]", base_url);
++    return false;
++  }
++  if (!secure && !PlainHttpAllowed(host)) {
++    REXKRNL_WARN("cogbox_online: the master server needs https:// (plain http:// is only for a server on this PC); online play stays off");
++    return false;
++  }
++  CurlInit();
++  std::lock_guard<std::mutex> lock(mutex_);
++  host_ = Wide(host);
++  port_ = port;
++  secure_ = secure;
++  return true;
 +#endif
 +}
 +
@@ -13125,7 +13170,7 @@ index 00000000..68c28d1d
 +#if defined(_WIN32)
 +  const Response r = Request(Widen(method).c_str(), path, body, true);
 +#else
-+  const Response r = Request(L"", path, body, true);  // PoC Linux: sem WinHTTP, o Request não-Windows já é stub
++  const Response r = Request(Wide(method).c_str(), path, body, true);
 +#endif
 +  return {r.status, r.body};
 +}
@@ -13176,7 +13221,62 @@ index 00000000..68c28d1d
 +    if (r.body.size() > (1u << 20)) break;  // 1 MB is far more than any answer
 +  }
 +#else
-+  (void)method; (void)path; (void)body; (void)with_auth;
++  std::string host;
++  uint16_t port;
++  bool secure;
++  {
++    std::lock_guard<std::mutex> lock(mutex_);
++    host = Ascii(host_);
++    port = port_;
++    secure = secure_;
++  }
++  if (host.empty()) return r;
++  CURL* c = curl_easy_init();
++  if (!c) return r;
++  const std::string m = Ascii(method);
++  const std::string url = std::string(secure ? "https://" : "http://") + host + ":" + std::to_string(port) + path;
++  curl_slist* hl = nullptr;
++  // Only with a body: Fastify refuses an empty JSON body (a DELETE has none). curl would add a form type to a POST
++  // without one, and "Expect: 100-continue" to a larger body: both left out, as WinHTTP sends them.
++  hl = curl_slist_append(hl, body.empty() ? "Content-Type:" : "Content-Type: application/json");
++  hl = curl_slist_append(hl, "Expect:");
++  if (with_auth) {
++    const ClientIdentity id = GetClientIdentity();
++    hl = curl_slist_append(hl, ("Authorization: COGBox " + id.uuid + ":" + id.token).c_str());
++  }
++  curl_easy_setopt(c, CURLOPT_URL, url.c_str());
++  curl_easy_setopt(c, CURLOPT_HTTPHEADER, hl);
++  curl_easy_setopt(c, CURLOPT_USERAGENT, "COGBox-online/1");
++  curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
++  // WinHTTP gives 2 s to each step (name lookup, connect, send, receive); curl's connect timeout covers the lookup, TCP
++  // and TLS together, so it gets the sum (a slow DNS answer for the server's name failed the sign-in at 2 s)
++  curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, long(kTimeoutMs) * 3);
++  curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, long(kTimeoutMs) * 4);
++  char err[CURL_ERROR_SIZE] = {};
++  curl_easy_setopt(c, CURLOPT_ERRORBUFFER, err);
++  curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, CurlAppend);
++  curl_easy_setopt(c, CURLOPT_WRITEDATA, &r.body);
++  if (m == "POST") {
++    curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.data());
++    curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, long(body.size()));
++  } else if (m != "GET" && !m.empty()) {
++    curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, m.c_str());
++    if (!body.empty()) {
++      curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.data());
++      curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, long(body.size()));
++    }
++  }
++  long status = 0;
++  const CURLcode rc = curl_easy_perform(c);
++  if (rc == CURLE_OK) {
++    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
++  } else {
++    r.body.clear();
++    REXKRNL_WARN("cogbox_online: {} {} failed: {}", m, path.substr(0, path.find('?')), err[0] ? err : curl_easy_strerror(rc));
++  }
++  r.status = int(status);
++  curl_slist_free_all(hl);
++  curl_easy_cleanup(c);
 +#endif
 +  return r;
 +}
@@ -13289,8 +13389,11 @@ index 00000000..68c28d1d
 +  return WinHttpWebSocketSend(static_cast<HINTERNET>(ws_handle_), WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
 +                              (void*)text.data(), DWORD(text.size())) == NO_ERROR;
 +#else
-+  (void)text;
-+  return false;
++  std::lock_guard<std::mutex> lock(ws_send_mutex_);
++  if (!ws_handle_) return false;
++  size_t sent = 0;
++  return curl_ws_send(static_cast<CURL*>(ws_handle_), text.data(), text.size(), &sent, 0, CURLWS_TEXT) == CURLE_OK &&
++         sent == text.size();
 +#endif
 +}
 +
@@ -13366,7 +13469,96 @@ index 00000000..68c28d1d
 +    std::this_thread::sleep_for(std::chrono::seconds(5));
 +  }
 +#else
-+  (void)on_message;
++  for (;;) {
++    std::string host;
++    uint16_t port;
++    bool secure;
++    {
++      std::lock_guard<std::mutex> lock(mutex_);
++      host = Ascii(host_);
++      port = port_;
++      secure = secure_;
++    }
++    const ClientIdentity id = GetClientIdentity();
++    uint32_t title_id = 0;   // as on Windows: wait (up to 30 s) for the game module so the first connection names it
++    {
++      std::function<uint32_t()> source;
++      {
++        std::lock_guard<std::mutex> lock(mutex_);
++        source = title_source_;
++      }
++      for (int i = 0; source && i < 30 && !(title_id = source()); ++i) {
++        std::this_thread::sleep_for(std::chrono::seconds(1));
++      }
++    }
++    if (!host.empty() && !id.token.empty()) {
++      CURL* c = curl_easy_init();
++      const std::string url = std::string(secure ? "wss://" : "ws://") + host + ":" + std::to_string(port) +
++                              SignalingPath(id.uuid, id.token, title_id, region_);
++      curl_easy_setopt(c, CURLOPT_URL, url.c_str());
++      curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 2L);   // the WebSocket upgrade, then curl_ws_recv / curl_ws_send
++      curl_easy_setopt(c, CURLOPT_USERAGENT, "COGBox-online/1");
++      curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
++      curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
++      curl_socket_t sock = CURL_SOCKET_BAD;
++      const CURLcode wrc = curl_easy_perform(c);
++      if (wrc != CURLE_OK) REXKRNL_WARN("cogbox_online: signaling connect failed: {}", curl_easy_strerror(wrc));
++      if (wrc == CURLE_OK && curl_easy_getinfo(c, CURLINFO_ACTIVESOCKET, &sock) == CURLE_OK &&
++          sock != CURL_SOCKET_BAD) {
++        {
++          std::lock_guard<std::mutex> lock(ws_send_mutex_);
++          ws_handle_ = c;
++        }
++        ws_connected_ = true;
++        REXKRNL_INFO("cogbox_online: signaling connected");
++        std::string message;
++        std::vector<char> buf(16 * 1024);
++        bool open = true;
++        while (open) {
++          // wait for data without the lock (Send may run meanwhile), then read every frame curl has
++          fd_set rd;
++          FD_ZERO(&rd);
++          FD_SET(sock, &rd);
++          timeval tv{0, 200000};
++          ::select(int(sock) + 1, &rd, nullptr, nullptr, &tv);
++          std::vector<std::string> done;
++          {
++            std::lock_guard<std::mutex> lock(ws_send_mutex_);
++            for (;;) {
++              size_t got = 0;
++              const curl_ws_frame* meta = nullptr;
++              const CURLcode rc = curl_ws_recv(c, buf.data(), buf.size(), &got, &meta);
++              if (rc == CURLE_AGAIN) break;
++              if (rc != CURLE_OK || !meta || (meta->flags & CURLWS_CLOSE)) {
++                open = false;
++                break;
++              }
++              if (meta->flags & (CURLWS_PING | CURLWS_PONG)) continue;   // curl answers pings itself
++              if (meta->flags & CURLWS_BINARY) {   // not ours
++                message.clear();
++                continue;
++              }
++              message.append(buf.data(), got);
++              if (message.size() > (1u << 20)) message.clear();   // oversized: not ours
++              else if (meta->bytesleft == 0 && !(meta->flags & CURLWS_CONT)) {
++                done.push_back(std::move(message));
++                message.clear();
++              }
++            }
++          }
++          for (const std::string& text : done) on_message(text);   // outside the lock: a handler may Send
++        }
++        ws_connected_ = false;
++        {
++          std::lock_guard<std::mutex> lock(ws_send_mutex_);
++          ws_handle_ = nullptr;
++        }
++        REXKRNL_INFO("cogbox_online: signaling closed; reconnecting in 5 s");
++      }
++      curl_easy_cleanup(c);
++    }
++    std::this_thread::sleep_for(std::chrono::seconds(5));
++  }
 +#endif
 +}
 +
@@ -15053,10 +15245,10 @@ index 00000000..fa877f46
 +}  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/net/socket_hooks.cpp b/src/kernel/xam/net/socket_hooks.cpp
 new file mode 100644
-index 00000000..8da9e42d
+index 00000000..311f9141
 --- /dev/null
 +++ b/src/kernel/xam/net/socket_hooks.cpp
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,441 @@
 +// COGBox SDK patch 79: the socket hooks for online play.
 +#include <rex/kernel/xam/net/master_protocol.h>   // MaskedIp / PlainHttpAllowed
 +#include <set>
@@ -15064,6 +15256,9 @@ index 00000000..8da9e42d
 +
 +#if defined(_WIN32)
 +#include <iphlpapi.h>
++#else
++#include <ifaddrs.h>
++#include <net/if.h>
 +#endif
 +
 +#include <algorithm>
@@ -15190,6 +15385,22 @@ index 00000000..8da9e42d
 +      out.push_back(sin->sin_addr);
 +    }
 +  }
++#else
++  // COGBox-linux: the same list from getifaddrs (it was empty on Linux: peers were offered no LAN address)
++  ifaddrs* list = nullptr;
++  if (getifaddrs(&list) != 0) return out;
++  for (ifaddrs* a = list; a; a = a->ifa_next) {
++    if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || !(a->ifa_flags & IFF_UP) || (a->ifa_flags & IFF_LOOPBACK)) {
++      continue;
++    }
++    const auto* sin = reinterpret_cast<const sockaddr_in*>(a->ifa_addr);
++    const uint32_t ip = ntohl(sin->sin_addr.s_addr);
++    if ((ip >> 24) == 127 || (ip >> 16) == 0xA9FE) {  // loopback, 169.254/16
++      continue;
++    }
++    out.push_back(sin->sin_addr);
++  }
++  freeifaddrs(list);
 +#endif
 +  return out;
 +}
@@ -15481,14 +15692,22 @@ index 00000000..8da9e42d
 +}  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/net/stream_tunnel.cpp b/src/kernel/xam/net/stream_tunnel.cpp
 new file mode 100644
-index 00000000..58c3b692
+index 00000000..6486e9ec
 --- /dev/null
 +++ b/src/kernel/xam/net/stream_tunnel.cpp
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,395 @@
 +// COGBox SDK patch 79: game TCP connections to an online peer over the punched UDP path (see stream_tunnel.h).
 +#include <rex/kernel/xam/net/stream_tunnel.h>
 +
++#include <algorithm>
 +#include <chrono>
++#if !defined(_WIN32)
++#include <cerrno>
++#include <sys/ioctl.h>
++#include <sys/select.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#endif
 +#include <map>
 +#include <set>
 +#include <thread>
@@ -15507,6 +15726,18 @@ index 00000000..58c3b692
 +}
 +
 +#if defined(_WIN32)
++using SockLen = int;
++constexpr int kSendFlags = 0;
++#else
++// COGBox-linux: the tunnel ran on Windows only (on Linux it was a stub, so a game's TCP connection to an online peer -
++// Gears 2 listens on TCP 8701 - never got through). The same code over POSIX sockets.
++using SOCKET = int;
++constexpr SOCKET INVALID_SOCKET = -1;
++using SockLen = socklen_t;
++constexpr int kSendFlags = MSG_NOSIGNAL;   // a peer that closed must not raise SIGPIPE in the game
++inline int closesocket(SOCKET s) { return ::close(s); }
++inline int WSAGetLastError() { return errno; }
++#endif
 +
 +namespace {
 +
@@ -15519,13 +15750,18 @@ index 00000000..58c3b692
 +}
 +
 +void SetNonBlocking(SOCKET s, bool on) {
++#if defined(_WIN32)
 +  u_long v = on ? 1 : 0;
 +  ioctlsocket(s, FIONBIO, &v);
++#else
++  int v = on ? 1 : 0;
++  ioctl(s, FIONBIO, &v);
++#endif
 +}
 +
 +bool SendAll(SOCKET s, const uint8_t* d, size_t n) {
 +  while (n) {
-+    const int sent = ::send(s, reinterpret_cast<const char*>(d), int(n), 0);
++    const int sent = int(::send(s, reinterpret_cast<const char*>(d), int(n), kSendFlags));
 +    if (sent <= 0) return false;
 +    d += sent;
 +    n -= size_t(sent);
@@ -15601,7 +15837,7 @@ index 00000000..58c3b692
 +  }
 +  SOCKET ls = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 +  sockaddr_in a = Loopback(0);
-+  int len = sizeof(a);
++  SockLen len = sizeof(a);
 +  if (ls == INVALID_SOCKET || ::bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || ::listen(ls, 1) != 0 ||
 +      ::getsockname(ls, reinterpret_cast<sockaddr*>(&a), &len) != 0) {
 +    if (ls != INVALID_SOCKET) closesocket(ls);
@@ -15638,7 +15874,7 @@ index 00000000..58c3b692
 +  uint16_t own_port = 0;   // our tunnel socket's port: never a hand-off target (a frame inside a frame)
 +  {
 +    sockaddr_in me{};
-+    int ml = sizeof(me);
++    SockLen ml = sizeof(me);
 +    if (::getsockname(udp, reinterpret_cast<sockaddr*>(&me), &ml) == 0) own_port = ntohs(me.sin_port);
 +  }
 +  std::map<uint32_t, std::pair<size_t, size_t>> traffic;  // handle -> (bytes to the peer, bytes from the peer)
@@ -15660,7 +15896,7 @@ index 00000000..58c3b692
 +    {   // COGBox SDK patch 115: a listener whose port the host refused is really on another port: connect there
 +      const uint64_t game = GameListenSocket(local);
 +      sockaddr_in at{};
-+      int al = sizeof(at);
++      SockLen al = sizeof(at);
 +      if (game != ~0ull && ::getsockname(SOCKET(game), reinterpret_cast<sockaddr*>(&at), &al) == 0 &&
 +          ntohs(at.sin_port) != 0 && ntohs(at.sin_port) != local) {
 +        to = Loopback(ntohs(at.sin_port));
@@ -15675,7 +15911,7 @@ index 00000000..58c3b692
 +      // COGBox 0.5.0 diagnostics: say why, and try the address the game's socket is really bound to
 +      const uint64_t game = GameListenSocket(local);
 +      sockaddr_in at{};
-+      int al = sizeof(at);
++      SockLen al = sizeof(at);
 +      if (game == ~0ull) {
 +        REXKRNL_WARN("cogbox_online: tunnel: local port {} refused (Windows error {}); the game has closed its listener there",
 +                     local, err);
@@ -15736,10 +15972,11 @@ index 00000000..58c3b692
 +    fd_set rd;
 +    FD_ZERO(&rd);
 +    FD_SET(udp, &rd);
-+    for (const auto& l : listeners) FD_SET(SOCKET(l.socket), &rd);
-+    for (const auto& [h, s] : bridges) FD_SET(s, &rd);
++    SOCKET top = udp;   // POSIX select needs the highest descriptor + 1 (Windows ignores it)
++    for (const auto& l : listeners) FD_SET(SOCKET(l.socket), &rd), top = std::max(top, SOCKET(l.socket));
++    for (const auto& [h, s] : bridges) FD_SET(s, &rd), top = std::max(top, s);
 +    timeval tv{0, 20000};
-+    ::select(0, &rd, nullptr, nullptr, &tv);
++    ::select(int(top) + 1, &rd, nullptr, nullptr, &tv);
 +    const auto now = Clock::now();
 +
 +    auto handle_frame = [&](const sockaddr_in& from, const uint8_t* data, size_t n, bool via_tunnel_socket) {
@@ -15766,7 +16003,7 @@ index 00000000..58c3b692
 +            if (mine >= kHandoffsPerPeer && oldest != handoff.end()) drop_handoff(oldest);
 +            SOCKET hs = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 +            sockaddr_in la = Loopback(0);
-+            int ll = sizeof(la);
++            SockLen ll = sizeof(la);
 +            if (hs == INVALID_SOCKET || ::bind(hs, reinterpret_cast<sockaddr*>(&la), sizeof(la)) != 0 ||
 +                ::getsockname(hs, reinterpret_cast<sockaddr*>(&la), &ll) != 0) {
 +              if (hs != INVALID_SOCKET) closesocket(hs);
@@ -15789,8 +16026,8 @@ index 00000000..58c3b692
 +    if (FD_ISSET(udp, &rd)) {
 +      for (;;) {
 +        sockaddr_in from{};
-+        int fl = sizeof(from);
-+        const int n = ::recvfrom(udp, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0,
++        SockLen fl = sizeof(from);
++        const int n = (int)::recvfrom(udp, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0,
 +                                 reinterpret_cast<sockaddr*>(&from), &fl);
 +        if (n < 0) break;
 +        if (IsTunnelFrame(buf.data(), size_t(n))) {
@@ -15823,7 +16060,7 @@ index 00000000..58c3b692
 +    std::vector<uint32_t> ended;
 +    for (const auto& [h, s] : bridges) {
 +      if (!FD_ISSET(s, &rd)) continue;
-+      const int n = ::recv(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0);
++      const int n = (int)::recv(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0);
 +      if (n > 0) {
 +        traffic[h].first += size_t(n);
 +        if (NetTraceOn()) {
@@ -15852,15 +16089,6 @@ index 00000000..58c3b692
 +  }
 +}
 +
-+#else
-+
-+bool StreamTunnel::Start() { return false; }
-+std::optional<sockaddr_in> StreamTunnel::RedirectConnect(uint32_t, uint16_t) { return std::nullopt; }
-+void StreamTunnel::SendDatagram(uint32_t, uint16_t, uint16_t, const uint8_t*, size_t) {}
-+std::vector<std::pair<uint64_t, sockaddr_in>> StreamTunnel::PathsTo(uint32_t) { return {}; }
-+void StreamTunnel::Run() {}
-+
-+#endif
 +
 +}  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/net/stun.cpp b/src/kernel/xam/net/stun.cpp
@@ -17914,7 +18142,7 @@ index ff6cb56a..a1e21794 100644
  REX_EXPORT_STUB(__imp__XamNetworkStatusAddAddress);
  REX_EXPORT_STUB(__imp__XamNetworkStatusGetInformation);
 diff --git a/src/kernel/xam/xam_msg.cpp b/src/kernel/xam/xam_msg.cpp
-index 704eb0ca..6965234b 100644
+index 704eb0ca..b1659d0a 100644
 --- a/src/kernel/xam/xam_msg.cpp
 +++ b/src/kernel/xam/xam_msg.cpp
 @@ -12,15 +12,42 @@
@@ -17960,7 +18188,7 @@ index 704eb0ca..6965234b 100644
  #include <rex/system/xtypes.h>
  
  namespace rex {
-@@ -29,7 +56,795 @@ namespace xam {
+@@ -29,7 +56,789 @@ namespace xam {
  using namespace rex::system;
  using namespace rex::system::xam;
  
@@ -17991,14 +18219,20 @@ index 704eb0ca..6965234b 100644
 +  r.hi = r.lo + mbi.RegionSize;
 +  return host + n <= r.hi;
 +#else
-+  // PoC Linux: process_vm_readv no próprio processo falha com EFAULT em vez de SIGSEGV quando a página não é legível.
-+  (void)next;
-+  uint8_t tmp[64];
-+  for (size_t off = 0; off < n; off += sizeof(tmp)) {
-+    const size_t len = std::min(sizeof(tmp), n - off);
-+    struct iovec local{tmp, len}, remote{const_cast<uint8_t*>(host + off), len};
-+    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != static_cast<ssize_t>(len)) return false;
++  // Linux: process_vm_readv on our own process fails with EFAULT (no SIGSEGV) on an unreadable page. One byte per 4 KB
++  // page is enough; the pages found readable go to the same per-thread cache as Windows' regions (the object scans
++  // read ~160,000 objects and their names: one system call each before).
++  const uintptr_t page = 4096;
++  const uint8_t* lo = reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(host) & ~(page - 1));
++  const uint8_t* hi = reinterpret_cast<const uint8_t*>((reinterpret_cast<uintptr_t>(host + n) + page - 1) & ~(page - 1));
++  for (const uint8_t* p = lo; p < hi; p += page) {
++    uint8_t tmp;
++    struct iovec local{&tmp, 1}, remote{const_cast<uint8_t*>(p), 1};
++    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != 1) return false;
 +  }
++  Region& r = cache[next++ % 16];
++  r.lo = lo;
++  r.hi = hi;
 +  return true;
 +#endif
 +}
@@ -18370,19 +18604,11 @@ index 704eb0ca..6965234b 100644
 +  for (int i = 0; i < 16 && sp >= 0x70000000u && sp < 0x80000000u; ++i) {
 +    // guarded reads: the walk can reach the end of the thread's stack (an access violation in the Gears 3 trace)
 +    uint32_t back = 0, lr = 0;
-+#if REX_PLATFORM_WIN32
-+    if (!GuestRead32(sp, &back)) break;
-+#else
-+    back = rex::memory::load_and_swap<uint32_t>(REX_KERNEL_MEMORY()->TranslateVirtual(sp));
-+#endif
++    if (!GuestRead32(sp, &back)) break;   // COGBox-linux: guarded here too (an unguarded read ran off the stack's end)
 +    if (back <= sp || back >= 0x80000000u) {
 +      break;
 +    }
-+#if REX_PLATFORM_WIN32
 +    if (!GuestRead32(back - 8, &lr)) break;
-+#else
-+    lr = rex::memory::load_and_swap<uint32_t>(REX_KERNEL_MEMORY()->TranslateVirtual(back - 8));
-+#endif
 +    chain += fmt::format(" <- {:08X}", lr);
 +    sp = back;
 +  }
@@ -18484,7 +18710,7 @@ index 704eb0ca..6965234b 100644
 +}
 +
 +void CogboxKeepPrivatePartyJoinable() {
-+#if REX_PLATFORM_WIN32
++  // COGBox-linux: on every platform now (the guest reads are safe on Linux too: GuestReadable / process_vm_readv)
 +  // every party start begins as "not a private match", with both changes back as the game had them: a start this
 +  // code cannot read (another game, no party base) never leaves a private match's change behind
 +  g_private_match_party = false;
@@ -18518,11 +18744,10 @@ index 704eb0ca..6965234b 100644
 +  code[jump->at + 2] = uint8_t(jump->target);
 +  g_party_flags_call = data + jump->at;
 +  REXKRNL_INFO("cogbox_online: private match: the party stays joinable in the pregame lobby");
-+#endif
 +}
 +
 +void CogboxPrivateMatchAllowLogin() {
-+#if REX_PLATFORM_WIN32
++  // COGBox-linux: on every platform now (the guest reads are safe on Linux too: GuestReadable / process_vm_readv)
 +  // a private match: a party started in the PrivateMatch state (Gears 3, Judgment), or a hosted session with
 +  // private slots only (Gears 2, whose state is not read)
 +  auto* sessions = rex::kernel::xam::net::ActiveOnlineSessions();
@@ -18545,7 +18770,6 @@ index 704eb0ca..6965234b 100644
 +  code[*at] = 0x06;
 +  g_lobby_invite_check = data + *at;
 +  REXKRNL_INFO("cogbox_online: private match: a friend joining the pregame lobby is let in");
-+#endif
 +}
 +
 +// COGBox: Gears 3's hosting ban. The game alone hands out the penalty (GearProfileSettings.IsOkayToHost: quits +
@@ -18641,7 +18865,7 @@ index 704eb0ca..6965234b 100644
 +
 +namespace net {
 +uint8_t* FindUe3Function(const char* name, uint32_t* count) {
-+#if REX_PLATFORM_WIN32
++  // COGBox-linux: on every platform now (the guest reads are safe on Linux too: GuestReadable / process_vm_readv)
 +  uint32_t gnames = 0, gengine = 0;
 +  if (!Ue3Globals(&gnames, &gengine) || !g_ue3_objects) return nullptr;
 +  uint32_t objects = g_ue3_objects, ocount = g_ue3_ocount;
@@ -18656,7 +18880,6 @@ index 704eb0ca..6965234b 100644
 +    if (Ue3ObjectName(gnames, o) != name || Ue3ObjectName(gnames, cls) != "Function") continue;
 +    if (uint8_t* code = Ue3Script(o, &data, count)) return code;
 +  }
-+#endif
 +  return nullptr;
 +}
 +}  // namespace net
@@ -18708,7 +18931,7 @@ index 704eb0ca..6965234b 100644
 +}
 +
 +void CogboxHostBanCheck(bool searching) {
-+#if REX_PLATFORM_WIN32
++  // COGBox-linux: on every platform now (the guest reads are safe on Linux too: GuestReadable / process_vm_readv)
 +  constexpr uint32_t kGears2 = 0x4D53082D, kGears3 = 0x4D5308AB, kJudgment = 0x4D530A26;
 +  const uint32_t title = REX_KERNEL_STATE()->title_id();
 +  if (!rex::kernel::xam::net::NetOnline() || (title != kGears2 && title != kGears3 && title != kJudgment)) return;
@@ -18718,7 +18941,6 @@ index 704eb0ca..6965234b 100644
 +    std::thread(HostBanThread).detach();  // the same check in all three; Gears 2 stores the two settings under other ids
 +    if (REX_KERNEL_STATE()->title_id() != kGears2) std::thread(PopulationThread, REX_KERNEL_STATE()->title_id()).detach();  // Gears 2 has no counts
 +  });
-+#endif
 +}
 +
 +static void CogboxTraceCaller(uint32_t message) {
@@ -18756,7 +18978,7 @@ index 704eb0ca..6965234b 100644
    auto result = REX_KERNEL_STATE()->app_manager()->DispatchMessageSync(app, message, arg1, arg2);
    if (result == X_ERROR_NOT_FOUND) {
      REXKRNL_ERROR("XMsgInProcessCall: app {:08X} undefined", app);
-@@ -54,6 +869,7 @@ struct XMSGSTARTIOREQUEST_UNKNOWNARG {
+@@ -54,6 +863,7 @@ struct XMSGSTARTIOREQUEST_UNKNOWNARG {
  X_HRESULT xeXMsgStartIORequestEx(uint32_t app, uint32_t message, uint32_t overlapped_ptr,
                                   uint32_t buffer_ptr, uint32_t buffer_length,
                                   XMSGSTARTIOREQUEST_UNKNOWNARG* unknown) {
@@ -18764,7 +18986,7 @@ index 704eb0ca..6965234b 100644
    auto result = REX_KERNEL_STATE()->app_manager()->DispatchMessageAsync(app, message, buffer_ptr,
                                                                          buffer_length);
    if (result == X_E_NOTFOUND) {
-@@ -98,6 +914,9 @@ u32 XMsgCancelIORequest_entry(ppc_ptr_t<XAM_OVERLAPPED> overlapped_ptr, u32 wait
+@@ -98,6 +908,9 @@ u32 XMsgCancelIORequest_entry(ppc_ptr_t<XAM_OVERLAPPED> overlapped_ptr, u32 wait
  
  u32 XMsgCompleteIORequest_entry(ppc_ptr_t<XAM_OVERLAPPED> overlapped_ptr, u32 result,
                                  u32 extended_error, u32 length) {
@@ -18775,7 +18997,7 @@ index 704eb0ca..6965234b 100644
                                                      extended_error, length);
    return X_ERROR_SUCCESS;
 diff --git a/src/kernel/xam/xam_net.cpp b/src/kernel/xam/xam_net.cpp
-index 6e9ac8ae..83124787 100644
+index 6e9ac8ae..41caa166 100644
 --- a/src/kernel/xam/xam_net.cpp
 +++ b/src/kernel/xam/xam_net.cpp
 @@ -12,15 +12,33 @@
@@ -18820,7 +19042,7 @@ index 6e9ac8ae..83124787 100644
  #include <rex/system/xsocket.h>
  #include <rex/system/xthread.h>
  #include <rex/system/xtypes.h>
-@@ -37,13 +56,75 @@
+@@ -37,13 +56,76 @@
  // NOTE: must be included last as it expects windows.h to already be included.
  #define _WINSOCK_DEPRECATED_NO_WARNINGS  // inet_addr
  #include <winsock2.h>                    // NOLINT(build/include_order)
@@ -18857,7 +19079,8 @@ index 6e9ac8ae..83124787 100644
 +  switch (errno) {
 +    case 0: return 0;
 +    case EAGAIN: return 10035;  // WSAEWOULDBLOCK (EWOULDBLOCK == EAGAIN on Linux)
-+    case EINPROGRESS: return 10036;
++    case EINPROGRESS: return 10035;  // WSAEWOULDBLOCK: a non-blocking connect under way, as Winsock (and Wine) say it;
++                                     // 10036 (WSAEINPROGRESS) made the game drop its TCP connection to an online host
 +    case EALREADY: return 10037;
 +    case ENOTSOCK: return 10038;
 +    case EDESTADDRREQ: return 10039;
@@ -18896,7 +19119,7 @@ index 6e9ac8ae..83124787 100644
  namespace rex {
  namespace kernel {
  namespace xam {
-@@ -182,6 +263,308 @@ struct XNetStartupParams {
+@@ -182,6 +264,308 @@ struct XNetStartupParams {
  
  XNetStartupParams xnet_startup_params = {};
  
@@ -19205,7 +19428,7 @@ index 6e9ac8ae..83124787 100644
  u32 NetDll_XNetStartup_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params) {
    if (params) {
      assert_true(params->cfgSizeOfStruct == sizeof(XNetStartupParams));
-@@ -231,10 +614,24 @@ u32 NetDll_XNetGetOpt_entry(u32 one, u32 option_id, mapped_void buffer_ptr,
+@@ -231,10 +615,24 @@ u32 NetDll_XNetGetOpt_entry(u32 one, u32 option_id, mapped_void buffer_ptr,
  }
  
  u32 NetDll_XNetRandom_entry(u32 caller, mapped_void buffer_ptr, u32 length) {
@@ -19234,7 +19457,7 @@ index 6e9ac8ae..83124787 100644
    return 0;
  }
  
-@@ -346,7 +743,7 @@ u32 NetDll_WSASendTo_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XWSABUF> buf
+@@ -346,7 +744,7 @@ u32 NetDll_WSASendTo_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XWSABUF> buf
    }
  
    N_XSOCKADDR_IN native_to(to_ptr);
@@ -19243,7 +19466,7 @@ index 6e9ac8ae..83124787 100644
  
    // TODO: Instantly complete overlapped
  
-@@ -436,12 +833,16 @@ struct XnAddrStatus {
+@@ -436,12 +834,16 @@ struct XnAddrStatus {
  };
  
  u32 NetDll_XNetGetTitleXnAddr_entry(u32 caller, ppc_ptr_t<XNADDR> addr_ptr) {
@@ -19266,7 +19489,7 @@ index 6e9ac8ae..83124787 100644
    // RakNet's 360 version appears to depend on abEnet to create "random" 64-bit
    // numbers. A zero value will cause RakPeer::Startup to fail. This causes
    // 58411436 to crash on startup.
-@@ -452,11 +853,15 @@ u32 NetDll_XNetGetTitleXnAddr_entry(u32 caller, ppc_ptr_t<XNADDR> addr_ptr) {
+@@ -452,11 +854,15 @@ u32 NetDll_XNetGetTitleXnAddr_entry(u32 caller, ppc_ptr_t<XNADDR> addr_ptr) {
    // https://github.com/facebookarchive/RakNet/blob/master/Source/RakPeer.cpp#L4467
    // "Mac address is a poor solution because you can't have multiple connections
    // from the same system"
@@ -19286,7 +19509,7 @@ index 6e9ac8ae..83124787 100644
  }
  
  u32 NetDll_XNetGetDebugXnAddr_entry(u32 caller, ppc_ptr_t<XNADDR> addr_ptr) {
-@@ -476,24 +881,132 @@ void NetDll_XNetInAddrToString_entry(u32 caller, u32 in_addr, mapped_string stri
+@@ -476,24 +882,132 @@ void NetDll_XNetInAddrToString_entry(u32 caller, u32 in_addr, mapped_string stri
    rex::string::copy_truncating(string_out, "666.666.666.666", string_size);
  }
  
@@ -19425,7 +19648,7 @@ index 6e9ac8ae..83124787 100644
  }
  
  // https://github.com/ILOVEPIE/Cxbx-Reloaded/blob/master/src/CxbxKrnl/EmuXOnline.h#L39
-@@ -506,7 +1019,12 @@ struct XEthernetStatus {
+@@ -506,7 +1020,12 @@ struct XEthernetStatus {
  };
  
  u32 NetDll_XNetGetEthernetLinkStatus_entry(u32 caller) {
@@ -19439,7 +19662,7 @@ index 6e9ac8ae..83124787 100644
  }
  
  u32 NetDll_XNetDnsLookup_entry(u32 caller, mapped_string host, u32 event_handle, mapped_u32 pdns) {
-@@ -559,7 +1077,77 @@ u32 NetDll_XNetQosRelease_entry(u32 caller, ppc_ptr_t<XNQOS> qos) {
+@@ -559,7 +1078,77 @@ u32 NetDll_XNetQosRelease_entry(u32 caller, ppc_ptr_t<XNQOS> qos) {
  
  u32 NetDll_XNetQosListen_entry(u32 caller, mapped_void id, mapped_void data, u32 data_size, u32 r7,
                                 u32 flags) {
@@ -19518,7 +19741,7 @@ index 6e9ac8ae..83124787 100644
  }
  
  u32 NetDll_inet_addr_entry(mapped_string addr_ptr) {
-@@ -585,13 +1173,30 @@ u32 NetDll_socket_entry(u32 caller, u32 af, u32 type, u32 protocol) {
+@@ -585,13 +1174,30 @@ u32 NetDll_socket_entry(u32 caller, u32 af, u32 type, u32 protocol) {
                           XSocket::Protocol((uint32_t)protocol));
  
    if (XFAILED(result)) {
@@ -19549,7 +19772,7 @@ index 6e9ac8ae..83124787 100644
    return socket->handle();
  }
  
-@@ -605,8 +1210,10 @@ u32 NetDll_closesocket_entry(u32 caller, u32 socket_handle) {
+@@ -605,8 +1211,10 @@ u32 NetDll_closesocket_entry(u32 caller, u32 socket_handle) {
  
    // TODO: Absolutely delete this object. It is no longer valid after calling
    // closesocket.
@@ -19561,7 +19784,7 @@ index 6e9ac8ae..83124787 100644
    return 0;
  }
  
-@@ -620,12 +1227,7 @@ i32 NetDll_shutdown_entry(u32 caller, u32 socket_handle, i32 how) {
+@@ -620,12 +1228,7 @@ i32 NetDll_shutdown_entry(u32 caller, u32 socket_handle, i32 how) {
  
    auto ret = socket->Shutdown(how);
    if (ret == -1) {
@@ -19575,7 +19798,7 @@ index 6e9ac8ae..83124787 100644
    }
    return ret;
  }
-@@ -643,6 +1245,122 @@ u32 NetDll_setsockopt_entry(u32 caller, u32 socket_handle, u32 level, u32 optnam
+@@ -643,6 +1246,122 @@ u32 NetDll_setsockopt_entry(u32 caller, u32 socket_handle, u32 level, u32 optnam
    return XSUCCEEDED(status) ? 0 : -1;
  }
  
@@ -19698,7 +19921,7 @@ index 6e9ac8ae..83124787 100644
  u32 NetDll_ioctlsocket_entry(u32 caller, u32 socket_handle, u32 cmd, mapped_void arg_ptr) {
    auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
    if (!socket) {
-@@ -651,6 +1369,7 @@ u32 NetDll_ioctlsocket_entry(u32 caller, u32 socket_handle, u32 cmd, mapped_void
+@@ -651,6 +1370,7 @@ u32 NetDll_ioctlsocket_entry(u32 caller, u32 socket_handle, u32 cmd, mapped_void
      return -1;
    }
  
@@ -19706,7 +19929,7 @@ index 6e9ac8ae..83124787 100644
    X_STATUS status = socket->IOControl(cmd, arg_ptr);
    if (XFAILED(status)) {
      XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
-@@ -671,6 +1390,21 @@ u32 NetDll_bind_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR_IN> nam
+@@ -671,6 +1391,21 @@ u32 NetDll_bind_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR_IN> nam
  
    N_XSOCKADDR_IN native_name(name);
    X_STATUS status = socket->Bind(&native_name, namelen);
@@ -19728,7 +19951,7 @@ index 6e9ac8ae..83124787 100644
    if (XFAILED(status)) {
      XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
      return -1;
-@@ -689,8 +1423,17 @@ u32 NetDll_connect_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR> nam
+@@ -689,8 +1424,17 @@ u32 NetDll_connect_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR> nam
  
    N_XSOCKADDR native_name(name);
    X_STATUS status = socket->Connect(&native_name, namelen);
@@ -19747,7 +19970,7 @@ index 6e9ac8ae..83124787 100644
      return -1;
    }
  
-@@ -706,17 +1449,28 @@ u32 NetDll_listen_entry(u32 caller, u32 socket_handle, i32 backlog) {
+@@ -706,17 +1450,28 @@ u32 NetDll_listen_entry(u32 caller, u32 socket_handle, i32 backlog) {
    }
  
    X_STATUS status = socket->Listen(backlog);
@@ -19777,7 +20000,7 @@ index 6e9ac8ae..83124787 100644
      // WSAEFAULT
      XThread::SetLastError(0x271E);
      return -1;
-@@ -729,16 +1483,39 @@ u32 NetDll_accept_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR> addr
+@@ -729,16 +1484,39 @@ u32 NetDll_accept_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR> addr
      return -1;
    }
  
@@ -19822,7 +20045,7 @@ index 6e9ac8ae..83124787 100644
      return -1;
    }
  }
-@@ -753,8 +1530,9 @@ struct host_set {
+@@ -753,8 +1531,9 @@ struct host_set {
    object_ref<XSocket> sockets[64];
  
    void Load(const x_fd_set* guest_set) {
@@ -19834,14 +20057,26 @@ index 6e9ac8ae..83124787 100644
      for (uint32_t i = 0; i < this->count; ++i) {
        auto socket_handle = static_cast<X_HANDLE>(guest_set->fd_array[i]);
        if (socket_handle == -1) {
-@@ -828,8 +1606,35 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
+@@ -828,8 +1607,47 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                                               reinterpret_cast<int32_t*>(&timeout.tv_usec));
      timeout_in = &timeout;
    }
 +  for (uint32_t i = 0; i < host_readfds.count; ++i) TraceTcpCall("select(read)", host_readfds.sockets[i].get(), "");
 +  for (uint32_t i = 0; i < host_writefds.count; ++i) TraceTcpCall("select(write)", host_writefds.sockets[i].get(), "");
++#if REX_PLATFORM_WIN32
    int ret = select(nfds, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
                     exceptfds ? &native_exceptfds : nullptr, timeout_in);
++#else
++  // COGBox-linux: Winsock ignores nfds (games pass 0 or the socket count); POSIX checks only descriptors below it, so the
++  // game's sockets were never seen ready - a TCP connect to an online host waited for "writable" until the game gave up.
++  int top = -1;
++  for (const host_set* set : {&host_readfds, &host_writefds, &host_exceptfds})
++    for (uint32_t i = 0; i < set->count; ++i)
++      if (set->sockets[i]) top = std::max(top, int(set->sockets[i]->native_handle()));
++  (void)nfds;
++  int ret = select(top + 1, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
++                   exceptfds ? &native_exceptfds : nullptr, timeout_in);
++#endif
 +  // COGBox SDK patch 79: trace selects that cover a TCP socket (a UE3 beacon polling for connections), at most 1/s.
 +  if (rex::kernel::xam::net::NetTraceOn() && readfds) {
 +    static std::atomic<int64_t> last_ms{0};
@@ -19870,7 +20105,7 @@ index 6e9ac8ae..83124787 100644
    if (readfds) {
      host_readfds.UpdateFrom(&native_readfds);
      host_readfds.Store(readfds);
-@@ -855,7 +1660,14 @@ u32 NetDll_recv_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 bu
+@@ -855,7 +1673,14 @@ u32 NetDll_recv_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 bu
      return -1;
    }
  
@@ -19886,7 +20121,7 @@ index 6e9ac8ae..83124787 100644
  }
  
  u32 NetDll_recvfrom_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 buf_len,
-@@ -887,12 +1699,7 @@ u32 NetDll_recvfrom_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u3
+@@ -887,12 +1712,7 @@ u32 NetDll_recvfrom_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u3
  
    if (ret == -1) {
  // TODO: Better way of getting the error code
@@ -19900,7 +20135,7 @@ index 6e9ac8ae..83124787 100644
    }
  
    return ret;
-@@ -906,7 +1713,14 @@ u32 NetDll_send_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 bu
+@@ -906,7 +1726,14 @@ u32 NetDll_send_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 bu
      return -1;
    }
  
@@ -19916,7 +20151,7 @@ index 6e9ac8ae..83124787 100644
  }
  
  u32 NetDll_sendto_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 buf_len, u32 flags,
-@@ -919,7 +1733,7 @@ u32 NetDll_sendto_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32
+@@ -919,7 +1746,7 @@ u32 NetDll_sendto_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32
    }
  
    N_XSOCKADDR_IN native_to(to_ptr);
@@ -19925,7 +20160,7 @@ index 6e9ac8ae..83124787 100644
  }
  
  u32 NetDll___WSAFDIsSet_entry(u32 socket_handle, ppc_ptr_t<x_fd_set> fd_set) {
-@@ -962,6 +1776,13 @@ REX_EXPORT(__imp__NetDll_XNetXnAddrToMachineId,
+@@ -962,6 +1789,13 @@ REX_EXPORT(__imp__NetDll_XNetXnAddrToMachineId,
  REX_EXPORT(__imp__NetDll_XNetInAddrToString, rex::kernel::xam::NetDll_XNetInAddrToString_entry)
  REX_EXPORT(__imp__NetDll_XNetXnAddrToInAddr, rex::kernel::xam::NetDll_XNetXnAddrToInAddr_entry)
  REX_EXPORT(__imp__NetDll_XNetInAddrToXnAddr, rex::kernel::xam::NetDll_XNetInAddrToXnAddr_entry)
@@ -19939,7 +20174,7 @@ index 6e9ac8ae..83124787 100644
  REX_EXPORT(__imp__NetDll_XNetSetSystemLinkPort,
             rex::kernel::xam::NetDll_XNetSetSystemLinkPort_entry)
  REX_EXPORT(__imp__NetDll_XNetGetEthernetLinkStatus,
-@@ -976,6 +1797,8 @@ REX_EXPORT(__imp__NetDll_socket, rex::kernel::xam::NetDll_socket_entry)
+@@ -976,6 +1810,8 @@ REX_EXPORT(__imp__NetDll_socket, rex::kernel::xam::NetDll_socket_entry)
  REX_EXPORT(__imp__NetDll_closesocket, rex::kernel::xam::NetDll_closesocket_entry)
  REX_EXPORT(__imp__NetDll_shutdown, rex::kernel::xam::NetDll_shutdown_entry)
  REX_EXPORT(__imp__NetDll_setsockopt, rex::kernel::xam::NetDll_setsockopt_entry)
@@ -19948,7 +20183,7 @@ index 6e9ac8ae..83124787 100644
  REX_EXPORT(__imp__NetDll_ioctlsocket, rex::kernel::xam::NetDll_ioctlsocket_entry)
  REX_EXPORT(__imp__NetDll_bind, rex::kernel::xam::NetDll_bind_entry)
  REX_EXPORT(__imp__NetDll_connect, rex::kernel::xam::NetDll_connect_entry)
-@@ -1033,25 +1856,18 @@ REX_EXPORT_STUB(__imp__NetDll_XHttpSetStatusCallback);
+@@ -1033,25 +1869,18 @@ REX_EXPORT_STUB(__imp__NetDll_XHttpSetStatusCallback);
  REX_EXPORT_STUB(__imp__NetDll_XHttpShutdown);
  REX_EXPORT_STUB(__imp__NetDll_XHttpStartup);
  REX_EXPORT_STUB(__imp__NetDll_XHttpWriteData);
@@ -19975,7 +20210,7 @@ index 6e9ac8ae..83124787 100644
  REX_EXPORT_STUB(__imp__NetDll_XmlDownloadContinue);
  REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetParseTime);
  REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetReceivedDataSize);
-@@ -1101,5 +1917,3 @@ REX_EXPORT_STUB(__imp__NetDll_XnpToolSetCallbacks);
+@@ -1101,5 +1930,3 @@ REX_EXPORT_STUB(__imp__NetDll_XnpToolSetCallbacks);
  REX_EXPORT_STUB(__imp__NetDll_XnpUnregisterKeyForCallerType);
  REX_EXPORT_STUB(__imp__NetDll_XnpUpdateConfigParams);
  REX_EXPORT_STUB(__imp__NetDll_getpeername);
@@ -22353,7 +22588,7 @@ index 642f7ff7..947841c7 100644
  
  void RegisterVideoExports(rex::runtime::ExportResolver* export_resolver,
 diff --git a/src/system/CMakeLists.txt b/src/system/CMakeLists.txt
-index 05979a39..8890b39d 100644
+index 05979a39..546af8c1 100644
 --- a/src/system/CMakeLists.txt
 +++ b/src/system/CMakeLists.txt
 @@ -1,9 +1,11 @@
@@ -22368,12 +22603,16 @@ index 05979a39..8890b39d 100644
      xmemory.cpp
      kernel_module.cpp
      user_module.cpp
-@@ -110,6 +112,14 @@ endif()
+@@ -110,6 +112,18 @@ endif()
  
  if(WIN32)
      target_link_libraries(rexruntime PRIVATE ws2_32)
 +    # COGBox SDK patch 77: online play (UPnP via miniupnpc, adapter list via iphlpapi)
 +    target_link_libraries(rexruntime PRIVATE libminiupnpc-static iphlpapi bcrypt winhttp)
++else()
++    # COGBox-linux: the master-server client (HTTPS and the signaling WebSocket) over libcurl
++    find_package(CURL REQUIRED)
++    target_link_libraries(rexruntime PRIVATE CURL::libcurl)
 +endif()
 +
 +# COGBox SDK patch 78: nlohmann/json (the copy inja carries) for identity.json and the master server
@@ -25038,14 +25277,15 @@ index d358f399..c724cfee 100644
        rex::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
                                   alertable ? true : false, timeout_ms);
 diff --git a/src/system/xsocket.cpp b/src/system/xsocket.cpp
-index 0b966267..f3c3ea0a 100644
+index 0b966267..3924feef 100644
 --- a/src/system/xsocket.cpp
 +++ b/src/system/xsocket.cpp
-@@ -9,12 +9,17 @@
+@@ -9,12 +9,18 @@
   * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
   */
  
 +#include <cerrno>
++#include <csignal>
  #include <cstring>
 +#include <map>
 +#include <mutex>
@@ -25059,7 +25299,7 @@ index 0b966267..f3c3ea0a 100644
  // #include <rex/system/xnet.h>
  
  #include <rex/net/socket.h>
-@@ -29,17 +34,99 @@
+@@ -29,17 +35,104 @@
  #include <netinet/in.h>
  #include <netinet/ip.h>
  #include <sys/socket.h>
@@ -25149,6 +25389,11 @@ index 0b966267..f3c3ea0a 100644
 +}
 +}  // namespace
 +
++#if !REX_PLATFORM_WIN32
++// COGBox-linux: no game written for Windows expects SIGPIPE - ignored once for the whole process, before any socket
++static const bool g_sigpipe_ignored = [] { return signal(SIGPIPE, SIG_IGN) != SIG_ERR; }();
++#endif
++
  XSocket::XSocket(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
  
  XSocket::XSocket(KernelState* kernel_state, uint64_t native_handle)
@@ -25160,7 +25405,7 @@ index 0b966267..f3c3ea0a 100644
  }
  
  X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
-@@ -56,15 +143,83 @@ X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
+@@ -56,15 +149,83 @@ X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
    if (native_handle_ == -1) {
      return X_STATUS_UNSUCCESSFUL;
    }
@@ -25245,7 +25490,7 @@ index 0b966267..f3c3ea0a 100644
    int ret = rex::net::socket_close(native_handle_);
    native_handle_ = -1;
    if (ret != 0) {
-@@ -74,6 +229,51 @@ X_STATUS XSocket::Close() {
+@@ -74,6 +235,51 @@ X_STATUS XSocket::Close() {
    return X_STATUS_SUCCESS;
  }
  
@@ -25297,7 +25542,7 @@ index 0b966267..f3c3ea0a 100644
  X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr, uint32_t optlen) {
    if (level == 0xFFFF && (optname == 0x5801 || optname == 0x5802)) {
      // Disable socket encryption
-@@ -81,9 +281,33 @@ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr,
+@@ -81,9 +287,33 @@ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr,
      return X_STATUS_SUCCESS;
    }
  
@@ -25332,7 +25577,7 @@ index 0b966267..f3c3ea0a 100644
      return X_STATUS_UNSUCCESSFUL;
    }
  
-@@ -96,6 +320,23 @@ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr,
+@@ -96,6 +326,23 @@ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr,
  }
  
  X_STATUS XSocket::IOControl(uint32_t cmd, uint8_t* arg_ptr) {
@@ -25356,7 +25601,7 @@ index 0b966267..f3c3ea0a 100644
    int ret = rex::net::socket_ioctl(native_handle_, cmd, arg_ptr);
    if (ret < 0) {
      // TODO: Get last error
-@@ -106,6 +347,24 @@ X_STATUS XSocket::IOControl(uint32_t cmd, uint8_t* arg_ptr) {
+@@ -106,6 +353,24 @@ X_STATUS XSocket::IOControl(uint32_t cmd, uint8_t* arg_ptr) {
  }
  
  X_STATUS XSocket::Connect(N_XSOCKADDR* name, int name_len) {
@@ -25381,7 +25626,7 @@ index 0b966267..f3c3ea0a 100644
    int ret = connect(native_handle_, (sockaddr*)name, name_len);
    if (ret < 0) {
      return X_STATUS_UNSUCCESSFUL;
-@@ -115,13 +374,72 @@ X_STATUS XSocket::Connect(N_XSOCKADDR* name, int name_len) {
+@@ -115,13 +380,96 @@ X_STATUS XSocket::Connect(N_XSOCKADDR* name, int name_len) {
  }
  
  X_STATUS XSocket::Bind(N_XSOCKADDR_IN* name, int name_len) {
@@ -25412,8 +25657,27 @@ index 0b966267..f3c3ea0a 100644
 +  bool fallback = false;
 +  if (ret < 0 && wanted != 0) {
 +    N_XSOCKADDR_IN any_port = *name;
-+    any_port.sin_port = 0;
-+    ret = bind(native_handle_, (sockaddr*)&any_port, name_len);
++    // COGBox-linux: the same real port again for the same refused port, for the whole run. A game reopens its port-1000
++    // socket when a session changes (Gears 2's host, as a player joined); with a new random port each time, the joining
++    // player kept sending to the old one - "still using the first address" - and loaded forever. On Windows the port
++    // is 1000 every time; now the replacement is just as stable.
++    static std::mutex sticky_mutex;
++    static std::map<std::pair<int, uint16_t>, uint16_t> sticky;   // (socket type, game port) -> real port
++    uint16_t again = 0;
++    {
++      std::lock_guard<std::mutex> lock(sticky_mutex);
++      auto it = sticky.find({int(type_), wanted});
++      if (it != sticky.end()) again = it->second;
++    }
++    ret = -1;
++    if (again) {
++      any_port.sin_port = again;
++      ret = bind(native_handle_, (sockaddr*)&any_port, name_len);
++    }
++    if (ret < 0) {
++      any_port.sin_port = 0;
++      ret = bind(native_handle_, (sockaddr*)&any_port, name_len);
++    }
 +    fallback = ret >= 0;
 +    if (fallback) {
 +      sockaddr_in local{};
@@ -25425,7 +25689,12 @@ index 0b966267..f3c3ea0a 100644
 +      const bool known = ::getsockname(int(native_handle_), reinterpret_cast<sockaddr*>(&local), &len) == 0;
 +#endif
 +      REXLOG_WARN("XSocket: port {} refused by the host; bound to port {} instead, still known as port {} to the game and "
-+                  "to online peers", wanted, known ? ntohs(local.sin_port) : 0, wanted);
++                  "to online peers{}", wanted, known ? ntohs(local.sin_port) : 0, wanted,
++                  known && again == ntohs(local.sin_port) ? " (the same port as before)" : "");
++      if (known) {
++        std::lock_guard<std::mutex> lock(sticky_mutex);
++        sticky[{int(type_), wanted}] = ntohs(local.sin_port);
++      }
 +      if (known && type_ == X_SOCK_DGRAM) {  // COGBox-linux: this machine's own packets to that port reach it
 +        std::lock_guard<std::mutex> lock(g_port_mutex);
 +        g_refused_ports[wanted] = {ntohs(local.sin_port), this};
@@ -25456,7 +25725,7 @@ index 0b966267..f3c3ea0a 100644
  
    return X_STATUS_SUCCESS;
  }
-@@ -129,8 +447,22 @@ X_STATUS XSocket::Bind(N_XSOCKADDR_IN* name, int name_len) {
+@@ -129,8 +477,22 @@ X_STATUS XSocket::Bind(N_XSOCKADDR_IN* name, int name_len) {
  X_STATUS XSocket::Listen(int backlog) {
    int ret = listen(native_handle_, backlog);
    if (ret < 0) {
@@ -25479,7 +25748,7 @@ index 0b966267..f3c3ea0a 100644
  
    return X_STATUS_SUCCESS;
  }
-@@ -166,6 +498,37 @@ int XSocket::Recv(uint8_t* buf, uint32_t buf_len, uint32_t flags) {
+@@ -166,6 +528,37 @@ int XSocket::Recv(uint8_t* buf, uint32_t buf_len, uint32_t flags) {
    return recv(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags);
  }
  
@@ -25517,7 +25786,7 @@ index 0b966267..f3c3ea0a 100644
  int XSocket::RecvFrom(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_IN* from,
                        uint32_t* from_len) {
    // Pop from secure packets first
-@@ -193,23 +556,109 @@ int XSocket::RecvFrom(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADD
+@@ -193,23 +586,115 @@ int XSocket::RecvFrom(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADD
  
    sockaddr_in nfrom;
    socklen_t nfromlen = sizeof(sockaddr_in);
@@ -25628,10 +25897,16 @@ index 0b966267..f3c3ea0a 100644
 +    REXLOG_INFO("cogbox_net_trace: beacon reply 04 {:02X} sent from {}", buf[1],
 +                rex::kernel::xam::CogboxGuestCallChain());
 +  }
++#if !REX_PLATFORM_WIN32
++  // COGBox-linux: a send on a TCP connection the peer has closed raises SIGPIPE on POSIX, which ends the whole process
++  // without a word (Gears 2 died in an online lobby when the joining player's handshake connection closed); Winsock
++  // just returns an error, which the game handles.
++  flags |= MSG_NOSIGNAL;
++#endif
    return send(native_handle_, reinterpret_cast<const char*>(buf), buf_len, flags);
  }
  
-@@ -226,15 +675,80 @@ int XSocket::SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_
+@@ -226,15 +711,80 @@ int XSocket::SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_
    }
    */
  
@@ -25646,10 +25921,8 @@ index 0b966267..f3c3ea0a 100644
      nto.sin_family = to->sin_family;
 -    nto.sin_port = to->sin_port;
 +    nto.sin_port = htons(to->sin_port);
-   }
- 
--  return sendto(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags,
--                to ? (sockaddr*)&nto : nullptr, to_len);
++  }
++
 +  // COGBox SDK patch 79: a send to an online peer's virtual IP goes to its punched path, from this same socket.
 +  if (to && type_ == X_SOCK_DGRAM && rex::kernel::xam::net::NetOnline()) {
 +    auto d = rex::kernel::xam::net::OnSendTo(native_handle_, uint32_t(to->sin_addr), uint16_t(to->sin_port), buf,
@@ -25691,8 +25964,10 @@ index 0b966267..f3c3ea0a 100644
 +        }
 +      }
 +    }
-+  }
-+
+   }
+ 
+-  return sendto(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags,
+-                to ? (sockaddr*)&nto : nullptr, to_len);
 +  int ret = sendto(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags,
 +                   to ? (sockaddr*)&nto : nullptr, to_len);
 +  if (net_registered_ && rex::kernel::xam::net::NetTraceOn()) TraceFirstPackets("out", bound_port_, buf, ret);
