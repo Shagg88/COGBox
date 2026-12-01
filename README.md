@@ -32,9 +32,6 @@ chmod +x COGBox-linux-*.AppImage && ./COGBox-linux-*.AppImage
 - Otherwise your data goes to `~/.local/share/COGBox-linux` (or `COGBOX_HOME`).
 - It needs glibc 2.41+, an AVX/FMA CPU and Vulkan. See the release notes for the details and what's been tested.
 
-The older add-on for a COGBox install under Proton is still available as
-[v0.7.0-linux.1](https://github.com/deadlynch/COGBox-linux/releases/tag/v0.7.0-linux.1).
-
 ## How it works
 
 COGBox has two parts: the **launcher**, which sets each game up (game files, title update, settings, saves, mods),
@@ -46,7 +43,7 @@ and the **game** itself. This fork changes them like this:
   Linux against a small Win32 compatibility layer (`linux/launcher/win32`) in the way Wine works, but covering only
   what the launcher uses. It starts the native games directly. Details: [linux/appimage/README.md](linux/appimage/README.md).
 - **Proton is still an option.** If you use COGBox through Proton, the Windows launcher in this fork starts the
-  native games too (the v0.7.0-linux.1 add-on).
+  native games too (the add-on in [linux/package](linux/package/INSTALL.md); no release ships it now).
 
 ## What this fork adds
 
