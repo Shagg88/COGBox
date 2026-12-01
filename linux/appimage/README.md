@@ -1,4 +1,4 @@
-# COGBox-linux AppImage (work in progress, branch `launcher`)
+# COGBox-linux AppImage
 
 One file with the **COGBox launcher ported to Linux** and the native Gears of War 1, 2 and 3. No Proton, no Wine.
 
