@@ -1,6 +1,6 @@
 # COGBox-linux
 
-**Native Linux builds of Gears of War and Gears of War 2**, based on [COGBox](https://github.com/Shagg88/COGBox) by
+**Native Linux builds of Gears of War, Gears of War 2 and Gears of War 3**, based on [COGBox](https://github.com/Shagg88/COGBox) by
 Shagg: static recompilations of the Xbox 360 games, running on Vulkan with no Wine or Proton between the game and
 your system.
 
@@ -8,7 +8,8 @@ your system.
 |---|---|
 | Gears of War | Native Linux, 60 FPS with real occlusion culling |
 | Gears of War 2 | Native Linux, 60 FPS, no new-area texture stutter |
-| Gears of War 3, Judgment | Not ported (they still run through Proton with the stock COGBox) |
+| Gears of War 3 | Native Linux, about 55 FPS on the test PC (same as through Proton; investigation open) |
+| Judgment | Not ported yet (runs through Proton with the stock COGBox) |
 
 Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Other hardware hasn't been tested yet.
 
@@ -31,7 +32,7 @@ and the **game** itself. This fork changes them like this:
 
 ## What this fork adds
 
-- **Linux port** of the shared renderer (`Gears2-Native/src/layer0_xenos`) and the Gears 1 / Gears 2 game code:
+- **Linux port** of the shared renderer (`Gears2-Native/src/layer0_xenos`) and the Gears 1 / 2 / 3 game code:
   Win32 shims, DXC loaded from `libdxcompiler.so`, `/` paths and Linux replacements for the Windows-only developer
   tools.
 - **Texture streaming without stutter.** When the game enters a new area it can load 100–260 textures in a single
@@ -57,6 +58,7 @@ podman build -t cogbox-void-build -f linux/Containerfile.void linux/
 linux/setup-sdk.sh
 linux/build.sh all     # SDK + Gears 2
 linux/build.sh gow1    # Gears 1
+linux/build.sh gow3    # Gears 3
 ```
 
 ## Credits and license

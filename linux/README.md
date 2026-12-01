@@ -1,6 +1,6 @@
 # Linux build guide
 
-How to build and install the native Linux builds of Gears of War and Gears of War 2, plus the technical notes behind
+How to build and install the native Linux builds of Gears of War, Gears of War 2 and Gears of War 3, plus the technical notes behind
 them. Read the [main README](../README.md) first for an overview.
 
 ## Requirements
@@ -16,6 +16,7 @@ them. Read the [main README](../README.md) first for an overview.
   |---|---|---|
   | Gears of War 2 | `Gears2-Native/game/tu6/patched/` | Title Update 6 |
   | Gears of War | `Gears1-Native/game/tu5/patched/` | disc 0.0.0.1 (title `4D5307D5`, media `76E9DF5B`) + Title Update 5 |
+  | Gears of War 3 | `Gears3-Native/game/tu6/patched/` | disc 0.0.0.11 + Title Update 6 |
 
 ## Build
 
@@ -24,6 +25,7 @@ podman build -t cogbox-void-build -f linux/Containerfile.void linux/   # once
 linux/setup-sdk.sh                                                      # once: rexglue SDK into linux/work/
 linux/build.sh all                                                      # SDK + Gears 2
 linux/build.sh gow1                                                     # Gears 1
+linux/build.sh gow3                                                     # Gears 3
 ```
 
 - `setup-sdk.sh` checks out rexglue-sdk at `bd833a2a` (the nightly COGBox 0.7.0 is built on). It then applies
@@ -55,6 +57,7 @@ Copy the files into your existing COGBox folder:
 <COGBox>/Gears2/native/cogbox-native.sh    <- linux/runtime/cogbox-native.sh
 <COGBox>/Gears2/native/native-extra-args.txt <- linux/runtime/native-extra-args.txt
 <COGBox>/Gears1/native/...                 <- the same, with gow1 in place of gow2
+<COGBox>/Gears3/native/...                 <- the same, with Gears3-Native/build/linux-tu6/gow3
 ```
 
 Start COGBox as usual and press Play. If a game folder has `native/`, the launcher starts the native build; without
@@ -108,6 +111,22 @@ The fix in `layer0_xenos/include/xenos/renderer/queries.h`:
 
 The launcher now turns strict queries on for the native Gears 1. Heavy scenes drop from about 3,900 draws per frame
 to 500–1,600, and renderer CPU time from 19–20 ms to 5–12 ms per frame.
+
+### Gears 3 frame rate (open)
+
+On the FX-6300 + RX 580 test PC, Gears 3 settles at about 18.2 ms per frame (about 55 FPS), and the stock COGBox
+under Proton does the same. Changing the settings doesn't move it:
+
+| Settings | Frame time | GPU | Renderer CPU |
+|---|---|---|---|
+| 1080p, everything on | 18.2–18.6 ms | 15.6–17.7 ms | 12–13 ms |
+| 900p, no dynamic shadows | 18.1 ms | 9.7 ms | 8 ms |
+
+No thread is saturated: the renderer works about 59% of the time and the game's main thread about 43%. The likely
+limit is the chain of waits between the game's threads and the renderer. These were tried and didn't help:
+`--gow2_renderer_frames_in_flight=2`, `--gow2_pm4_swap_ahead=1`, and 900p (900p costs more because EDRAM transfers
+almost double at that scale). The FSR frame generation option has no effect on the native build: it needs the
+Windows FidelityFX DLLs, and the launcher still halves the engine cap expecting it, so keep it off.
 
 ## Measuring
 
