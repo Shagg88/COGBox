@@ -24944,7 +24944,7 @@ index d358f399..c724cfee 100644
        rex::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
                                   alertable ? true : false, timeout_ms);
 diff --git a/src/system/xsocket.cpp b/src/system/xsocket.cpp
-index 0b966267..53336d74 100644
+index 0b966267..f3c3ea0a 100644
 --- a/src/system/xsocket.cpp
 +++ b/src/system/xsocket.cpp
 @@ -9,12 +9,17 @@
@@ -25001,7 +25001,7 @@ index 0b966267..53336d74 100644
 +std::mutex g_port_mutex;
 +std::map<uint16_t, XSocket*> g_port_owner;
 +
-+// COGBox SDK patch 116: a UDP port the host refused (Linux: below 1024 without privileges, e.g. Gears 2's port 1000)
++// COGBox-linux: a UDP port the host refused (Linux: below 1024 without privileges, e.g. Gears 2's port 1000)
 +// lives on another real port (patch 115). Packets this machine sends to itself - loopback, its own address or a
 +// broadcast - still name the game's port; they are sent to the real one, and what comes back from the real port is
 +// shown as coming from the game's port. Without it the Gears 2 campaign session could not talk to itself: "network
@@ -25118,7 +25118,7 @@ index 0b966267..53336d74 100644
 +  REXLOG_INFO("cogbox_online: socket {:08X} moved from port {} to {}: a newer game socket binds that port", handle(),
 +              bound_port_, ntohs(local.sin_port));
 +  bound_port_ = ntohs(local.sin_port);
-+  ForgetRefusedPort(this);  // patch 116
++  ForgetRefusedPort(this);  // COGBox-linux: refused-port translation
 +  port_fallback_ = false;   // patch 115: known by its own (new) port from now on
 +  if (net_registered_) {
 +    rex::kernel::xam::net::OnSocketBound(native_handle_);
@@ -25138,7 +25138,7 @@ index 0b966267..53336d74 100644
 +      g_port_owner.erase(it);
 +    }
 +  }
-+  ForgetRefusedPort(this);  // patch 116
++  ForgetRefusedPort(this);  // COGBox-linux: refused-port translation
    if (native_handle_ == uint64_t(-1)) {
      return X_STATUS_SUCCESS;
    }
@@ -25332,7 +25332,7 @@ index 0b966267..53336d74 100644
 +#endif
 +      REXLOG_WARN("XSocket: port {} refused by the host; bound to port {} instead, still known as port {} to the game and "
 +                  "to online peers", wanted, known ? ntohs(local.sin_port) : 0, wanted);
-+      if (known && type_ == X_SOCK_DGRAM) {  // patch 116: this machine's own packets to that port reach it
++      if (known && type_ == X_SOCK_DGRAM) {  // COGBox-linux: this machine's own packets to that port reach it
 +        std::lock_guard<std::mutex> lock(g_port_mutex);
 +        g_refused_ports[wanted] = {ntohs(local.sin_port), this};
 +      }
@@ -25443,7 +25443,7 @@ index 0b966267..53336d74 100644
 -    from->sin_port = nfrom.sin_port;
 +    from->sin_port = ntohs(nfrom.sin_port);
      std::memset(from->x_sin_zero, 0, sizeof(from->x_sin_zero));
-+    // COGBox SDK patch 116: from this machine's refused-port socket: shown as its game port
++    // COGBox-linux: from this machine's refused-port socket: shown as its game port
 +    if (type_ == X_SOCK_DGRAM) {
 +      if (uint16_t game = RefusedGamePort(ntohs(nfrom.sin_port))) {
 +        bool broadcast = false;
@@ -25581,7 +25581,7 @@ index 0b966267..53336d74 100644
 +    }
 +  }
 +
-+  // COGBox SDK patch 116: a packet to this machine's own refused port goes to the real port (a broadcast also gets a
++  // COGBox-linux: a packet to this machine's own refused port goes to the real port (a broadcast also gets a
 +  // copy there, as it would have been heard on the game's port).
 +  if (to && type_ == X_SOCK_DGRAM && nto.sin_addr.s_addr == htonl(uint32_t(to->sin_addr))) {
 +    if (uint16_t real = RefusedRealPort(uint16_t(to->sin_port))) {
