@@ -21,8 +21,12 @@ Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Ot
 ## Download
 
 **[Latest release](https://github.com/deadlynch/COGBox-linux/releases/latest)**: a `.tar.zst` add-on that you extract
-into an existing COGBox 0.7.0 folder that already runs through Proton. Read its `INSTALL.md` first: it needs glibc
-2.41+ and a CPU with AVX/FMA. A self-contained AppImage with a native launcher is planned.
+into an existing COGBox 0.7.0 folder that already runs through Proton. `install.sh` (in the archive) checks the
+requirements and installs (`--check`, `--uninstall`); `INSTALL.md` has the details. It needs glibc 2.41+ and a CPU with
+AVX/FMA.
+
+> This add-on is a **stopgap**: setup still goes through the Windows launcher under Proton. A self-contained
+> **AppImage** with the COGBox launcher ported to Linux (no Proton, no Wine) is planned and will replace it.
 
 ## How it works
 
