@@ -313,6 +313,7 @@ class VulkanBackend final : public Backend {
 
   bool Init(const BackendOptions& options, std::string& error) override {
     options_ = options;
+    if (options.copy_threads) copy_pool_ = std::make_unique<CopyPool>(int(std::min<uint32_t>(options.copy_threads, 16)));
     lib_ = OpenLoader();
     if (!lib_) { error = "no Vulkan loader (vulkan-1.dll / libvulkan.so.1)"; return false; }
     vk_.vkGetInstanceProcAddr = LoaderEntry(lib_);
@@ -1094,7 +1095,8 @@ class VulkanBackend final : public Backend {
     if (!Record()) return;
     uint64_t at = 0;
     if (!RingAlloc(size, 16, at)) return;
-    std::memcpy(ring_.mapped + at, data, size);
+    if (copy_pool_ && size >= 16384) copy_pool_->Add(ring_.mapped + at, data, size);  // waited for in Submit
+    else std::memcpy(ring_.mapped + at, data, size);
     EndPass(2);
     GuestBarrier(false);
     VkBufferCopy c{at, guest_physical, size};
@@ -1885,6 +1887,7 @@ class VulkanBackend final : public Backend {
     return value;
   }
   uint64_t Submit() override {
+    if (copy_pool_) copy_pool_->Wait();  // the ring bytes of this list are written before the GPU can read them
     if (!ready_ || lost_) return submitted_;
     if (!cmd_) {  // nothing recorded: the last value is already the right one to wait for
       // Recording thread: an early submit may have only handed that value's list over - the frame's Submit still
@@ -3972,6 +3975,7 @@ class VulkanBackend final : public Backend {
       deferred_.clear();
       for (auto& b : blocks_) if (b.memory) vk_.vkFreeMemory(device_, b.memory, nullptr);  // 0.5.1
       blocks_.clear();
+      if (copy_pool_) copy_pool_->Wait();
       if (ring_.mapped) vk_.vkUnmapMemory(device_, ring_.memory);
       Free(ring_);
       Free(guest_);
@@ -5095,6 +5099,79 @@ class VulkanBackend final : public Backend {
   std::unordered_map<uint64_t, SamplerObject> sampler_objects_;
   TargetSet targets_;
   bool in_pass_ = false;
+  // --gow2_renderer_copy_threads (BackendOptions::copy_threads, as the D3D12 backend's job 171) on Vulkan: guest -> ring
+  // copies spread over worker threads. A new-area burst is 100-260 textures of guest memory copied by the render thread
+  // alone (~60% of the burst's time, measured with perf on an FX-6300); the copies only have to land before the list's
+  // vkQueueSubmit2, so they run in the background in 64 KB pieces and Submit waits for them (helping with what is left).
+  struct CopyPool {
+    struct Job { uint8_t* dst; const uint8_t* src; size_t size; };
+    explicit CopyPool(int n) {
+      for (int i = 0; i < n; ++i) threads.emplace_back([this] {
+#ifdef _WIN32
+        SetThreadDescription(GetCurrentThread(), L"VkGuestCopy");
+#else
+        pthread_setname_np(pthread_self(), "VkGuestCopy");
+#endif
+        Run();
+      });
+    }
+    ~CopyPool() {
+      { std::lock_guard<std::mutex> l(m); quit = true; }
+      cv.notify_all();
+      for (auto& t : threads) t.join();
+    }
+    void Add(uint8_t* dst, const void* src, size_t size) {
+      constexpr size_t kPiece = 64 * 1024;
+      const uint8_t* s = static_cast<const uint8_t*>(src);
+      {
+        std::lock_guard<std::mutex> l(m);
+        for (size_t o = 0; o < size; o += kPiece) jobs.push_back({dst + o, s + o, std::min(kPiece, size - o)});
+        pending += (size + kPiece - 1) / kPiece;
+      }
+      cv.notify_all();
+    }
+    void Wait() {
+      if (!pending.load(std::memory_order_acquire)) return;
+      for (Job j; Take(j);) Do(j);
+      std::unique_lock<std::mutex> l(m);
+      done_cv.wait(l, [this] { return pending.load(std::memory_order_acquire) == 0; });
+    }
+   private:
+    bool Take(Job& j) {
+      std::lock_guard<std::mutex> l(m);
+      if (jobs.empty()) return false;
+      j = jobs.front();
+      jobs.pop_front();
+      return true;
+    }
+    void Do(const Job& j) {
+      std::memcpy(j.dst, j.src, j.size);
+      if (pending.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        std::lock_guard<std::mutex> l(m);
+        done_cv.notify_all();
+      }
+    }
+    void Run() {
+      for (;;) {
+        Job j;
+        {
+          std::unique_lock<std::mutex> l(m);
+          cv.wait(l, [this] { return quit || !jobs.empty(); });
+          if (quit && jobs.empty()) return;
+          j = jobs.front();
+          jobs.pop_front();
+        }
+        Do(j);
+      }
+    }
+    std::mutex m;
+    std::condition_variable cv, done_cv;
+    std::deque<Job> jobs;
+    std::atomic<size_t> pending{0};
+    bool quit = false;
+    std::vector<std::thread> threads;
+  };
+  std::unique_ptr<CopyPool> copy_pool_;  // null = inline copies (copy_threads 0, the default)
   std::vector<TextureHandle> att_layout_;  // patch 0100: textures put in an attachment layout, not yet back in GENERAL
   std::vector<VkImageMemoryBarrier2> pending_img_;  // patch 0082: queued barriers, sent by FlushBarriers
   bool pending_mem_ = false;
