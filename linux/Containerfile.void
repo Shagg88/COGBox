@@ -6,5 +6,5 @@ RUN xbps-install -Syu xbps && xbps-install -Syu && \
       libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols libdecor-devel \
       pipewire-devel pulseaudio-devel alsa-lib-devel eudev-libudev-devel dbus-devel libdrm-devel \
       libusb-devel liburing-devel zlib-devel DirectXShaderCompiler-devel cross-x86_64-w64-mingw32 \
-      SDL3-devel libcurl-devel openssl-devel && \
+      SDL3-devel libcurl-devel openssl-devel squashfs-tools && \
     xbps-remove -Oo -y || true

@@ -244,7 +244,7 @@ std::vector<std::string> fab_check_zip(const std::string &zip_path, const std::s
     FabZipInfo own;
     FabZipInfo &zi = info ? *info : own;
     zi = FabZipInfo();
-    zi.name = narrow(std::filesystem::path(widen(zip_path)).stem().wstring());   // until mod.ini names it
+    zi.name = narrow(cogbox_fspath((zip_path)).stem().wstring());   // until mod.ini names it
     zi.game = "gears3";
     std::vector<std::string> problems;
     auto note = [&](const std::string &p) { if (std::find(problems.begin(), problems.end(), p) == problems.end()) problems.push_back(p); };

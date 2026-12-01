@@ -867,7 +867,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             t += "summary=" + proton::summary(pi) + "\r\nhome=" + pi.home + "\r\nuser=" + pi.user + "\r\n";
             for (const std::string &l : proton::report_lines(pi)) t += "report: " + l + "\r\n";
             std::vector<std::filesystem::path> roots;
-            for (const std::string &r : proton::roots_here(pi)) { t += "root: " + r + " -> " + proton::display_path(r, pi.wine) + "\r\n"; roots.push_back(std::filesystem::path(widen(r))); }
+            for (const std::string &r : proton::roots_here(pi)) { t += "root: " + r + " -> " + proton::display_path(r, pi.wine) + "\r\n"; roots.push_back(cogbox_fspath((r))); }
             for (const auto &f : proton::find_copies(roots, [](const std::filesystem::path &p, bool dir) { return proton::quick_candidate(p, dir) && drop_is_game_or_update(narrow(p.wstring())); }, 3, 6000))
                 t += "found: " + proton::display_path(narrow(f.wstring()), pi.wine) + "\r\n";
             for (int k = 3; k < argc; k++) {

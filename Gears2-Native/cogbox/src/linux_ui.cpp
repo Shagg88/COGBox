@@ -34,7 +34,7 @@ static std::vector<std::string> g_found;
 static void scan_thread(std::vector<std::string> roots)
 {
     std::vector<std::filesystem::path> r;
-    for (const std::string &x : roots) r.push_back(std::filesystem::path(widen(x)));
+    for (const std::string &x : roots) r.push_back(cogbox_fspath((x)));
     auto isGame = [](const std::filesystem::path &p, bool dir) { return proton::quick_candidate(p, dir) && drop_is_game_or_update(narrow(p.wstring())); };
     std::vector<std::filesystem::path> f = proton::find_copies(r, isGame, 3, 6000);
     std::lock_guard<std::mutex> l(g_scanMx);

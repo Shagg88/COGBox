@@ -48,7 +48,7 @@ static const int kStaleMaxMoves = 200;   // more than this: something is wrong (
 
 }  // namespace cogbox
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 struct App;
 // Once per COGBox version (CogBox.ini [Cleanup] DoneVersion). Logs to logs\old-files.txt (and _old-files\<dir>\moved.txt);
 // shows a one-line message when something was moved. 'prevVersion' names the folder ("" -> the date).

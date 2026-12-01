@@ -579,7 +579,7 @@ DupDirs dup_dirs(const std::vector<DlcItem> &items, const std::vector<bool> &lin
 {
     DupDirs d;
     for (size_t i = 0; i < items.size(); i++)
-        if (!link[i]) d.push_back({ items[i].name, std::filesystem::path(widen(items[i].dir)) });
+        if (!link[i]) d.push_back({ items[i].name, cogbox_fspath((items[i].dir)) });
     return d;
 }
 
@@ -731,7 +731,7 @@ static void dup_remove_worker(App *ap, std::string root, std::vector<dlcdup::Pai
             const DlcItem *it = nullptr, *cv = nullptr;
             for (const DlcItem &o : items) { if (o.name == p.name) it = &o; if (o.name == p.cover) cv = &o; }
             // right before: neither folder became a link, and the package that covers it is still there
-            if (!it || !cv || dlcdup::is_link(std::filesystem::path(widen(it->dir))) || dlcdup::is_link(std::filesystem::path(widen(cv->dir))) ||
+            if (!it || !cv || dlcdup::is_link(cogbox_fspath((it->dir))) || dlcdup::is_link(cogbox_fspath((cv->dir))) ||
                 !dir_has_files(cv->dir)) { failed++; continue; }
             { std::lock_guard<std::mutex> l(j.m); j.current = it->name; }
             if (remove_tree(widen(it->dir))) { DeleteFileW(widen(it->header).c_str()); done++; }

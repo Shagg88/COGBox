@@ -12,6 +12,12 @@
 #include "crash_hints.h"   // GitHub #456: out of memory read from the log
 
 #include <windows.h>
+#ifdef COGBOX_WIN32_SHIM
+#include <spawn.h>
+#include <sys/wait.h>
+#include <cerrno>
+extern char **environ;
+#endif
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -609,6 +615,16 @@ void play_start(App &a, int g, bool prepare)
         typedef LONG(__cdecl * spawnvp_t)(char *const argv[], int wait);
         HMODULE nt = GetModuleHandleA("ntdll.dll");
         spawnvp_t spawn = nt ? (spawnvp_t)(void *)GetProcAddress(nt, "__wine_unix_spawnvp") : nullptr;
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: a Linux program starts the native build itself
+        if (!spawn) spawn = [](char *const argv[], int wait) -> LONG {
+            pid_t pid = 0;
+            if (posix_spawn(&pid, argv[0], nullptr, nullptr, argv, environ) != 0) return -1;
+            if (!wait) return 0;
+            int st = 0;
+            while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+            return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        };
+#endif
         if (file_exists(natWin) && spawn) {
             auto unixPath = [](std::string s) {   // Z:\home\x -> /home/x (each ';'-separated part); other text as is
                 std::string out;
@@ -621,6 +637,9 @@ void play_start(App &a, int g, bool prepare)
                         part = part.substr(2);
                         for (char &c : part) if (c == '\\') c = '/';
                     }
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the launcher's own Linux paths can still hold '\\' from Windows-style joins
+                    else if (!part.empty() && part[0] == '/') for (char &c : part) if (c == '\\') c = '/';
+#endif
                     out += (out.empty() && i == 0 ? "" : ";") + part;
                     i = j + 1;
                 }

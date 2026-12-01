@@ -75,7 +75,7 @@ static void apply_mod_rules(int g, std::vector<ModItem> &out)
     std::string sig = i18n_current() + ";";   // review r1940: its lines are translated here, so a language switch rebuilds them
     for (const ModItem &m : out) {
         sig += m.folder + (m.enabled ? "+" : "-");
-        const fs::path dir = fs::path(widen(m.path));
+        const fs::path dir = cogbox_fspath((m.path));
         for (const fs::path &f : { dir / L"mod.ini", dir / L"config" }) {
             auto t = fs::last_write_time(f, ec);
             sig += ec ? "|" : "|" + std::to_string((long long)t.time_since_epoch().count());
@@ -92,7 +92,7 @@ static void apply_mod_rules(int g, std::vector<ModItem> &out)
         s_sig[g] = sig;
         res.assign(out.size(), Result{});
         std::vector<fs::path> enabled;
-        for (const ModItem &m : out) if (m.enabled) enabled.push_back(fs::path(widen(m.path)));
+        for (const ModItem &m : out) if (m.enabled) enabled.push_back(cogbox_fspath((m.path)));
         const std::vector<modcore::Manifest> on = modcore::FromFolders(enabled, key);
         // the slots: after the acts and chapters the game's config has once the mods' own fragments are in
         std::string base;
@@ -105,7 +105,7 @@ static void apply_mod_rules(int g, std::vector<ModItem> &out)
         size_t k = 0;
         for (size_t i = 0; i < out.size(); i++) {
             Result &r = res[i];
-            const modcore::Manifest m = out[i].enabled ? on[k++] : modcore::Read(fs::path(widen(out[i].path)), key);
+            const modcore::Manifest m = out[i].enabled ? on[k++] : modcore::Read(cogbox_fspath((out[i].path)), key);
             r.notes = m.warnings;
             if (!out[i].enabled) continue;
             r.problem = m.problem;
@@ -611,7 +611,7 @@ bool mods_add_zip(App &a, int g, const std::string &zipPath, std::string &err, s
         if (!zip_plan(a.st[g].dataDir, zr, true, plan, err)) return false;
         top = plan.top;
     }
-    std::string name = mod_folder_chars(top.empty() ? narrow(std::filesystem::path(widen(zipPath)).stem().wstring()) : top);   // the character rule, shared with the Fabricator's folder names
+    std::string name = mod_folder_chars(top.empty() ? narrow(cogbox_fspath((zipPath)).stem().wstring()) : top);   // the character rule, shared with the Fabricator's folder names
     while (!name.empty() && (name[0] == '.' || name[0] == ' ')) name.erase(0, 1);   // a name starting with '.' is hidden from the list
     if (name.size() >= 8 && lower(name.substr(name.size() - 8)) == ".partial") name += " mod";   // ... and so is "<name>.partial"
     if (name.empty()) name = "mod";

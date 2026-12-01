@@ -126,7 +126,7 @@ bool upgrade_settings_text(const std::string &in, std::string *out, bool *change
 }  // namespace cogbox
 
 // ---- Windows: the moves ----------------------------------------------------------------------------------------------
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 #include "app.h"
 
 #include <bcrypt.h>
