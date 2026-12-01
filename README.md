@@ -27,8 +27,9 @@ file with the COGBox launcher **ported to Linux** and the native Gears 1, 2 and 
 chmod +x COGBox-linux-*.AppImage && ./COGBox-linux-*.AppImage
 ```
 
-- Your data goes to `~/.local/share/COGBox-linux`.
-- `COGBOX_HOME=~/Games/COGBox` uses an existing COGBox folder, and Proton keeps working with it.
+- **Already have COGBox (Proton)?** Put the AppImage in your COGBox folder and open it from there. It uses your games,
+  saves and settings, and Proton keeps working with that folder.
+- Otherwise your data goes to `~/.local/share/COGBox-linux` (or `COGBOX_HOME`).
 - It needs glibc 2.41+, an AVX/FMA CPU and Vulkan. See the release notes for the details and what's been tested.
 
 The older add-on for a COGBox install under Proton is still available as
