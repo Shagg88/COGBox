@@ -41,10 +41,11 @@ and the **game** itself. This fork changes them like this:
 
 - **The game runs natively on Linux.** The recompiled game, the renderer and the rexglue runtime are built as Linux
   ELF binaries, so they talk to Vulkan and your GPU driver directly.
-- **The launcher is still COGBox's own launcher.** It's a Windows program, so it starts under Proton. When it finds
-  a native build in `<game folder>/native/`, it starts that build directly through Wine's `__wine_unix_spawnvp` and
-  hands over all the settings it prepared. Proton is only there for the launcher: once the game starts, Proton is no
-  longer involved.
+- **The launcher runs natively too.** It's COGBox's own launcher, with the same UI, settings and fixes, built on
+  Linux against a small Win32 compatibility layer (`linux/launcher/win32`) in the way Wine works, but covering only
+  what the launcher uses. It starts the native games directly. Details: [linux/appimage/README.md](linux/appimage/README.md).
+- **Proton is still an option.** If you use COGBox through Proton, the Windows launcher in this fork starts the
+  native games too (the v0.7.0-linux.1 add-on).
 
 ## What this fork adds
 
@@ -61,8 +62,8 @@ and the **game** itself. This fork changes them like this:
   the title screen. The cause: Gears 1's older XDK marks a query as pending in a different part of the report than
   the later games do, so the renderer never answered it. With that fixed, heavy scenes drop from about 3,900 draws
   per frame to 500–1,600, and the frame rate stays at 60 FPS where it used to fall to about 45.
-- **The launcher starts the native builds** and greys out the DirectX 12 options for them, since they only run on
-  Vulkan.
+- **The launcher is ported to Linux** (AppImage) and starts the native builds. DirectX 12 options and frame
+  generation are greyed out for them, and the upstream update check is off.
 
 ## Build and install
 
