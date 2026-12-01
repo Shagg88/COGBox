@@ -18,6 +18,9 @@
 #include "imgui_internal.h"
 
 #include <windows.h>
+#ifdef COGBOX_WIN32_SHIM
+#include <sys/stat.h>
+#endif
 #include <shlobj.h>     // 0.2.0: desktop shortcuts
 #include <shobjidl.h>
 #include <objbase.h>
@@ -1568,6 +1571,37 @@ static void lamp_line(int state, const std::string &text_en, const std::string &
 // 0.2.0: a shortcut on the player's desktop to CogBox.exe with these arguments (an existing one of the same name is replaced)
 static bool make_shortcut(const std::string &name, const std::string &args, const std::string &desc, std::string &err)
 {
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: a .desktop launcher on the desktop and in the applications menu
+    {
+        // the AppImage when started from one (its path stays valid), else this program
+        std::string exe;
+        if (const char *ai = getenv("APPIMAGE"); ai && *ai) exe = ai;
+        else {
+            wchar_t w[4096] = L"";
+            GetModuleFileNameW(nullptr, w, 4096);
+            exe = narrow(w);
+        }
+        std::string safe = name;
+        for (char &c : safe) if (strchr("\\/:*?\"<>|", c)) c = '-';
+        std::string icon = join(exe_dir(), "assets/cogbox-256.png");
+        if (!file_exists(icon)) icon = "applications-games";
+        const std::string text = "[Desktop Entry]\nType=Application\nName=" + name + "\nComment=" + desc + "\nExec=\"" + exe +
+                                 "\" " + args + "\nIcon=" + icon + "\nTerminal=false\nCategories=Game;\n";
+        const char *home = getenv("HOME");
+        const std::string apps = std::string(home ? home : "/tmp") + "/.local/share/applications";
+        make_dirs(apps);
+        std::string file = "cogbox-linux-" + safe + ".desktop";
+        for (char &c : file) if (c == ' ') c = '-';
+        bool ok = write_file(apps + "/" + file, text);
+        wchar_t desk[MAX_PATH] = L"";
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk)) && dir_exists(narrow(desk))) {
+            const std::string d = narrow(desk) + "/" + file;
+            if (write_file(d, text)) chmod(d.c_str(), 0755); else ok = false;
+        }
+        if (!ok) err = "the .desktop file couldn't be written";
+        return ok;
+    }
+#endif
     wchar_t desk[MAX_PATH] = L"";
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk))) { err = "no desktop folder"; return false; }
     const HRESULT ci = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

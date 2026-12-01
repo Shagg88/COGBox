@@ -14,6 +14,7 @@ for f in assets lang prompts recipes licenses README.txt LEGAL.md PRIVACY.md LIC
   cp -a "$UP/$f" "$P/"
 done
 cp "$REPO/Gears2-Native/cogbox/build-linux/CogBox" "$P/CogBox"
+cp "$REPO/Gears2-Native/cogbox/art/cogbox-256.png" "$P/assets/cogbox-256.png"   # o ícone dos atalhos .desktop
 # os jogos nativos; port/gowN.exe aponta para o binário nativo (o launcher lê dele as opções que o jogo tem)
 add_game() {   # $1 pasta, $2 port, $3 nome, $4 binário
   local G="$P/$1"; mkdir -p "$G/native/lib" "$G/$2"
