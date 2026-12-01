@@ -21,7 +21,7 @@ if [ "$(cat "$DATA/.cogbox-linux-version" 2>/dev/null)" != "$VER" ]; then
   # everything but the game-exe folders (port*), the player's option files kept when present
   tar -C "$SRC" --exclude='./Gears*/port*' --exclude='./Judgment/port*' \
       $(cd "$SRC" && find . -name native-extra-args.txt -printf '%p\n' | while read -r f; do
-          [ -f "$DATA/$f" ] && printf -- "--exclude=%s " "$f"; done) -cf - . | tar -C "$DATA" -xf - --overwrite ||
+          [ -f "$DATA/$f" ] && printf -- "--exclude=%s " "$f"; done) -cf - . | tar -C "$DATA" -xf - --unlink-first ||
     { echo "COGBox-linux: copying the program to $DATA failed" >&2; exit 1; }
   # port/gowN.exe -> the native binary, only where no game exe is there yet (a Proton install keeps its own)
   for link in "$SRC"/Gears*/port*/*.exe "$SRC"/Judgment/port*/*.exe; do
