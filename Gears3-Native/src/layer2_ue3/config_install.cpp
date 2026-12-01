@@ -71,6 +71,14 @@ REXCVAR_DEFINE_STRING(ue3_mods, "", "Gears3",
 REXCVAR_DEFINE_STRING(ue3_voice_language, "", "Gears3",
                       "GitHub #87: the voices' language as the packages name it (INT, FRA, DEU, ITA, ESN, ESM, ...); "
                       "empty = the game's language");
+// Linux port: folders written with Windows separators ("GearGame\\CookedXbox360"); on the host file system they
+// must be '/' (guest-side comparisons keep the backslashes).
+static std::string HostRel(std::string s) {
+#ifndef _WIN32
+  for (char& c : s) if (c == '\\') c = '/';
+#endif
+  return s;
+}
 REXCVAR_DEFINE_STRING(ue3_ini_bundle_dir, "GearGame\\CookedXbox360", "Gears3",
                       "Folder of the Coalesced_*.bin config bundles, relative to the game data root");
 REXCVAR_DEFINE_STRING(ue3_package_patches, "", "Gears3",
@@ -801,7 +809,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   AddVoiceLanguage(runtime->game_data_root(), &mods);  // GitHub #87
   // the mods' config fragments, merged into the config bundles (the mods' own copies, else the game's), join the mods'
   // files; the config edits below then edit those merged copies
-  ue3::MergeModConfigFragments(runtime->game_data_root(), REXCVAR_GET(ue3_ini_bundle_dir),
+  ue3::MergeModConfigFragments(runtime->game_data_root(), HostRel(REXCVAR_GET(ue3_ini_bundle_dir)),
                                runtime->user_data_root() / "mod-config", mods);
   struct ModsAtEnd {
     rex::Runtime* rt; std::map<std::string, std::filesystem::path>* files; std::map<std::string, std::filesystem::path>* dirs;
@@ -827,7 +835,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   if (edits.empty() && patches.empty() && !exit_menu && !playlist_names) return;
   namespace fs = std::filesystem;
   std::string rel = REXCVAR_GET(ue3_ini_bundle_dir);
-  const fs::path src_dir = runtime->game_data_root() / fs::path(rel);
+  const fs::path src_dir = runtime->game_data_root() / fs::path(HostRel(rel));
   const fs::path out_root = runtime->user_data_root() / "ini-edits";
   std::error_code ec;
   if (!fs::is_directory(src_dir, ec)) {

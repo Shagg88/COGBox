@@ -83,7 +83,7 @@ std::atomic<bool> g_actCapDone{false};
 
 rex::memory::Memory* Mem() { return rex::Runtime::instance()->memory(); }
 uint32_t Alloc(uint32_t size) { return Mem()->SystemHeapAlloc(size); }
-void Put16(uint32_t a, uint16_t v) { *Mem()->TranslateVirtual<uint16_t*>(a) = _byteswap_ushort(v); }
+void Put16(uint32_t a, uint16_t v) { *Mem()->TranslateVirtual<uint16_t*>(a) = __builtin_bswap16(v); }
 
 // a guest function on this (guest) thread, its registers restored after
 uint64_t CallGuest(uint32_t address, std::initializer_list<uint64_t> args) {
