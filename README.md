@@ -14,6 +14,7 @@ Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Ot
 
 > [!IMPORTANT]
 > Unofficial fork, **not supported by Shagg or the COGBox team**: please don't report Linux problems upstream.
+> Open an [issue here](https://github.com/deadlynch/COGBox-linux/issues) instead.
 > You need your own copy of each game and its title update. No game files are in this repository, ever.
 
 ## How it works
