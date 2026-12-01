@@ -1238,17 +1238,17 @@ struct WaitStreak {
   uint32_t write_seq = 0;
 };
 void SleepStep(WaitStreak& w, uint32_t quick_steps) {
-#ifdef _WIN32
-  if (QpcNow() - w.last_qpc > QpcFrequency() / 5000) w.count = 0;
+  // COGBox-linux: the same on every platform (the Linux build only paused, so a GPU-bound game spun a whole core in
+  // this wait - 85% of Gears 3's render thread on a Radeon 680M, CPU power an APU's GPU could have used). The clock is
+  // std::chrono's; XenosWaitGuestWrite sleeps on a futex there (win_compat.h WaitOnAddress).
+  const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch()).count());
+  if (now - w.last_qpc > 200) w.count = 0;   // steps under 200 us apart: the same wait
   if (++w.count <= quick_steps) Pause32();
   else XenosWaitGuestWrite(w.write_seq, 1);  // sampled before the preceding guest completion check
   w.write_seq = XenosGuestWriteSeq();
-  w.last_qpc = QpcNow();
-#else
-  (void)w;
-  (void)quick_steps;
-  Pause32();
-#endif
+  w.last_qpc = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 }  // namespace
 
