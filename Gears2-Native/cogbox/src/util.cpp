@@ -107,9 +107,18 @@ uint64_t file_size(const std::string &p)
 
 std::string join(const std::string &a, const std::string &b)
 {
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: Linux paths ("Gears2\\native" literals included)
+    std::string x = a, y = b;
+    for (char &c : x) if (c == '\\') c = '/';
+    for (char &c : y) if (c == '\\') c = '/';
+    if (x.empty()) return y;
+    if (x.back() == '/') return x + y;
+    return x + "/" + y;
+#else
     if (a.empty()) return b;
     if (a.back() == '\\' || a.back() == '/') return a + b;
     return a + "\\" + b;
+#endif
 }
 
 std::string now_stamp()

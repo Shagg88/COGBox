@@ -30,6 +30,7 @@
 #include <sys/sysinfo.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include <curl/curl.h>
@@ -1317,10 +1318,51 @@ HMODULE LoadLibraryExW(LPCWSTR name, HANDLE, DWORD flags)
     if (flags & (LOAD_LIBRARY_AS_DATAFILE | DONT_RESOLVE_DLL_REFERENCES)) { t_err = ERROR_NOT_SUPPORTED; return nullptr; }
     return LoadLibraryW(name);
 }
-FARPROC GetProcAddress(HMODULE m, LPCSTR name) { return m && name ? dlsym(m, name) : nullptr; }
-BOOL FreeLibrary(HMODULE m) { return m && dlclose(m) == 0; }
-HMODULE GetModuleHandleA(LPCSTR) { return nullptr; }   // no Windows modules (so: not Wine, not ntdll)
-HMODULE GetModuleHandleW(LPCWSTR) { return nullptr; }
+// ntdll.dll: the launcher asks Wine's ntdll whether it runs on Linux (wine_get_version, wine_get_host_version) and starts
+// the native games through __wine_unix_spawnvp. Natively on Linux the answers are the same as under Proton, so every
+// Linux path the launcher already has (tested under Proton) is the one it takes.
+static int g_ntdll_tag;
+#define NTDLL_HANDLE ((HMODULE)&g_ntdll_tag)
+static const char *nt_wine_get_version() { return "native"; }
+static const char *nt_wine_get_build_id() { return "COGBox-linux native"; }
+static void nt_wine_get_host_version(const char **sys, const char **rel)
+{
+    static struct utsname u;
+    static bool got = uname(&u) == 0;
+    if (sys) *sys = got ? u.sysname : "Linux";
+    if (rel) *rel = got ? u.release : "";
+}
+static LONG nt_wine_unix_spawnvp(char *const argv[], int wait)
+{
+    pid_t pid = 0;
+    if (posix_spawnp(&pid, argv[0], nullptr, nullptr, argv, environ) != 0) return -1;
+    if (!wait) return 0;
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+FARPROC GetProcAddress(HMODULE m, LPCSTR name)
+{
+    if (!m || !name) return nullptr;
+    if (m == NTDLL_HANDLE) {
+        if (!strcmp(name, "wine_get_version")) return (FARPROC)(void *)nt_wine_get_version;
+        if (!strcmp(name, "wine_get_build_id")) return (FARPROC)(void *)nt_wine_get_build_id;
+        if (!strcmp(name, "wine_get_host_version")) return (FARPROC)(void *)nt_wine_get_host_version;
+        if (!strcmp(name, "__wine_unix_spawnvp")) return (FARPROC)(void *)nt_wine_unix_spawnvp;
+        return nullptr;
+    }
+    return dlsym(m, name);
+}
+BOOL FreeLibrary(HMODULE m) { return m && m != NTDLL_HANDLE && dlclose(m) == 0; }
+static HMODULE module_handle(const std::string &name)
+{
+    std::string n = name;
+    for (auto &c : n) c = (char)tolower((unsigned char)c);
+    if (n == "ntdll.dll" || n == "ntdll") return NTDLL_HANDLE;
+    return nullptr;   // no other Windows modules here
+}
+HMODULE GetModuleHandleA(LPCSTR name) { return name ? module_handle(name) : nullptr; }
+HMODULE GetModuleHandleW(LPCWSTR name) { return name ? module_handle(W(name)) : nullptr; }
 BOOL GetModuleHandleExW(DWORD, LPCWSTR, HMODULE *out) { if (out) *out = nullptr; t_err = ERROR_NOT_SUPPORTED; return FALSE; }
 // The launcher keeps everything beside its exe. In the AppImage the program is read-only, so COGBOX_HOME (set by
 // AppRun) names the writable folder that plays the part of the exe's folder.
