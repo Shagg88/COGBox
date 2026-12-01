@@ -30,6 +30,14 @@ Com `perf` (build com frame pointers) na thread de render, em rajadas de 100–2
 Resultado (FX-6300, mesmas condições): frames > 33 ms in-game 159 → 4; > 50 ms 75 → 0; rajadas de textura acima
 de um frame 129 → 0 (em 2823 cargas).
 
+### Gears 1: oclusão real (o "title-screen freeze" da 0.3.0)
+O launcher desliga a oclusão real no Gears 1 por um travamento na tela de título. Causa: o XDK antigo do Gears 1 marca o
+end report pendente na 1ª metade (Total/ZFail = `EDFEFFFF`, ZPass = 0); `SampleCounts::Pending()` só olhava ZPass,
+então o modo strict nunca respondia e o jogo esperava para sempre (`sub_825BA700`). Corrigido em
+`layer0_xenos/include/xenos/renderer/queries.h`. Com `--gow2_renderer_queries=strict` (em `native-extra-args.txt` do
+Gears 1, já que o launcher não passa para ele): cenas de ~3.900 draws/frame caem para ~500–1.600, CPU do renderer de
+19–20 ms para 5–12 ms, 60 FPS cravado no FX-6300.
+
 Descartado: `VK_EXT_external_memory_host` (`tools/hostimport.c`). O RADV recusa importar a memória guest (shm
 `MAP_SHARED`) e, mesmo com memória anônima, cada `mprotect` depois do import custa ~0,1 ms.
 
