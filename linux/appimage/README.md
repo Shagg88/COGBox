@@ -34,11 +34,11 @@ These modules are replaced by stubs in `linux_stubs.cpp`:
 
 ```bash
 MOUNT_ROOT=$HOME/Projetos/cogbox-linux linux/launcher/build.sh             # -> Gears2-Native/cogbox/build-linux/CogBox
-linux/appimage/build.sh 0.7.0-linux.2 <COGBox 0.7.0 release, extracted>   # -> work/AppDir + work/COGBox-linux.squashfs
-linux/appimage/package.sh 0.7.0-linux.2                                   # runtime + squashfs -> the .AppImage
+linux/appimage/build.sh 0.7.1-linux.1 <COGBox 0.7.1 release, extracted>   # -> work/AppDir + work/COGBox-linux.squashfs
+linux/appimage/package.sh 0.7.1-linux.1                                   # runtime + squashfs -> the .AppImage
 ```
 
-`build.sh` takes the upstream COGBox 0.7.0 release files. It leaves out everything Windows-specific: the exes, the DLLs,
+`build.sh` takes the upstream COGBox release files (0.7.1). It leaves out everything Windows-specific: the exes, the DLLs,
 `shared/` and `SHA256SUMS.txt`. Each `port/gowN.exe` is a link to the native binary, because the launcher reads from it
 which options the game has. `package.sh` downloads AppImage's official type2 runtime and puts it in front of the image.
 

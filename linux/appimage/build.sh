@@ -10,7 +10,7 @@ VER=${1:?versão}; UP=${2:?pasta do COGBox 0.7.0 extraído}
 W="$HERE/work"; A="$W/AppDir"; P="$A/usr/share/cogbox"
 rm -rf "$A"; mkdir -p "$P" "$A/usr/lib"
 # arquivos do COGBox oficial (sem nada de Windows: exes, DLLs, shared/, SHA256SUMS)
-for f in assets lang prompts recipes licenses README.txt LEGAL.md PRIVACY.md LICENSE.txt CONTRIBUTING.md stale_known.txt; do
+for f in assets lang prompts licenses README.txt LEGAL.md PRIVACY.md LICENSE.txt CONTRIBUTING.md stale_known.txt; do
   cp -a "$UP/$f" "$P/"
 done
 cp "$REPO/Gears2-Native/cogbox/build-linux/CogBox" "$P/CogBox"
