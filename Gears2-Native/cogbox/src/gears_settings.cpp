@@ -2474,8 +2474,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             a.push_back("--gow2_upscale_character_motion=true");
     }
     // PR #43 / to-do 23: real (strict) occlusion queries, a fixed value per game (no player setting any more): on in
-    // Gears 2, Gears 3 and Judgment on DirectX 12 and not under Wine / Proton; off in Gears 1 (title-screen freeze, 0.3.0)
-    // and for a Gears 2 exe without strict queries. The exe's own default is off.
+    // all four games on DirectX 12 and not under Wine / Proton; off for a Gears 2 exe without strict queries. The exe's own
+    // default is off. Gears 1 was off (title-screen freeze, 0.3.0) until the cause was found: its older XDK marks the end
+    // report pending in Total/ZFail instead of ZPass, so strict never answered it (queries.h SampleCounts::Pending()).
     // 0.6.1: also on Vulkan on Windows - its backend runs the game's queries on the GPU now (they were stubs: strict
     // there meant "everything visible"), measured in Judgment at 2x: 20.1 -> 14.6 ms a frame, the same 78 % of queries
     // hidden as DirectX 12. Only with an exe that has them (told by an option new in 0.6.1), and not under Wine /
@@ -2489,7 +2490,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     const char* wineOccEnv = std::getenv("COGBOX_WINE_OCCLUSION");
     const bool wineOccOff = wineOccEnv && wineOccEnv[0] == '0';
     const bool wineQueries = env.wine && !env.mac && !wineOccOff && cap_exe(env, "gow2_renderer_query_wake_event");
-    const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && (!env.wine || wineQueries) && g != Game::Gears1 &&
+    const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && (!env.wine || wineQueries) &&
                                (g != Game::Gears2 || cap_exe(env, "gow2_renderer_queries"));
     if (realOcclusion) a.push_back("--gow2_renderer_queries=strict");
     // how-audit (Shagg: "the same way as on Windows"): under Wine / Proton the renderer now sleeps on the GPU's completion
