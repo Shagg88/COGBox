@@ -3,6 +3,7 @@
 #include "ue3/tick_log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <string>
@@ -26,15 +27,13 @@ double Median(std::vector<double> v) {
 }  // namespace
 
 void TickLog(const char* option, int32_t every_n) {  // the game thread is the only caller
-#ifdef _WIN32
   if (every_n <= 0) return;
-  static const uint64_t freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return uint64_t(f.QuadPart); }();
+  // COGBox-linux: steady_clock (QueryPerformanceCounter on Windows); this log was Windows-only before.
   static uint64_t last = 0, ticks = 0;
   static std::vector<double> iv;  // tick lengths, ms
-  LARGE_INTEGER now;
-  QueryPerformanceCounter(&now);
-  const uint64_t t = uint64_t(now.QuadPart);
-  if (last) iv.push_back(double(t - last) * 1000.0 / double(freq));
+  const uint64_t t = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch()).count());
+  if (last) iv.push_back(double(t - last) / 1e6);
   last = t;
   ++ticks;
   if (int32_t(iv.size()) < every_n) return;
@@ -66,10 +65,6 @@ void TickLog(const char* option, int32_t every_n) {  // the game thread is the o
   REXLOG_INFO("{}: ticks {}-{}: median {:.2f} ms, p95 {:.2f}, max {:.1f} | slow (> {:.1f} ms): {} (mean {:.1f} ms), {}",
               option, ticks - iv.size(), ticks - 1, med, p95, mx, slow_at, slow.size(), slow_mean, rhythm);
   iv.clear();
-#else
-  (void)option;
-  (void)every_n;
-#endif
 }
 
 }  // namespace ue3
