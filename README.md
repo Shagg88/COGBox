@@ -31,7 +31,7 @@ chmod +x COGBox-linux-*.AppImage && ./COGBox-linux-*.AppImage
 - **Already have COGBox (Proton)?** Put the AppImage in your COGBox folder and open it from there. It uses your games,
   saves and settings, and Proton keeps working with that folder.
 - Otherwise your data goes to `~/.local/share/COGBox-linux` (or `COGBOX_HOME`).
-- It needs glibc 2.41+, an AVX/FMA CPU and Vulkan. See the release notes for the details and what's been tested.
+- It needs glibc 2.41+, an AVX/FMA CPU, Vulkan and libcurl. See the release notes for the details and what's been tested.
 
 ## How it works
 
@@ -69,6 +69,19 @@ and the **game** itself. This fork changes them like this:
   Also translated:
   - socket errors, to the Winsock codes the games expect;
   - socket options and ioctls, to Linux's numbering.
+- **Online play through the COGBox server, natively.** COGBox's online code had only a Windows version. The Linux one
+  now covers:
+  - the server connection (HTTPS and the signaling WebSocket, over libcurl);
+  - the TCP tunnel to other players;
+  - the list of this PC's LAN addresses.
+
+  Several Linux-only socket problems kept a match from starting: `select` never saw the game's sockets, a TCP connect
+  in progress came back as a failure, SIGPIPE killed the host when a player's handshake connection closed, and the
+  replacement for port 1000 changed every time the game reopened the socket. Tested: a Gears 2 match between two Linux
+  PCs, one hosting and one joining through the Social tab.
+
+  The launcher sends requests to the server the way Windows does (joining a listed match failed with
+  "Unsupported Media Type"), and its links and problem reports point to this fork.
 - **Cheaper memory-watch faults on Linux.** The renderer watches guest memory pages, and each access to one is a page
   fault. To recheck a page, the SDK read and parsed the whole `/proc/self/maps` (about 1,700 lines), where Windows
   makes one cheap call. Read faults now go to the watches first, like write faults already did, and the remaining
