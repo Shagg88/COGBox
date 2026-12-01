@@ -18,6 +18,12 @@ Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Ot
 > Open an [issue here](https://github.com/deadlynch/COGBox-linux/issues) instead.
 > You need your own copy of each game and its title update. No game files are in this repository, ever.
 
+## Download
+
+**[Latest release](https://github.com/deadlynch/COGBox-linux/releases/latest)**: a `.tar.zst` add-on that you extract
+into an existing COGBox 0.7.0 folder that already runs through Proton. Read its `INSTALL.md` first: it needs glibc
+2.41+ and a CPU with AVX/FMA. A self-contained AppImage with a native launcher is planned.
+
 ## How it works
 
 COGBox has two parts: the **launcher**, which sets each game up (game files, title update, settings, saves, mods),
