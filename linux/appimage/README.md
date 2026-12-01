@@ -34,8 +34,8 @@ These modules are replaced by stubs in `linux_stubs.cpp`:
 
 ```bash
 MOUNT_ROOT=$HOME/Projetos/cogbox-linux linux/launcher/build.sh             # -> Gears2-Native/cogbox/build-linux/CogBox
-linux/appimage/build.sh 0.7.1-linux.1 <COGBox 0.7.1 release, extracted>   # -> work/AppDir + work/COGBox-linux.squashfs
-linux/appimage/package.sh 0.7.1-linux.1                                   # runtime + squashfs -> the .AppImage
+linux/appimage/build.sh 0.7.1-linux.5 <COGBox 0.7.1 release, extracted>   # -> work/AppDir + work/COGBox-linux.squashfs
+linux/appimage/package.sh 0.7.1-linux.5                                   # runtime + squashfs -> the .AppImage
 ```
 
 `build.sh` takes the upstream COGBox release files (0.7.1). It leaves out everything Windows-specific: the exes, the DLLs,
@@ -52,22 +52,22 @@ launcher from there, since the launcher keeps settings, saves and installed game
 - `COGBOX_HOME=~/Games/COGBox ./COGBox-linux.AppImage` uses an existing COGBox folder. The Windows game exes there are
   never replaced, so Proton keeps working with that folder too.
 
-## Status (2026-12-01)
+## Status (0.7.1-linux.5, 2026-12-01)
 
-Tested on the FX-6300 + RX 580 PC:
+Tested on an FX-6300 + RX 580 PC and a Ryzen laptop with a Radeon 680M:
 
-- the launcher UI in pt-BR, with covers and play time;
-- the first-run screen in a fresh folder;
-- `--play` for Gears 1, 2 and 3, from the binary and from the AppDir: the native game starts and renders, and the
-  launcher sees it end;
-- an existing folder keeps its Windows exes.
+- the launcher UI in pt-BR, with covers and play time, and the first-run screen in a fresh folder;
+- all four games start from the launcher and play: Gears 1, 2, 3 and Judgment;
+- online play through the COGBox server: a Gears 2 match between two Linux PCs (one hosting, one joining from the
+  Social tab), and joining a public match with the DLC;
+- adding DLC from a `.zip` (Gears 2's All Fronts Collection);
+- updating over an existing folder, with the launcher running, keeping saves, settings and edited options;
+- a COGBox folder copied to another PC and another GPU: it keeps its recorded shader pipelines.
 
 Not tested yet:
 
 - adding a game from scratch (ISO / title update) through the UI;
-- the folder dialogs;
-- downloading box art and achievements (HTTP through curl);
-- online play;
+- online play against a Windows player, and System Link between two PCs;
 - mods / Fabricator;
 - the problem report.
 
@@ -76,4 +76,4 @@ Not done yet:
 - **DLSS** on Linux, through NVIDIA's Linux NGX SDK (to be tested by an NVIDIA user);
 - **Reflex** (`VK_NV_low_latency2`);
 - launcher music (FFmpeg XMA);
-- Judgment.
+- hosting System Link for another PC without allowing port 1000 (`net.ipv4.ip_unprivileged_port_start`).
