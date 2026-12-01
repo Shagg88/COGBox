@@ -60,6 +60,14 @@ and the **game** itself. This fork changes them like this:
   the title screen. The cause: Gears 1's older XDK marks a query as pending in a different part of the report than
   the later games do, so the renderer never answered it. With that fixed, heavy scenes drop from about 3,900 draws
   per frame to 500–1,600, and the frame rate stays at 60 FPS where it used to fall to about 45.
+- **Networking that works on Linux.** Gears 2 opens a local network session on UDP port 1000 for every campaign, and
+  Linux refuses ports below 1024 to normal users. The socket was moved to another port, but the session kept sending
+  to 1000, so a new campaign failed with a network error and loaded into a black, empty world. Packets the machine
+  sends to itself now reach the real port.
+
+  Also translated:
+  - socket errors, to the Winsock codes the games expect;
+  - socket options and ioctls, to Linux's numbering.
 - **The launcher is ported to Linux** (AppImage) and starts the native builds. DirectX 12 options and frame
   generation are greyed out for them, and the upstream update check is off.
 
