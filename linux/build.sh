@@ -33,6 +33,9 @@ if [ "$WHAT" = game ] || [ "$WHAT" = all ]; then
     -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
     -DGN_GAME_VERSION=tu6 -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
+  # num clone novo o código gerado ainda não existe no configure: gera primeiro e configura de novo (como o build.ps1)
+  ninja -C build/linux-tu6${BUILD_SUFFIX:-} gow2_codegen
+  cmake build/linux-tu6${BUILD_SUFFIX:-} > /dev/null
   ninja -C build/linux-tu6${BUILD_SUFFIX:-} gow2
   echo "Jogo: $REPO/Gears2-Native/build/linux-tu6${BUILD_SUFFIX:-}/gow2"
 fi
@@ -42,6 +45,8 @@ if [ "$WHAT" = gow1 ]; then
     -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
     -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
+  ninja -C build/linux${BUILD_SUFFIX:-} gow1_codegen
+  cmake build/linux${BUILD_SUFFIX:-} > /dev/null
   ninja -C build/linux${BUILD_SUFFIX:-} gow1
   echo "Jogo: $REPO/Gears1-Native/build/linux${BUILD_SUFFIX:-}/gow1"
 fi
