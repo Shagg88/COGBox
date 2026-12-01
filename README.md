@@ -20,6 +20,11 @@ Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Ot
 
 ## Download
 
+**New: [AppImage pre-release](https://github.com/deadlynch/COGBox-linux/releases/tag/v0.7.0-linux.2)**. The COGBox
+launcher ported to Linux plus native Gears 1, 2 and 3 in one file: no Proton, no Wine. It's experimental, so read its
+notes first.
+
+
 **[Latest release](https://github.com/deadlynch/COGBox-linux/releases/latest)**: a `.tar.zst` add-on that you extract
 into an existing COGBox 0.7.0 folder that already runs through Proton. `install.sh` (in the archive) checks the
 requirements and installs (`--check`, `--uninstall`); `INSTALL.md` has the details. It needs glibc 2.41+ and a CPU with
