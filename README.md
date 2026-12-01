@@ -86,8 +86,9 @@ and the **game** itself. This fork changes them like this:
   fault. To recheck a page, the SDK read and parsed the whole `/proc/self/maps` (about 1,700 lines), where Windows
   makes one cheap call. Read faults now go to the watches first, like write faults already did, and the remaining
   lookups use a small parser that stops at the right line. That cost went from about 5% of the game thread to 0.1%.
-- **The launcher is ported to Linux** (AppImage) and starts the native builds. DirectX 12 options and frame
-  generation are greyed out for them, and the upstream update check is off.
+- **The launcher is ported to Linux** (AppImage) and starts the native builds. It lists only what works natively:
+  the DirectX 12, FSR / DLSS, frame generation and other Windows-only options are left out. It adds games, title
+  updates and DLC from a `.zip` too, and the upstream update check is off.
 
 ## Build and install
 
