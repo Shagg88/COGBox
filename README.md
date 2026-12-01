@@ -8,7 +8,7 @@ your system.
 |---|---|
 | Gears of War | Native Linux, 60 FPS with real occlusion culling |
 | Gears of War 2 | Native Linux, 60 FPS, no new-area texture stutter |
-| Gears of War 3 | Native Linux, about 55 FPS on the test PC (CPU-bound: the game thread on an FX-6300) |
+| Gears of War 3 | Native Linux, about 55 FPS on the test PC (limited by the RX 580 at 1080p) |
 | Judgment | Native Linux (new): about 56 FPS in gameplay on the test PC, limited by the GPU at 1080p with high shadows |
 
 Based on COGBox 0.7.1. Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Other hardware
@@ -86,6 +86,16 @@ and the **game** itself. This fork changes them like this:
   fault. To recheck a page, the SDK read and parsed the whole `/proc/self/maps` (about 1,700 lines), where Windows
   makes one cheap call. Read faults now go to the watches first, like write faults already did, and the remaining
   lookups use a small parser that stops at the right line. That cost went from about 5% of the game thread to 0.1%.
+- **No movement judder in Gears 3.** Moving, sideways above all, the player looked pushed back into place twice a
+  second. Gears 3 lets you pick a path at a fork with the mouse; to know when that screen opens, it looks through
+  tens of thousands of game objects every 15 frames. On Linux each of those reads was a separate kernel call
+  (Windows reads them almost for free), so one frame in 15 took about 30 ms more and the game moved the player a
+  double step in it. The reads now go to the kernel up to 1,024 at a time, as safely as before. Measured on a Radeon
+  680M: 35–37 slow frames in every 600 went down to 0–2.
+- **Less CPU spent waiting in the renderer.** The Linux build had no GPU-completion event, so the renderer checked for
+  finished GPU work every millisecond, and Gears 3's and Judgment's game thread spun while it waited for the GPU. Both now
+  sleep until the GPU signals. Gears 3 on the FX-6300 went from about 295% to 195% CPU at the same FPS; on the Ryzen
+  laptop's APU, which shares its power between the CPU and the GPU, it went from about 27 to about 32 FPS.
 - **The launcher is ported to Linux** (AppImage) and starts the native builds. It lists only what works natively:
   the DirectX 12, FSR / DLSS, frame generation and other Windows-only options are left out. It adds games, title
   updates and DLC from a `.zip` too, and the upstream update check is off.
