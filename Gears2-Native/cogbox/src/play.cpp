@@ -690,7 +690,7 @@ void play_start(App &a, int g, bool prepare)
             return;
         }
     }
-    std::wstring dir = widen(exe.substr(0, exe.find_last_of('\\')));
+    std::wstring dir = widen(exe.substr(0, exe.find_last_of("\\/")));
     STARTUPINFOW si = {};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi = {};
@@ -1033,7 +1033,7 @@ bool make_report(App &a, int g, const std::string &session, const std::string &w
         files.push_back({ "launcher/padlog.txt", join(exe_dir(), "padlog.txt"), true });   // COGBOX_PADLOG=1 (front.cpp), when there
     }
     files.push_back({ "settings.ini", join(exe_dir(), "settings.ini"), true });
-    std::string sys = "Game: " + std::string(d.name) + "\r\nSession: " + session.substr(session.find_last_of('\\') + 1) + "\r\n";
+    std::string sys = "Game: " + std::string(d.name) + "\r\nSession: " + session.substr(session.find_last_of("\\/") + 1) + "\r\n";
     if (!what.empty()) sys += "What happened (the launcher's reading): " + what + "\r\n";
     sys += "COGBox: " COGBOX_VERSION "\r\nPort: " + st.exe() + "\r\n\r\n" + report_system_text(displays_text()) + "\r\n";
     for (const std::string &l : proton::report_lines(a.proton)) sys += l + "\r\n";   // proton049: Proton / Wine version, Steam Deck model

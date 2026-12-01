@@ -150,7 +150,7 @@ bool stale_is_custom_dlss(const std::string &relIn, const std::string &hexIn, co
 std::string stale_custom_dlss_marker(const std::string &relIn)
 {
     const std::string rel = lower_norm(relIn);
-    const size_t s = rel.find_last_of('\\');
+    const size_t s = rel.find_last_of("\\/");
     return s == std::string::npos ? std::string("_old-files\\dlss-backup\\custom-dlss.txt")
                                   : "_old-files\\dlss-backup\\" + rel.substr(0, s) + "\\custom-dlss.txt";
 }
@@ -340,7 +340,7 @@ void stale_cleanup_startup(App &a, const std::string &prevVersion)
         if (hf == INVALID_HANDLE_VALUE) { busy++; log += "in use, left: " + narrow(f) + "\r\n"; continue; }
         CloseHandle(hf);
         const std::string to = join(dest, narrow(f));
-        make_dirs(to.substr(0, to.find_last_of('\\')));
+        make_dirs(to.substr(0, to.find_last_of("\\/")));
         if (MoveFileExW(src.c_str(), widen(to).c_str(), 0)) {
             moved++;
             log += "moved: " + narrow(f) + " -> " + to + "\r\n";
@@ -355,6 +355,6 @@ void stale_cleanup_startup(App &a, const std::string &prevVersion)
                                                   "safe to delete this folder):\r\n" + movedList);
     finish(busy == 0);   // something in use: try those again next start
     if (moved) set_message(a, "Moved " + std::to_string(moved) + " old program file" + (moved == 1 ? "" : "s") + " of an earlier COGBox to _old-files\\" +
-                                  dest.substr(dest.find_last_of('\\') + 1) + ".", false);
+                                  dest.substr(dest.find_last_of("\\/") + 1) + ".", false);
 }
 #endif

@@ -461,13 +461,13 @@ static std::string profile_delete(App &a, int d)
     if (social_delete_busy()) return "wait until the online account delete has finished";
     const std::string aside = join(join(exe_dir(), "_old-files"), "deleted-profile-" + std::to_string(d) + "-" + now_stamp());
     if (dir_exists(aside)) return "try again in a second";
-    auto gname = [](int g) { std::string r = game_root(g); return r.substr(r.find_last_of('\\') + 1); };
+    auto gname = [](int g) { std::string r = game_root(g); return r.substr(r.find_last_of("\\/") + 1); };
     // every move, in order: the profile's own folders out of the way, then each higher profile down one number.
     // A missing source is skipped; an existing target stops everything before anything moves.
     std::vector<std::pair<std::string, std::string>> plan;
     for (int g = 0; g < G_COUNT; g++) {
         const std::string u = game_user_dir_for(g, d);
-        plan.push_back({ u, join(join(aside, gname(g)), u.substr(u.find_last_of('\\') + 1)) });
+        plan.push_back({ u, join(join(aside, gname(g)), u.substr(u.find_last_of("\\/") + 1)) });
     }
     plan.push_back({ profile_dir(exe_dir(), std::to_string(d)), join(aside, "online-identity") });
     for (int k = d + 1; k <= count; k++) {
@@ -481,7 +481,7 @@ static std::string profile_delete(App &a, int d)
     for (auto &m : plan) {
         if (!dir_exists(m.first)) continue;
         if (dir_exists(m.second)) { err = "a folder is in the way: " + m.second; break; }
-        make_dirs(m.second.substr(0, m.second.find_last_of('\\')));
+        make_dirs(m.second.substr(0, m.second.find_last_of("\\/")));
         if (!MoveFileExW(widen(m.first).c_str(), widen(m.second).c_str(), 0)) { err = "couldn't move " + m.first + " (is a file in it open?)"; break; }
         done.push_back(m);
     }
@@ -501,7 +501,7 @@ static std::string profile_delete(App &a, int d)
     std::string linkLeft;
     for (int g = 0; g < G_COUNT; g++) {
         const std::string u = game_user_dir_for(g, d);
-        const std::string l = join(join(join(aside, gname(g)), u.substr(u.find_last_of('\\') + 1)), "0000000000000000");
+        const std::string l = join(join(join(aside, gname(g)), u.substr(u.find_last_of("\\/") + 1)), "0000000000000000");
         if (is_junction(l) && !RemoveDirectoryW(widen(l).c_str())) linkLeft = l;
     }
     const std::string sec = "Profile." + std::to_string(d);

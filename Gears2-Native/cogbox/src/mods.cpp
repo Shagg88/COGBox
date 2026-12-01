@@ -578,7 +578,7 @@ bool mods_unpack_zip_in(const std::string &dataDir, const std::string &zipPath, 
     uint64_t total = 0;
     for (const ZipEntry &e : plan.files) {
         const std::string out = folder + "\\" + e.rel;
-        const size_t cut = out.find_last_of('\\');
+        const size_t cut = out.find_last_of("\\/");
         if (cut > folder.size()) make_dirs(out.substr(0, cut));
         FILE *f = _wfopen(widen(out).c_str(), L"wb");
         if (!f) { err = "Couldn't write " + e.rel + " (is the disk full?)."; return false; }

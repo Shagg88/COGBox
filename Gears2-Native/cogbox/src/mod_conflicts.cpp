@@ -97,7 +97,7 @@ bool mod_conflict_texture_hash(const std::string &rel, uint64_t &hash)
         if (e[0] != '.' || (e[1] | 0x20) != 'd' || (e[2] | 0x20) != 'd' || (e[3] | 0x20) != 's') return false;
     }
     const std::string k = key_of(rel);
-    const size_t cut = k.find_last_of('\\');
+    const size_t cut = k.find_last_of("\\/");
     const std::string leaf = cut == std::string::npos ? k : k.substr(cut + 1);
     if (leaf.size() < 20 || !ends_with(leaf, ".dds") || (leaf[16] != '_' && leaf[16] != '.')) return false;
     uint64_t h = 0;

@@ -65,11 +65,11 @@ void report_share(App &a, int g, const std::string &zip, const std::string &what
         "Game: " + d.name + "\nCOGBox: " COGBOX_VERSION "\nGraphics: " + (gpus.empty() ? "unknown" : gpus) +
         (a.wine ? std::string(a.mac ? "\nmacOS / Wine: " : "\nLinux / Steam Deck: ") + proton::summary(a.proton) : std::string()) +   // proton049
         (what.empty() ? "" : "\nThe launcher's reading: " + what) +
-        "\n\nPlease attach the report zip (" + zip.substr(zip.find_last_of('\\') + 1) + ") before you submit.\n";
+        "\n\nPlease attach the report zip (" + zip.substr(zip.find_last_of("\\/") + 1) + ") before you submit.\n";
     shell_select(zip);
     open_ticket(title, body);
     if (a.wine) set_message(a, "Report saved in COGBox's reports folder: " + shown_path(a, zip) + ". " + tr("A GitHub ticket page opened and the details are on the clipboard - paste them, attach the zip and submit."), false);   // proton049 path + legal2-050 GitHub
-    else set_message(a, "Report saved: " + zip.substr(zip.find_last_of('\\') + 1) + ". " + tr("A GitHub ticket page opened and the details are on the clipboard - paste them, attach the zip and submit."), false);
+    else set_message(a, "Report saved: " + zip.substr(zip.find_last_of("\\/") + 1) + ". " + tr("A GitHub ticket page opened and the details are on the clipboard - paste them, attach the zip and submit."), false);
 }
 
 // Shagg 31 Oct: the About tab's problem report (also after the experimental-settings prompt, main.cpp "reportexp")
@@ -176,9 +176,15 @@ static bool file_has(const std::string &path, const std::string &needle)
 
 static std::string runtime_dll(const std::string &exe)
 {
-    std::string dir = exe.substr(0, exe.find_last_of('\\'));
+    std::string dir = exe.substr(0, exe.find_last_of("\\/"));
     for (const char *n : { "rexruntimerd.dll", "rexruntime.dll" })
         if (file_exists(join(dir, n))) return join(dir, n);
+#ifdef COGBOX_WIN32_SHIM
+    // COGBox-linux: a native game's runtime is <game>\native\lib\librexruntime.so (port\gowN.exe links to native\gowN).
+    // Without it every runtime option (gamertag, online play, System Link...) was taken as missing and left out.
+    const std::string so = join(dir, "..\\native\\lib\\librexruntime.so");
+    if (file_exists(so)) return so;
+#endif
     return "";
 }
 
@@ -372,13 +378,13 @@ void env_refresh(App &a, int g)
         if (exe.empty()) return false;
         auto it = m->find(name);
         if (it != m->end()) return it->second;
-        bool r = file_exists(join(exe.substr(0, exe.find_last_of('\\')), name));
+        bool r = file_exists(join(exe.substr(0, exe.find_last_of("\\/")), name));
         if (!r) { std::string shared = join(exe_dir(), "shared"); r = dir_exists(shared) && file_exists(join(shared, name)); }
         return (*m)[name] = r;
     };
     e.cap.file_product_has = [exe](const std::string &name, const std::string &text) {
         if (exe.empty()) return false;
-        std::string beside = join(exe.substr(0, exe.find_last_of('\\')), name);
+        std::string beside = join(exe.substr(0, exe.find_last_of("\\/")), name);
         if (file_exists(beside) && file_product_has(beside, text)) return true;
         std::string shared = join(join(exe_dir(), "shared"), name);
         return file_exists(shared) && file_product_has(shared, text);
@@ -1859,7 +1865,7 @@ static void mods_tab(App &a, int g)
                     if (!left.empty()) {   // the program files not unpacked: the first 5 names, then how many more
                         msg += " Left out: ";
                         for (size_t i = 0; i < left.size() && i < 5; i++) {
-                            const size_t cut = left[i].find_last_of('\\');
+                            const size_t cut = left[i].find_last_of("\\/");
                             msg += (i ? ", " : "") + (cut == std::string::npos ? left[i] : left[i].substr(cut + 1));
                         }
                         if (left.size() > 5) msg += " and " + std::to_string(left.size() - 5) + " more";

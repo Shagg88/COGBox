@@ -48,7 +48,7 @@ static void dlc_refresh();
 static uint64_t free_space(const std::string &dir)
 {
     std::string d = dir;
-    while (!d.empty() && !dir_exists(d)) { size_t s = d.find_last_of('\\'); if (s == std::string::npos) break; d = d.substr(0, s); }
+    while (!d.empty() && !dir_exists(d)) { size_t s = d.find_last_of("\\/"); if (s == std::string::npos) break; d = d.substr(0, s); }
     ULARGE_INTEGER freeBytes;
     if (!GetDiskFreeSpaceExW(widen(d).c_str(), &freeBytes, nullptr, nullptr)) return ~0ull;
     return freeBytes.QuadPart;
@@ -151,7 +151,7 @@ static void worker(App *ap)
         // written fails here - with the old copy and its header untouched - instead of after the old copy is gone.
         std::wstring hdrTmp;
         if (p.dlc) {
-            make_dirs(p.headerFile.substr(0, p.headerFile.find_last_of('\\')));
+            make_dirs(p.headerFile.substr(0, p.headerFile.find_last_of("\\/")));
             hdrTmp = widen(p.headerFile) + L".new";
             FILE *f = _wfopen(hdrTmp.c_str(), L"wb");
             bool wrote = f && fwrite(p.header.data(), 1, p.header.size(), f) == p.header.size();
