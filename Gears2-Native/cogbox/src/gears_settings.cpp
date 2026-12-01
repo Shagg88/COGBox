@@ -1014,6 +1014,11 @@ bool fg_vk_nvidia_warning(const Settings& s, const Environment& env) {
 
 Availability framegen_choice_available(int index, const Environment& env, bool vulkan) {
     Availability a;
+    if (env.native) {   // COGBox-linux: AMD FidelityFX and NVIDIA Streamline are Windows libraries (and the engine cap
+        a.ok = false;    // would still be halved for frames nobody generates)
+        a.why = "Native Linux build: frame generation isn't available (its AMD / NVIDIA libraries are Windows-only).";
+        return a;
+    }
     // GitHub #397: AMD FSR frame generation on a Ryzen 5 3500U's Vega 8 (2 GB of its own, Windows) - slow, late
     // controls, and the game ended (0xC0000409) inside AMD's library as the frame-generation context was made. Frame
     // generation needs spare GPU time and video memory that such graphics do not have (AMD lists RX 5000 and up), so

@@ -408,6 +408,14 @@ void update_check_start(const std::string &current)
 {
     if (InterlockedExchange(&g_started, 1)) return;
     g_current = current;
+    // COGBox-linux: an update from upstream would replace this launcher (and its native-build support) with the Windows
+    // one, so no check is made; this fork's releases are on GitHub (deadlynch/COGBox-linux).
+    {
+        ulog("COGBox-linux: no update check - this fork's releases are at github.com/deadlynch/COGBox-linux");
+        save_log();
+        InterlockedExchange(&g_done, 1);
+        return;
+    }
     if (update_managed_elsewhere()) {   // no request goes out; update_newer() stays empty
         ulog("RecompLauncher keeps COGBox up to date (RECOMPLAUNCHER=1 or a recompdata folder) - no update check");
         save_log();
