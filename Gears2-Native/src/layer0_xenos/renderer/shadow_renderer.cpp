@@ -433,6 +433,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     const bool vulkan = REXCVAR_GET(gow2_renderer_api) == "vulkan";  // notes/68
     if (!vulkan && REXCVAR_GET(gow2_renderer_api) != "d3d12")
       REXLOG_WARN("gow2_renderer: unknown --gow2_renderer_api '{}' (d3d12 | vulkan); using d3d12", REXCVAR_GET(gow2_renderer_api));
+    WipeShaderCacheIfOld();  // 0.7.1: before anything opens a file in it
     backend_ = vulkan ? gpu::CreateVulkanBackend() : gpu::CreateD3D12Backend();
     if (!backend_) {
       REXLOG_ERROR("gow2_renderer: no {} backend in this build; staying off{}", vulkan ? "Vulkan" : "D3D12",
@@ -12735,6 +12736,49 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
   }
 
+  // 0.7.1 (Shagg 30 Nov: "make sure everyone's current shader cache is completely wiped"; 0.7.0 left pipelines.list and
+  // ucode\ behind and every start replayed thousands of old pipelines): the shader cache folder belongs to ONE version
+  // of the shader translator / pipeline description, written in <cache>\cache-version.txt. Any other (or none) = every
+  // file and folder in it is deleted. Bump kShaderCacheVersion whenever the translated shaders or the recorded pipeline
+  // meaning change; leave it alone otherwise, so a COGBox update keeps the cache (as Canary's storage version).
+  static constexpr const char* kShaderCacheVersion = "COGBox shader cache 1 (0.7.1)";
+  static void WipeShaderCacheIfOld() {
+    const std::filesystem::path dir = rex::to_path(REXCVAR_GET(gow2_shader_cache_dir));  // UTF-8 (#177)
+    if (dir.empty()) return;  // a developer run (out\shader-cache) keeps its own
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) return;  // nothing to wipe; the cache makes it
+    const std::filesystem::path mark = dir / "cache-version.txt";
+    std::string have;
+    { std::ifstream f(mark); std::getline(f, have); }
+    while (!have.empty() && (have.back() == '\r' || have.back() == ' ')) have.pop_back();
+    if (have == kShaderCacheVersion) return;
+    // safety: only a folder that is a COGBox shader cache (its name, or a file only we make) is ever emptied
+    std::string leaf = dir.filename().string();
+    for (char& c : leaf) c = char(std::tolower((unsigned char)c));
+    const bool ours = leaf == "shadercache" || std::filesystem::exists(dir / "pipelines.list", ec) ||
+                      std::filesystem::exists(dir / "ucode", ec) || std::filesystem::exists(dir / "pipelines-d3d12.bin", ec);
+    if (!ours) {
+      REXLOG_WARN("gow2_renderer: shader cache {} is not named shadercache and holds no COGBox cache file - not wiped",
+                  dir.string());
+      return;
+    }
+    std::vector<std::filesystem::path> items;
+    for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+      items.push_back(it->path());
+    uint64_t removed = 0, failed = 0;
+    for (const auto& p : items) {
+      std::error_code e2;
+      const auto n = std::filesystem::remove_all(p, e2);
+      if (e2) { ++failed; REXLOG_WARN("gow2_renderer: shader cache wipe: could not delete {} ({})", p.string(), e2.message()); }
+      else removed += uint64_t(n);
+    }
+    // (review) written even when an item could not be deleted (locked by another program): otherwise every start would
+    // empty the cache again and rebuild every shader for good. The items left are named above.
+    { std::ofstream f(mark, std::ios::trunc); f << kShaderCacheVersion << '\n'; }
+    REXLOG_INFO("gow2_renderer: shader cache {} was version '{}' - wiped for '{}': {} files / folders deleted{}", dir.string(),
+                have.empty() ? "none" : have, kShaderCacheVersion, removed, failed ? " - some could not be deleted (named above)" : "");
+  }
+
   void OpenPipelineList() {
     if (!REXCVAR_GET(gow2_renderer_pipeline_record) && !REXCVAR_GET(gow2_renderer_pipeline_precreate)) return;
     const auto t0 = std::chrono::steady_clock::now();
@@ -12825,6 +12869,17 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                 records.size(), path.string(), queued, known, no_shader, cache_->Dxbc() ? "" : " - HLSL path: still compiling",
                 no_gs, MsSince(t0), pipeline_list_ ? "; recording new ones" : "");
     if (REXCVAR_GET(gow2_renderer_prepare_only)) PrepareAndExit(queued, records.size());
+    // 0.7.1 (Canary PipelineCache::InitializeShaderStorage, blocking): the saved pipelines are made now, on every
+    // worker, before the game goes on - not as a backlog competing with the game while it is played.
+    if (queued && REXCVAR_GET(gow2_renderer_precreate_wait)) {
+      const auto tw = std::chrono::steady_clock::now();
+      REXLOG_INFO("gow2_renderer: recorded pipelines: creating {} before the game goes on (as Canary)", queued);
+      while (backend_->PipelineJobsLeft() && MsSince(tw) < 180000.0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      const gpu::BackendStats& bs = backend_->Stats();
+      REXLOG_INFO("gow2_renderer: recorded pipelines: {} created in {:.2f} s ({} built by the driver, {} loaded from the "
+                  "saved library){}", queued, MsSince(tw) / 1000.0, bs.pipelines_built_async, bs.pipelines_loaded_async,
+                  backend_->PipelineJobsLeft() ? " - 180 s reached, the rest go on in the background" : "");
+    }
   }
   // 0.6.1 (async SPIR-V): the recorded pipelines whose shaders were still being converted at the start. A slice of
   // the list each frame; a record goes to the workers as soon as both its shaders are ready (as start-up backlog).

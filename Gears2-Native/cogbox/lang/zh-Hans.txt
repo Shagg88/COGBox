@@ -258,7 +258,7 @@ A newly loaded sharper texture shows at once instead of fading in over 0.3-2 sec
 Pool = 纹理池
 Texture memory = 纹理内存
 Game's own (smallest) = 游戏自带(最小)
-Standard (196 MB / Gears 3 200 MB) = 标准(196 MB / Gears 3 为 200 MB)
+Standard (196 MB) = 标准(196 MB)
 Large (256 MB) = 大(256 MB)
 Larger (320 MB, not long-tested) = 更大(320 MB,未经长期测试)
 Texture cache (video memory) = 纹理缓存（显存）

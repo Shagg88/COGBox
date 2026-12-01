@@ -433,7 +433,9 @@ void play_start(App &a, int g, bool prepare)
         // compiling pipelines while the game is played, ~200 ms each): when this PC's graphics driver isn't the one the
         // shaders were last prepared with, offer Prepare all shaders first (then the game starts by itself). Not for a
         // Join (the lobby would be gone), not when the game can't prepare, and never again after "Don't ask again".
-        const bool canPrepare = a.env[g].cap.exe_has && a.env[g].cap.exe_has("gow2_renderer_prepare_all") && !a.env[g].recipe_pack.empty();
+        // 0.7.1: no longer asked - the game creates the saved pipelines itself at every start (as Canary / Edge); the
+        // button on the game's page stays for a manual run (prepare_only, the player's own pipelines)
+        const bool canPrepare = false;
         if (canPrepare && joinCode.empty() && !a.coldPrepOk[g] && a.ini.geti("Graphics", "AutoPrepareAsk", 1) != 0) {
             std::string was;
             read_file(join(game_shader_dir(g), "prepared-for.txt"), was, 8192);
@@ -532,8 +534,8 @@ void play_start(App &a, int g, bool prepare)
         if (joinCode.compare(0, pre.size(), pre) == 0) args.push_back("--net_prefer_lobby=" + joinCode.substr(pre.size()));
         else args.push_back("--net_join_lobby=" + joinCode);
     }
-    if (prepare) {   // job 641: build every shipped recipe, then the game saves its pipeline library and exits
-        args.push_back("--gow2_renderer_prepare_all=true");
+    if (prepare) {   // 0.7.1: build the player's own recorded pipelines (pipelines.list), save the library, exit
+        args.push_back("--gow2_renderer_prepare_only=true");
         DeleteFileW(widen(join(game_shader_dir(g), "prepare-progress.txt")).c_str());
     }
     if (a.env[g].cap.exe_has && a.env[g].cap.exe_has("cogbox_menu")) {   // ports with the in-game menu (patch 0163)

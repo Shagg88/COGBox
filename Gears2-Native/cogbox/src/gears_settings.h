@@ -290,6 +290,9 @@ public:
     int last_game = 0;                               // PS1 $s.Game
     Settings view(Game g, const Environment& env) const;     // PS1 Update-ForGame + Load-Per (446-464, 428-441)
     void remember(Game g, const Settings& s);                // leaving a game in the UI (PS1 450-455)
+    // 0.7.1 (final review): one saved value where this game reads it (its own set, else the shared one) - no other key,
+    // no last_game; for upgrade fixes that must not rewrite a whole page
+    void set_saved(Game g, const std::string& id, double v);
     void commit(Game g, const Settings& s, const Environment& env);   // Play / save (PS1 759-774)
     bool load_ini(const std::string& text);          // unknown keys ignored, missing keys = defaults
     std::string save_ini() const;

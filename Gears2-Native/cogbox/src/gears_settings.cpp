@@ -404,9 +404,11 @@ std::vector<Option> make_options(Game g) {
         add(std::move(o), "dofscale");
     }
     add(choice("Pool", "Texture memory", Tab::Graphics, PG,
-               { "Game's own (smallest)", "Standard (196 MB / Gears 3 200 MB)", "Large (256 MB)" }, 1,
-               "The texture streaming pool. Bigger = fewer blurry textures waiting to sharpen. The larger sizes leave less memory "
-               "for the rest of the game.", 360), "pool", "", true);
+               { "Game's own (smallest)", "Standard (196 MB)", "Large (256 MB)" }, 2,   // 0.7.1 (Shagg 30 Nov 10:26): Large the default
+               "The texture streaming pool. Bigger = fewer blurry textures waiting to sharpen and less stutter while textures "
+               "load (Gears 2 especially). Large is the default. The larger sizes leave less memory for the rest of the game. "
+               "Gears 2: Standard and Large can crash while the Riftworm chapter loads (GitHub #507) - switch to Game's own for "
+               "that chapter.", 360), "pool", "", true);
     // 0.6.4 (GitHub #341): the renderer's host texture cache (--gow2_renderer_texture_cache_mb, 512 MB by default) - the
     // video memory the PC keeps textures in, not the game's own pool. A 4x texture pack fills 512 MB quickly; evicted pack
     // textures are read from disk again when the game draws them, which stutters.
@@ -1582,9 +1584,8 @@ Availability choice_available(const Option& o, Game g, int index) {
     if (o.id == "AAMode" && index == 5 && g != Game::Gears2 && g != Game::Gears3) { a.ok = false; a.why = "Gears 2 and Gears 3 for now."; }   // notes/80 s.7
     if (o.id == "Players" && index + 1 > max_local_players(g)) { a.ok = false; a.why = "The game allows two local players only."; }   // GitHub #443
     if (o.id == "DoF" && index == 2 && g != Game::Gears3 && g != Game::Judgment) { a.ok = false; a.why = "Gears 3 and Judgment only."; }   // TODO 24 Nov item 4
-    // GitHub #507 (0.7.0, Shagg 29 Nov): in Gears 2 any pool above the game's own 140 MB can run the game out of memory in
-    // large levels (Riftworm: Standard 196 and Large 256 crashed, Game's own loaded) - Gears 2 keeps its own size
-    if (o.id == "Pool" && index > 0 && g == Game::Gears2) { a.ok = false; a.why = "Not in Gears 2 - a larger pool can run it out of memory in large levels (GitHub #507)."; }
+    // 0.7.1 (Shagg 30 Nov 09:39 / 10:26): Gears 2 offers all three again, Large (256 MB) the default in every game - the
+    // 140 MB pool stutters (#519 / #522); a player hitting the Riftworm load crash (#507) can pick Game's own
     return a;
 }
 
@@ -1712,7 +1713,7 @@ void apply_preset(Settings& s, int p) {
     struct P { int res, aa; bool aniso, tri, mip; int pool, draw; bool blur, dof, flare; int shake, fov; };
     static const P v[3] = {        // PS1 579-581
         { 0, 0, false, false, false, 0, 0, true, true, true, 0, 100 },
-        { 1, 1, true, true, true, 1, 1, true, true, true, 0, 100 },
+        { 1, 1, true, true, true, 2, 1, true, true, true, 0, 100 },   // 0.7.1: High = Large texture memory (the default)
         { 1, 1, true, true, true, 2, 2, true, true, true, 0, 100 },   // 0.6.6: 2x (was Match my monitor)
     };
     const P& x = v[p];
@@ -1728,7 +1729,6 @@ void set_value(Game g, Settings& s, const std::string& id, double value) {
     const Option* o = find_option(g, id);
     if (o) value = clamp_value(*o, value, nullptr);
     if (id == "Preset") { s.set("Preset", value); apply_preset(s, static_cast<int>(value));
-        if (g == Game::Gears2 && s.i("Pool") > 0) s.set("Pool", 0);   // GitHub #507
         return; }   // PS1 592
     double old = s.f(id);
     s.set(id, value);
@@ -1897,7 +1897,6 @@ Settings Store::view(Game g, const Environment& env) const {
         s.set("DofScale", 0);
     }
     if (s.i("DoF") == 2 && !choice_available(*find_option(g, "DoF"), g, 2).ok) s.set("DoF", 1);
-    if (g == Game::Gears2 && s.i("Pool") > 0) s.set("Pool", 0);   // GitHub #507: Gears 2 keeps its own pool
     if ((g == Game::Gears1 || g == Game::Judgment) && !own_show_fps(env) && s.i("FpsMode") == 3) s.set("FpsMode", 0); // PS1 475
     if (g == Game::Gears1 && !gears1_lang(s.i("Lang"))) s.set("Lang", 0);   // a language Gears 1 has no text for
     return s;
@@ -1909,6 +1908,12 @@ void Store::remember(Game g, const Settings& s) {   // PS1 450-455
     if (g != Game::Judgment && g != Game::Gears1) own[gi]["Version"] = s.f("Version");
     for (const Option& o : options(g)) if (o.scope == Scope::GameOwn && o.id != "Version") own[gi][o.id] = s.f(o.id);   // GitHub #222: AimTurn, HideNotes, UnlockInsane (now OriginalUnlocks), HordeBots were never kept
     for (const Option& o : options(g)) if (o.scope == Scope::PerGame) per[gi][o.id] = s.f(o.id);   // PS1 419-427
+}
+
+void Store::set_saved(Game g, const std::string& id, double v) {
+    const int gi = static_cast<int>(g);
+    if (per[gi].count(id)) per[gi][id] = v;
+    else top[id] = v;
 }
 
 void Store::commit(Game g, const Settings& s, const Environment& env) {   // PS1 759-774
@@ -2533,12 +2538,12 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     if (on("Aniso")) a.push_back(gi == 0 ? "--gow2_patch_aniso16=true" : gi == 1 ? "--gow3_patch_aniso16=true" : isG1 ? "--gow1_aniso16=true" : "--gowj_aniso16=true");
     // (0.6.6: no "Skip Coalesced*.bin check" box - --gow2_patch_skip_coalesced_check is on by default in the game, so
     // the box changed nothing whether ticked or not; edited Coalesced files load in Gears 2 either way.)
-    // PS1 860-864: texture pool (-1 = the port's own default; Judgment then 200)
+    // PS1 860-864: texture pool
     if (avail("Pool")) {
         int mb = k_poolMb[std::max(0, std::min(2, s.i("Pool")))];   // a saved 320 MB (3) is sent as 256 now
-        if (g == Game::Gears2) mb = 0;   // GitHub #507: Gears 2 always plays with its own 140 MB pool (0 = the game's own; -1 would be the port default 196)
-        if (mb < 0 && isGJ) mb = 200;
-        if (mb < 0 && isG1) mb = 196;   // as Gears 2 (the same 140 MB pool on the disc)
+        // 0.7.1 (Shagg 30 Nov 09:42): Standard is 196 MB in all four games (Gears 3 / Judgment were 200), always sent;
+        // Gears 2 sends the player's choice again (0 = the game's own 140 MB)
+        if (mb < 0) mb = 196;
         if (mb >= 0) {
             static const char* const sw[kGameCount] = { "--gow2_patch_texture_pool_mb=", "--gow3_texture_pool_mb=", "--gowj_texture_pool_mb=",
                                                         "--gow1_texture_pool_mb=" };
@@ -3165,18 +3170,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                                "keybind_rstick_up=None", "keybind_rstick_down=None", "keybind_rstick_left=None", "keybind_rstick_right=None" })
             a.push_back(std::string("--") + m);
     }
-    // Job 630 (Shagg 19:05): the shipped chapter recipes, built during the opening videos - every package of the game's
-    // folders is read at start-up for their shaders (the player's own files; only the recipes' shaders are built).
-    if (!env.recipe_pack.empty() && cap_exe(env, "ue3_shader_prebuild_at_start")) {
-        a.push_back("--ue3_shader_prebuild=true");
-        a.push_back("--gow2_renderer_recipe_pack=" + q(env.recipe_pack));
-        std::string dirs = env.game_data_root;
-        if (!env.update_data_root.empty()) dirs += ";" + env.update_data_root;
-        a.push_back("--ue3_shader_prebuild_at_start=" + q(dirs));
-        // r070 cold start (Shagg 11:53): the saved chapter's and chapter 1's packages are read and built first
-        if (!env.likely_maps.empty() && cap_exe(env, "ue3_shader_prebuild_first"))
-            a.push_back("--ue3_shader_prebuild_first=" + q(env.likely_maps));
-    }
+    // 0.7.1 (Shagg 30 Nov 08:50 / 09:32): no recipe packs, no start-up package reading, no done-list - removed like
+    // everything else stacked on top of what Canary / Edge do (play tests: the same or smoother play, Gears 3 +21% fps).
     // 0.2.0: mods - the enabled ones in load order (layer 2's --ue3_mods folder overlay)
     if (!env.mods.empty()) {
         std::string j;

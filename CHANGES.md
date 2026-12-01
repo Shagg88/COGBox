@@ -1,5 +1,52 @@
 # COGBox changes
 
+## 0.7.1
+
+Hotfix for the stutter reports after 0.7.0 (#519, #522): the texture pool, a full shader cache reset, and the shader
+pipeline cut back to what Xenia Canary / Edge do.
+
+- **Texture memory: Large (256 MB) is the default in all four games, and Gears 2 can choose again** (#519, #522;
+  Standard is now 196 MB in all four - Gears 3 / Judgment's was 200 MB). 0.7.0 locked Gears 2 to the
+  game's own 140 MB pool for #507 and saved that; with it the game kept streaming and stuttered (Shagg's play test,
+  Gears 2, 1440p: 140 MB 6.17 ms / 162 fps, p99 16.0 ms, worst 148 ms; 256 MB 5.19 ms / 193 fps, p99 7.5 ms, worst
+  24 ms). On the update, a saved Standard (every game) and
+  Gears 2's locked "Game's own" from 0.7.0 become Large once. Shagg's
+  play tests, all extras off, 256 MB: Gears 2 5.43 ms / 184 fps, p99 8.2 ms, worst 25 ms, no frame over 50 ms. #507 (a crash while the Riftworm chapter
+  loads with a larger pool) is still open: pick "Game's own" there.
+- **Every shader cache wiped once** (all four games): the game keeps `cache-version.txt` in its shader cache and empties
+  the folder when it names another version (0.7.0 reset only part of it - `pipelines.list` and `ucode\` stayed, and every
+  start replayed thousands of old pipelines on 12 workers while the game was played). The version only changes when the
+  translated shaders or the recorded pipelines change, so later updates keep the cache (as Canary's storage version).
+- **Recipe packs and start-up package reading removed**: the launcher ships no `recipes\` folder and no longer sends
+  `--gow2_renderer_recipe_pack`, `--ue3_shader_prebuild`, `--ue3_shader_prebuild_at_start` or `--ue3_shader_prebuild_first`
+  (so no done-list either). Shagg's play tests with empty caches, gameplay only: Gears 3 8.95 -> 7.36 ms (112 -> 136
+  fps), p99 13.5 -> 10.7 ms; Judgment 7.20 -> 6.99 ms; Gears 2 the same. The 3 GB reading was still running after the
+  player had control. The packer no longer looks for packs (`recipe-packs.sha256` removed).
+- **Saved pipelines created before the game goes on** (as Canary's blocking `InitializeShaderStorage`): the pipelines of
+  `pipelines.list` are built or loaded on every worker at start-up, at most 180 s, instead of as a low-priority backlog
+  while the game is played (`--gow2_renderer_precreate_wait`, on; backlog priority and play-worker limit now 0).
+- **Other additions on top of Canary / Edge switched off** (all four games; the switches stay for tests): our own D3D12
+  pipeline library file and Vulkan pipeline cache file (`--gow2_renderer_pipeline_library`; the graphics driver's own
+  cache keeps built pipelines, as with Canary / Edge), guessed pipelines for shaders the game creates while loading (`--gow2_renderer_shader_precreate`,
+  `..._guess_play`), compiling shaders ahead of their draw (`--gow2_renderer_shader_prefetch`) and the look-ahead of
+  queued draws (`--gow2_renderer_shader_lookahead`) and the queue jump for waited-for pipelines
+  (`--gow2_renderer_pipeline_wait_urgent`). Shagg's play tests, empty caches, 256 MB, gameplay only, all extras off vs
+  0.7.0 as shipped: Gears 2 184 vs 162 fps (p99 8.2 vs 16.0 ms), Gears 3 121-130 vs 112 fps, Judgment 148 vs 139 fps
+  (worst frame 143 vs 544 ms). Kept, because Canary / Edge do the same: background translation and pipeline building
+  with draws skipped until ready, recorded shaders / pipelines created at start-up, Edge's bounded stand-in wait and
+  translation publish order; and our translated-shader store (`dxbc-store.bin`, Shagg's choice: no re-translation of
+  every shader at each start).
+- **Prepare all shaders** builds the player's own recorded pipelines (`--gow2_renderer_prepare_only`) instead of the
+  recipe packs; it is offered once the game has saved some. Play no longer asks to prepare first.
+- README: the `_old-files` folder (what updates move aside, never delete) can be cleared after an update - all but
+  `dlss-backup\` (Restore COGBox's DLSS) and `shipped\` (the past file lists); `deleted-profile-*` only if unwanted.
+- Presets: High now uses Large texture memory. The one-time move to Large changes only that setting (a High preset stays
+  High, nothing else of the page is saved again; final review).
+- `stale_known.txt` lines with a byte-order mark or leading spaces are read (0.7.0 sweep).
+- 0.7.0 notes: #471 (Hungarian translation, hevesij) is part of 0.7.0.
+- Thanks: Mr. Jericho (Discord; PC and Steam Deck tests of 0.6.9 / 0.7.0 / the hotfix, #522), Dron-Pro (#519),
+  valeriyjurievich-ctrl (#519), hevesij (#519), and everyone on Discord who reported the stutter.
+
 ## 0.7.0
 
 No more white textures, new shader recipes for every game, true DLSS / FSR upscaling at every output, an 800p mode for

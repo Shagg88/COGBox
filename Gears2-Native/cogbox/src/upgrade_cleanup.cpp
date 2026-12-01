@@ -198,6 +198,29 @@ void upgrade_cleanup_startup(App &a, const std::string &prevVersionIn)
         }
     }
 
+    // 1b. 0.7.1 (Shagg 30 Nov 10:26-10:28): Texture memory Large (256 MB) is the default and was the smoothest in every
+    // game. Once, on the update to 0.7.1: Standard (196 / 200 MB) becomes Large in every game, and Gears 2's "Game's own"
+    // that 0.7.0 locked and saved (#519 / #522) too. Its own key, so a re-run of this check never undoes a later choice
+    // (e.g. Game's own for the Riftworm crash, #507).
+    if (a.ini.get("Cleanup", "Pool071").empty()) {
+        bool changedAny = false;
+        for (int g = 0; g < G_COUNT; g++) {
+            const int was = a.cur[g].i("Pool");
+            const bool lockedG2 = g == G_GEARS2 && was == 0 && prev.compare(0, 5, "0.7.0") == 0;
+            if (was != 1 && !lockedG2) continue;
+            // (final review) only this one value: set_value would turn a High preset into Custom, and commit would save the
+            // game's whole page into the shared values and change the game the launcher opens on
+            a.cur[g].set("Pool", 2);
+            a.store.set_saved((gs::Game)g, "Pool", 2);
+            changedAny = true;
+            log += std::string("settings.ini: ") + game_def(g).shortName + " Texture memory " + (was == 1 ? "Standard" : "Game's own") +
+                   " -> Large (256 MB)\r\n";
+        }
+        const bool saved = !changedAny || write_file(join(root, "settings.ini"), a.store.save_ini());
+        if (saved) a.ini.set("Cleanup", "Pool071", "1");
+        else { log += "settings.ini: Texture memory couldn't be saved - tried again next start\r\n"; allDone = false; }
+    }
+
     // 2. shader caches tied to the old shader compiler / D3D12 runtime
     {
         std::string sums;

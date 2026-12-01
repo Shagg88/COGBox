@@ -49,6 +49,7 @@ REXCVAR_DECLARE(bool, gow2_renderer_pipeline_record);
 REXCVAR_DECLARE(bool, gow2_renderer_pipeline_precreate);
 REXCVAR_DECLARE(bool, gow2_renderer_prepare_all);
 REXCVAR_DECLARE(bool, gow2_renderer_prepare_only);
+REXCVAR_DECLARE(bool, gow2_renderer_precreate_wait);
 REXCVAR_DECLARE(bool, gow2_renderer_load_hold);
 REXCVAR_DECLARE(int32_t, gow2_renderer_load_hold_max_ms);
 REXCVAR_DECLARE(int32_t, gow2_renderer_load_hold_draws);

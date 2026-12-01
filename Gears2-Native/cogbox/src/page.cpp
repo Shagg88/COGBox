@@ -241,20 +241,9 @@ void env_refresh(App &a, int g)
         for (size_t i = 0; i < e.lang_missing.size(); i++) e.lang_missing[i] = !lang_on_copy(e.game_data_root, g, (int)i);
         for (size_t i = 0; i < e.voice_missing.size(); i++) e.voice_missing[i] = !voice_on_copy(e.game_data_root, g, (int)i);
     }
-    {   // job 630: the shipped chapter recipes for this game (built from the player's own files at start-up)
-        std::string exe = game_def(g).exeName;
-        const std::string rcp = join(exe_dir(), "recipes\\recipes-" + exe.substr(0, exe.size() - 4) + ".rcp");
-        e.recipe_pack = file_exists(rcp) ? rcp : "";
-        // r070 cold start (Shagg 11:53): the map of the newest checkpoint, then chapter 1's - their shaders go first
-        static const char *const k_tid2[G_COUNT] = { "4D53082D", "4D5308AB", "4D530A26", "4D5307D5" };   // G2, G3, J, G1
-        e.likely_maps.clear();
-        if (!e.recipe_pack.empty()) {
-            const std::string saved = newest_checkpoint_map(e.user_data_root, k_tid2[g]);
-            const std::string first = first_chapter_map(g);
-            // (review) no save: ";<chapter 1>" so chapter 1 stays second (tier 2; layer 2 keeps the empty place)
-            e.likely_maps = saved == first ? first : saved + ";" + first;
-        }
-    }
+    // 0.7.1: no recipe packs (removed with the rest of what was stacked on top of Canary / Edge)
+    e.recipe_pack.clear();
+    e.likely_maps.clear();
     e.prompt_dir = dir_exists(join(exe_dir(), "prompts\\keyboard")) ? join(exe_dir(), "prompts\\keyboard") : "";   // job 629
     e.update_ready = !st.updateDir.empty() && (game_def(g).updateNeeded ? !st.portExeTu.empty() : true);
     e.g2_disc_ini_edits = g == G_GEARS2 && !st.portExeDisc.empty() && file_has(st.portExeDisc, "~=");
@@ -640,9 +629,11 @@ static std::string key_shown(const std::string &v)   // "MMB,Z" -> "Middle mouse
     return out;
 }
 
-// Job 641 (Shagg 29 Oct: "pre-compile every single Shader before they jump into gameplay even if it costs users 8 to
-// 12 minutes"): the game builds every shipped chapter recipe (--gow2_renderer_prepare_all), saves its pipeline library
-// and exits; its <shadercache>\prepare-progress.txt ("<done> <total> <state> <seconds>") drives the bar here.
+// 0.7.1 (Shagg 30 Nov 09:33): Prepare all shaders builds the pipelines THIS player's own play has recorded
+// (<shadercache>\pipelines.list) - --gow2_renderer_prepare_only (patch 0061): build them all on every worker, save the
+// pipeline library, exit. No recipe packs. Its <shadercache>\prepare-progress.txt ("<done> <total> <state> <seconds>")
+// drives the bar here. The game also creates these at every start, so this is for after a graphics driver update or for
+// waiting in the launcher instead of at the game's start.
 
 // 0.4.9: Custom DLSS file (dlss_custom.h) - advanced, at the player's own risk; COGBox only checks and copies the file
 static void dlss_file_section(App &a, int g)
@@ -697,12 +688,19 @@ void dlss_custom_answer(App &a, int g, const std::string &path)
 
 static void prepare_section(App &a, int g)
 {
-    const bool supported = a.env[g].cap.exe_has && a.env[g].cap.exe_has("gow2_renderer_prepare_all") && !a.env[g].recipe_pack.empty();
+    const bool exeCan = a.env[g].cap.exe_has && a.env[g].cap.exe_has("gow2_renderer_prepare_only");
+    // (review) only a cache of this shader-cache version counts: right after the update the old pipelines.list is still
+    // there until the game's first start wipes it
+    std::string cv;
+    read_file(join(game_shader_dir(g), "cache-version.txt"), cv, 256);
+    while (!cv.empty() && (cv.back() == '\n' || cv.back() == '\r' || cv.back() == ' ')) cv.pop_back();
+    const bool played = cv == "COGBox shader cache 1 (0.7.1)" && file_exists(join(game_shader_dir(g), "pipelines.list"));
+    const bool supported = exeCan && played;
     ui_section("PREPARE ALL SHADERS");
-    static const char *k_prepTip = "Builds the shaders of every chapter before you play, so chapters start without stutter while they are "
-             "built. Takes a few minutes depending on your PC (about 1.5 minutes on a fast one), once - again only after a "
-             "graphics driver update or a new COGBox release. "
-             "The game window opens and shows its intro while it works, then closes by itself.";
+    static const char *k_prepTip = "Builds every shader your own play of this game has saved so far, once, so the graphics "
+             "driver keeps them. The game also does this by itself each time it starts, so you only need it after a graphics "
+             "driver update, or if you would rather wait here than at the game's start. "
+             "The game window opens while it works, then closes by itself.";
     const bool mine = a.run.proc && a.run.prepare && a.run.game == g;
     if (mine) {
         std::string prog;
@@ -729,7 +727,8 @@ static void prepare_section(App &a, int g)
             play_start(a, g, true);
         }
         if (!ok) ImGui::EndDisabled();
-        ui_tip(supported ? k_prepTip : "Needs this game's next build and its recipe pack (recipes folder).");
+        ui_tip(supported ? k_prepTip : !exeCan ? "Needs this game's next build."
+                                               : "Nothing to prepare yet - play this game first; its shaders are saved as you play.");
     }
 }
 
@@ -1723,8 +1722,8 @@ static AutoPlan auto_plan(App &a, int g)
     // Frame rate limit (FrameCap indices): 0 = 30, 2 = 45, 3 = 60, 5 = 120. Job 638: the Steam Deck gets 45.
     int fps = p.tier == 2 ? (hz >= 115 ? 5 : 3) : p.tier == 1 ? (hz >= 115 ? 5 : 3) : (deck ? 2 : 3);
     if (p.tier == 1 && res == 1 && sh > 1080) fps = 3;   // mid cards at 1440p: 60
-    int pool = p.vramMB >= 8000 ? 2 : 1;                   // Large (256 MB) / Standard
-    if (g == static_cast<int>(gs::Game::Gears2)) pool = 0;  // GitHub #507: Gears 2 keeps its own 140 MB pool
+    int pool = 2;                                          // 0.7.1: Large (256 MB) - the default, smoothest in every game
+    // 0.7.1: Gears 2 too (0.7.0 kept it at its own 140 MB for #507 - that stuttered, #519 / #522)
     // to-do list 25 Nov: the frame-rate limit is the player's own setting, as with the presets - suggested, not applied
     p.set = { { "AAMode", 1 }, { "Resolution", res }, { "Vsync", 1 }, { "Pool", pool },
               { "Aniso", p.tier >= 1 ? 1 : 0 }, { "Trilinear", 1 }, { "FrameGen", 0 }, { "Preset", 3 } };

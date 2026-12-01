@@ -26,7 +26,8 @@ REXCVAR_DEFINE_STRING(gow2_renderer, "off", "Gears2",
                       "draws nothing - needs SDK patch 19)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_debug, false, "Gears2",
                     "Forward D3D12 debug-layer messages of our device to the log (needs the SDK's --d3d12_debug)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_library, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_library, false, "Gears2",  // 0.7.1 (Shagg 30 Nov 09:47): off - not in Canary / Edge
+                   
                     "notes/64: saved pipelines - a D3D12 pipeline library (<shader cache dir>\\pipelines-d3d12.bin); "
                     "pipelines seen in an earlier run load in ~1 ms instead of compiling, so their draws are not "
                     "skipped as pending. Default on since job 255 (job 253: ch10 capped run 2 skipped 18 pending draws, "
@@ -48,13 +49,14 @@ REXCVAR_DEFINE_INT32(gow2_renderer_pipeline_thread_priority, 0, "Gears2",  // jo
                      "its renderer and the audio keep their CPU time during a burst of first-visit builds - Shagg's "
                      "Gears 2 audio crackled while 12 normal-priority workers filled 16 logical processors), 0 = normal, "
                      "-2 = lowest");
-REXCVAR_DEFINE_INT32(gow2_renderer_backlog_priority, -3, "Gears2",
+REXCVAR_DEFINE_INT32(gow2_renderer_backlog_priority, 0, "Gears2",  // 0.7.1: 0 (was -3) - the saved pipelines are created before play now, at normal priority as Canary
                      "0.6.3 (4-core laptop stuttering while the start-up backlog built): Windows priority of a pipeline "
                      "worker while it builds a start-up backlog pipeline (recorded pipelines, the recipe pack; a pipeline "
                      "a draw asks for is moved to the live queue first and keeps the workers' own priority): -3 = auto "
                      "(below normal; 0.6.5 - was only on 8 logical processors or fewer), -2 = lowest, -1 = below "
                      "normal, 0 = the workers' own (gow2_renderer_pipeline_thread_priority). D3D12");
-REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_wait_urgent, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_wait_urgent, false, "Gears2",  // 0.7.1 (Shagg 30 Nov 09:49): off - not in Canary / Edge
+                   
                     "0.7.0 (shaders stuck behind others): a pipeline the renderer waits for (full-screen pass, depth-only, "
                     "stand-in or memexport draw) goes to the front of the pipeline workers' queue, so the next free worker "
                     "builds it. false = as 0.6.9: it stayed at the back of the queue while the bounded wait ran out. "
@@ -96,7 +98,7 @@ REXCVAR_DEFINE_INT32(gow2_renderer_recipe_play_workers, 0, "Gears2",
                      "A pipeline a draw is waiting for is never held back; in menus, loading and pause all workers take "
                      "them. 0 = no limit (0.7.0, the default: b2398p2, Gears 3 from a cold cache, 2 = up to 591 draws skipped and 12.9 ms "
                      "frames while the pack drained for longer; neither option was reliably better than 0.7.0)");
-REXCVAR_DEFINE_INT32(gow2_renderer_backlog_play_workers, -1, "Gears2",
+REXCVAR_DEFINE_INT32(gow2_renderer_backlog_play_workers, 0, "Gears2",  // 0.7.1: 0 (was -1, half) - the backlog is made before play now; what is left (180 s cap, Vulkan shaders still converting) uses every worker, as Canary
                      "0.6.3: the most pipeline workers on start-up backlog pipelines at once while the game is being "
                      "played (frames of 64+ draws); loading screens, menus and videos keep every worker, and pipelines a "
                      "draw asks for are never limited. -1 = auto (half the workers; 0.6.5 - "
@@ -207,6 +209,11 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_precreate, true, "Gears2",
                     "pipelines.list whose shaders the warm-up has ready is queued to the pipeline workers, behind any "
                     "pipeline a draw is waiting for - built (or loaded from the saved library) during the start-up and "
                     "loading screens instead of when first drawn");
+REXCVAR_DEFINE_BOOL(gow2_renderer_precreate_wait, true, "Gears2",
+                    "0.7.1 (Canary: stored pipelines are created at title start and the title waits for them): the "
+                    "pipelines.list pipelines queued at start-up are all built (or loaded from the saved library) on "
+                    "every worker before the game goes on, at most 180 s, instead of as a backlog while the game is "
+                    "played. false = as 0.7.0 (backlog during play)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_prepare_all, false, "Gears2",
                     "Job 641 (the launcher's \"Prepare all shaders\"): with --gow2_renderer_recipe_pack and "
                     "--ue3_shader_prebuild_at_start, every chapter list of the pack starts at once and is built at full "
@@ -253,7 +260,8 @@ REXCVAR_DEFINE_INT32(gow2_renderer_chapter_hold_max_ms, 120000, "Gears2",
 REXCVAR_DEFINE_INT32(gow2_renderer_play_hold_draws, 0, "Gears2",
                     "Patch 0132: 0 by default (no mid-play holds). Patch 0064: outside the load window (mid-play), a frame is held when at least this many draws "
                     "wait for their pipeline; 0 = never hold mid-play (0063's rule)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_shader_precreate, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_shader_precreate, false, "Gears2",  // 0.7.1 (Shagg 30 Nov 09:47): off - not in Canary / Edge
+                   
                     "Patch 0066 (Shagg: build behind the loading screen): shaders the game creates while loading (a "
                     "hook in each game's own shader-creation code) are translated at once and built by the driver in "
                     "a guessed pipeline in the background, before their first draw. Job 362c [V]: the driver keeps "
@@ -309,7 +317,8 @@ REXCVAR_DEFINE_INT32(gow2_renderer_shader_precreate_threads, -1, "Gears2",
                      "for the game; normal priority on loading screens / menus, lowest in play), 0 = off "
                      "(as before), N = N. Needs --gow2_renderer_dxbc_store (default on); else the render thread "
                      "translates as before");
-REXCVAR_DEFINE_BOOL(gow2_renderer_shader_precreate_guess_play, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_shader_precreate_guess_play, false, "Gears2",  // 0.7.1 (Shagg 30 Nov 09:47): off - not in Canary / Edge
+                   
                     "23 Nov (D3D12 level-start hitches): patch 0066's guessed pipelines (one full pipeline per created "
                     "shader, a whole driver compile each on D3D12) are queued also while the game is played. false = "
                     "only on loading screens and menus (frames under 64 draws); the ones made during play wait for the "
@@ -614,14 +623,16 @@ REXCVAR_DEFINE_STRING(gow2_renderer_shader_backend, "dxbc", "Gears2",  // job 52
                       "Overhaul option B: hlsl = guest shaders go HLSL -> DXC as before (120-230 ms each, compile threads, "
                       "shader cache); dxbc = translated straight to DXBC, ready in under a millisecond (D3D12 only; no "
                       "compile threads or shader cache needed). A shader the DXBC translator cannot do takes the HLSL path");
-REXCVAR_DEFINE_BOOL(gow2_renderer_shader_prefetch, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_shader_prefetch, false, "Gears2",  // 0.7.1 (Shagg 30 Nov 09:47): off - not in Canary / Edge
+                   
                     "Patch 0053: start compiling a shader as soon as our PM4 processor meets it for the first time "
                     "(it parses ahead of the renderer), not when its first draw is reached. false = as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_defer_cosmetic, true, "Gears2",
                     "Patch 0052: a blended draw that writes no depth and is not a full-screen pass (decals, particles, "
                     "glows) is left out while its shader compiles instead of stopping the frame; everything else waits "
                     "(--gow2_renderer_shader_wait_ms). false = every draw waits");
-REXCVAR_DEFINE_BOOL(gow2_renderer_shader_lookahead, true, "Gears2",
+REXCVAR_DEFINE_BOOL(gow2_renderer_shader_lookahead, false, "Gears2",  // 0.7.1 (Shagg 30 Nov 09:47): off - not in Canary / Edge
+                   
                     "Patch 0051: when a draw has to wait for a shader still compiling, first look up the shaders of the "
                     "draws already queued behind it, so new ones compile on all compile threads at once instead of one "
                     "after another on the draw thread. false = as before");

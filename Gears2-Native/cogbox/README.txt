@@ -2,7 +2,7 @@ COGBox - Gears of War native PC ports
 =====================================
 
 COGBox starts the native PC ports of Gears of War, Gears of War 2, Gears of War 3 and Gears of War:
-Judgment. This README is for COGBox 0.7.0.
+Judgment. This README is for COGBox 0.7.1.
 These are fan-made ports, rebuilt from the Xbox 360 games' own code by static recompilation. This
 is an unofficial fan project. COGBox isn't affiliated with Microsoft, Epic Games or The
 Coalition.
@@ -44,7 +44,7 @@ What you need
 
 Getting started
 ---------------
-1. Right-click COGBox-0.7.0.7z > Extract All... (Windows 11; on Windows 10 use 7-Zip, free from
+1. Right-click COGBox-0.7.1.7z > Extract All... (Windows 11; on Windows 10 use 7-Zip, free from
    7-zip.org) to a folder of its own that you can write to, for example C:\Games\COGBox. Don't start
    COGBox from inside the archive, and don't use Program Files (Windows protects it) - COGBox tells
    you on start-up if it's in such a place.
@@ -83,6 +83,23 @@ Playing online
 Online play is off until you turn it on in the Social tab. Everyone in a match must use the latest COGBox
 release - the same release - for a smooth game: players on different versions can fail to find or join each
 other, or fall out of sync. Update with the launcher's "new version" notice or from the release page.
+
+
+New in 0.7.1 (hotfix)
+---------------------
+- Much less stutter while playing (#519, #522): Texture memory Large (256 MB) is now the default in all four games,
+  and Gears 2 can choose again (0.7.0 had locked Gears 2 to the game's own 140 MB, which kept reloading textures). A
+  saved Standard is moved to Large once. If
+  Gears 2 crashes while the Riftworm chapter loads (#507), set Texture memory to "Game's own" for that chapter.
+- Every shader cache is wiped once on the first start of 0.7.1 (0.7.0 left old files behind that were rebuilt at every
+  start). Later updates keep the cache unless the shader translator itself changes.
+- Simpler shaders, as Xenia Canary / Edge: no recipe packs, no reading of the game's files at start-up. Shaders are built
+  as the game first draws them, and the ones you have already played are created at each start before the game goes on.
+  Same or smoother play in our tests, and Gears 3 about 10-20% more fps in the first sessions.
+- After an update you can clear out the _old-files folder in the COGBox folder (old shader caches, settings
+  backups, replaced files) - keep dlss-backup and shipped in it (see "Where things are").
+- Prepare all shaders builds the shaders your own play has saved, so the graphics driver keeps them (useful after a
+  graphics driver update). Play no longer asks to prepare first. Vulkan keeps no pipeline file of its own any more.
 
 
 New in 0.7.0
@@ -193,7 +210,7 @@ New in 0.6.5
 - SHADERS, MUCH FASTER: on every start after the first, Gears 3's shader warm-up drops from 8.5 s to 0.2 s
   (DirectX 12) and the game reaches gameplay 66% sooner. Converted shaders are kept between starts (Vulkan too:
   9.4 s -> 1.9 s), first-ever starts translate shaders 56% faster with 67% fewer stutters, and a new graphics
-  driver no longer means long freezes (Play now offers Prepare all shaders first).
+  driver no longer means long freezes.
 - Cheats chosen in the launcher (Gameplay tab): God mode, Game speed, All weapons and ammo, Hide the HUD.
 - Gears 1: 16:10. Left and right stick dead zones. HDR for Judgment and Gears 1 (by legoliamneeson).
 - The FABRICATOR is a local mod manager (by KiltedKernel). Recent players and COGBox tags on players' names online.
@@ -629,6 +646,11 @@ Everything stays inside the COGBox folder:
   lang\                 COGBox's own translations
   covers\               put your own box art here as gears2.png, gears3.png and judgment.png
                         (or .jpg). Without them, COGBox draws its own covers.
+  _old-files\           what an update or the launcher moved out of the way instead of deleting it. After an update
+                        you can clear it out: the shadercache-from-..., settings-from-..., streamline-from-... and
+                        developer-dlls folders and any old program files are safe to delete. Keep dlss-backup\
+                        (Restore COGBox's DLSS needs it) and shipped\ (lets COGBox recognise its own old files);
+                        deleted-profile-... folders are profiles you deleted - delete them only if you don't want them back.
 
 To update, use the UPDATE TO button on the main screen (or the one on any game's About tab), or unpack a new release over the folder. Your
 games, saves and settings are not in the .7z, so they are kept.
