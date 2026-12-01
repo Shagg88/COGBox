@@ -1,3 +1,4 @@
 build/
 res/version_rc.h
 third_party/ffmpeg-xma/
+build-linux/

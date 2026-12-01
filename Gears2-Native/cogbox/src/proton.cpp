@@ -9,7 +9,7 @@
 #include <sstream>
 #include <system_error>
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 #include <windows.h>
 #endif
 
@@ -424,7 +424,7 @@ bool quick_candidate(const std::filesystem::path &p, bool isDir)
 }
 #endif  // PROTON_DETECT_ONLY
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 // ---- this process (Windows / Wine) --------------------------------------------------------------------------------------
 static std::wstring wide(const std::string &s)
 {

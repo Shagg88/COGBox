@@ -97,7 +97,7 @@ std::vector<std::filesystem::path> find_copies(const std::vector<std::filesystem
 // hex digits, no extension); a file: .iso, or such a package. Only these are then checked properly.
 bool quick_candidate(const std::filesystem::path &p, bool isDir);
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 // This process: ntdll's wine_* functions, the environment and the Linux files through Z:
 Info detect_here(const std::vector<std::string> &gpus);
 // scan_roots() for this PC as Windows paths that exist (Z:\...)

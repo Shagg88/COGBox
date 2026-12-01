@@ -158,7 +158,7 @@ std::string stale_custom_dlss_marker(const std::string &relIn)
 }  // namespace cogbox
 
 // ---- Windows: the scan and the moves ----------------------------------------------------------------------------------
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 #include "app.h"
 
 #include <bcrypt.h>
