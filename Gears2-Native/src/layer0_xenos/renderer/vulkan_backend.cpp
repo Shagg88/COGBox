@@ -477,9 +477,12 @@ class VulkanBackend final : public Backend {
     }
     t.live = true;
     TextureHandle h = 0;
-    for (TextureHandle i = 1; i < textures_.size(); ++i)
+    // The search starts at the lowest slot that may be free (free_hint_), not at 1 every time: with thousands of live
+    // textures the walk from 1 was a measurable part of a new-area burst.
+    for (TextureHandle i = std::max<TextureHandle>(free_hint_, 1); i < textures_.size(); ++i)
       if (!textures_[i].live) { h = i; break; }
     if (!h) { h = TextureHandle(textures_.size()); textures_.push_back({}); }
+    free_hint_ = h + 1;
     textures_[h] = t;
     // Depth starts at its clear value (TextureDesc::clear_depth), colour at 0, both defined (no garbage).
     if (Record()) {
@@ -513,6 +516,7 @@ class VulkanBackend final : public Backend {
     if (t.bits_view) Defer(VK_NULL_HANDLE, t.bits_view, VK_NULL_HANDLE, VK_NULL_HANDLE);
     for (auto& [k, v] : t.views) Defer(VK_NULL_HANDLE, v, VK_NULL_HANDLE, VK_NULL_HANDLE);
     t = {};
+    if (h < free_hint_) free_hint_ = h;   // this slot is free again
     BumpTextureGen(h);  // perf 22 Nov: sets that named this texture's views can never match again (was: view_sets_.clear())
     // VKA4 (Judgment purple / wrong textures): the BOUND set may name this texture's old views too, and SetTextures
     // sees no change when a reused handle comes back in the same slot - so look the set up again (fresh views).
@@ -4069,12 +4073,18 @@ class VulkanBackend final : public Backend {
   // One vkAllocateMemory per texture made streaming expensive (and the allocation count is limited); D3D12 places its
   // textures in heaps. Blocks are 64 MB of one memory type; ranges are first-fit, neighbours merged on free. Only
   // optimal-tiling images live in them, so bufferImageGranularity doesn't apply between neighbours.
-  struct MemBlock { VkDeviceMemory memory = VK_NULL_HANDLE; uint32_t type = 0; std::map<VkDeviceSize, VkDeviceSize> free; };
+  struct MemBlock {
+    VkDeviceMemory memory = VK_NULL_HANDLE; uint32_t type = 0; std::map<VkDeviceSize, VkDeviceSize> free;
+    VkDeviceSize max_free = 0;  // upper bound of the largest free range: full or fragmented blocks are skipped without a walk
+  };
   std::vector<MemBlock> blocks_;
   static constexpr VkDeviceSize kBlockSize = VkDeviceSize(64) << 20;
   static bool TakeRange(MemBlock& b, VkDeviceSize size, VkDeviceSize align, VkDeviceSize* out) {
+    if (size > b.max_free) return false;
+    VkDeviceSize largest = 0;
     for (auto it = b.free.begin(); it != b.free.end(); ++it) {
       const VkDeviceSize f0 = it->first, f1 = it->first + it->second;
+      largest = std::max(largest, it->second);
       const VkDeviceSize start = (f0 + align - 1) / align * align;
       if (start + size > f1) continue;
       b.free.erase(it);
@@ -4083,6 +4093,7 @@ class VulkanBackend final : public Backend {
       *out = start;
       return true;
     }
+    b.max_free = largest;  // exact after a walk that found no room
     return false;
   }
   bool SubAllocateImage(VkImage image, Texture& t) {
@@ -4117,6 +4128,7 @@ class VulkanBackend final : public Backend {
       nb.memory = m;
       nb.type = i;
       nb.free[0] = kBlockSize;
+      nb.max_free = kBlockSize;
       blocks_.push_back(std::move(nb));
       if (!TakeRange(blocks_.back(), mr.size, align, &off)) return false;
       t.block = uint32_t(blocks_.size() - 1); t.mem_offset = off; t.mem_size = mr.size;
@@ -4135,6 +4147,7 @@ class VulkanBackend final : public Backend {
     }
     auto next = std::next(it);  // and the one after
     if (next != f.end() && it->first + it->second == next->first) { it->second += next->second; f.erase(next); }
+    blocks_[bi].max_free = std::max(blocks_[bi].max_free, it->second);
   }
   void FreeTextureMemory(Texture& t) {  // a texture that never went live
     if (t.block != UINT32_MAX) { FreeRange(t.block, t.mem_offset, t.mem_size); t.block = UINT32_MAX; }
@@ -5094,6 +5107,7 @@ class VulkanBackend final : public Backend {
   struct SamplerObject { SamplerDesc desc; VkSampler sampler = VK_NULL_HANDLE; };  // perf batch 2: exact match
   std::unordered_map<uint64_t, SamplerObject> sampler_objects_;
   TargetSet targets_;
+  TextureHandle free_hint_ = 1;  // no free texture slot below this one (CreateTexture's search start)
   bool in_pass_ = false;
   std::vector<TextureHandle> att_layout_;  // patch 0100: textures put in an attachment layout, not yet back in GENERAL
   std::vector<VkImageMemoryBarrier2> pending_img_;  // patch 0082: queued barriers, sent by FlushBarriers
