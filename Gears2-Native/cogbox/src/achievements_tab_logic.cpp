@@ -8,6 +8,9 @@ namespace cogbox {
 std::filesystem::path cogbox_path(const std::string &utf8)
 {
     if (utf8.empty()) return {};
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: a Linux path ('\\' from Windows-style joins, "Z:\\" from old settings)
+    return std::filesystem::path(cogbox_posix_path(utf8));
+#endif
     const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
     std::wstring w(n > 0 ? n : 0, L'\0');
     if (n > 0) MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), &w[0], n);

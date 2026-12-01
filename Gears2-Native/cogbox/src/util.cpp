@@ -24,6 +24,15 @@ std::wstring widen(const std::string &s)
     return w;
 }
 
+std::filesystem::path cogbox_fspath(const std::string &utf8)
+{
+#ifdef COGBOX_WIN32_SHIM
+    return std::filesystem::path(cogbox_posix_path(utf8));
+#else
+    return std::filesystem::path(widen(utf8));
+#endif
+}
+
 std::string narrow(const std::wstring &w)
 {
     if (w.empty()) return std::string();
