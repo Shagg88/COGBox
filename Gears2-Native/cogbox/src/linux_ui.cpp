@@ -123,12 +123,20 @@ void linux_copy_buttons(App &a, float wrap_x1)
                               L"All files\0*.*\0Disc images (*.iso)\0*.iso\0The game's default.xex\0default.xex\0"));
     }
     ui_tip(a.mac ? "A disc image (.iso), a Games on Demand file, a title update or a DLC package. Your Mac folders are under Z: (Z:\\Users\\... is /Users/...)."
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: no Wine drive letters natively
+       : a.wine ? "A disc image (.iso), a Games on Demand file, a title update or a DLC package (those two have no file extension)."
+#else
        : a.wine ? "A disc image (.iso), a Games on Demand file, a title update or a DLC package. Your Linux folders are under Z: (Z:\\home\\... is /home/...)."
+#endif
                   : "A disc image (.iso), a Games on Demand file, a title update or a DLC package (those two have no file extension).");
     next("Choose a folder...");
     if (button("Choose a folder...")) add_path(a, pick_folder(L"Choose the folder of your game copy, title update or DLC"));
     ui_tip(a.mac ? "A folder with your game (default.xex), a title update or DLC. Your Mac folders are under Z: (Z:\\Users\\... is /Users/...)."
+#ifdef COGBOX_WIN32_SHIM
+       : a.wine ? "A folder with your game (default.xex), a title update or DLC."
+#else
        : a.wine ? "A folder with your game (default.xex), a title update or DLC. Your Linux folders are under Z: (Z:\\home\\... is /home/...)."
+#endif
                   : "A folder with your game (default.xex), a title update or DLC.");
     next(a.wine ? (a.mac ? "Paste a Mac path" : "Paste a Linux path") : "Paste a path");
     if (!a.wine) {

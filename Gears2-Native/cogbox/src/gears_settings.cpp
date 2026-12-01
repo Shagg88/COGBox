@@ -1236,7 +1236,7 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
             "Judgment trigger pulses for Xbox pads", "Gears 1 trigger pulses for Xbox pads"};
         if (!cap_rt(env, "Xbox impulse triggers: games that support it") || !cap_exe(env, k_pulses[gi]))
             return no(not_yet(gi, "needs its next build"));
-        if (env.wine) return no("Not under Proton / Wine.");
+        if (env.wine) return no(env.native ? "Not on Linux." : "Not under Proton / Wine.");
     } else if (f == "classicbuttons") {   // Shagg 24 Nov: Judgment only, through pad_remap (SDK patch 55)
         if (g != Game::Judgment) return no("Judgment only - the other games already use this layout.");
         if (!cap_rt(env, "pad_remap")) return no(not_yet(gi, "needs the next runtime (SDK patch 55)"));
@@ -1515,6 +1515,8 @@ static int sharpening_level(Game g, Version ver, const Settings& s, const Enviro
     return o && v >= 1 && v <= 3 && can(g, o->feature, ver, env).ok ? v : 0;
 }
 
+static std::string native_why(const Environment& env, std::string why);   // COGBox-linux (below, beside wine_note)
+static std::string native_why(const Environment& env, std::string why);   // COGBox-linux (below, beside wine_note)
 Availability available(const Option& o, Game g, Version ver, const Settings& s, const Environment& env) {
     Availability a;
     if (!o.feature.empty()) a = can(g, o.feature, ver, env);
@@ -1534,7 +1536,7 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
     else if (o.id == "FrameGen" && runs_vulkan(s, env)) {   // job 521; notes/83: AMD FSR frame generation on Vulkan
         const Availability v = framegen_choice_available(1, env, true);
         if (!v.ok) { a.ok = false; a.why = "DirectX 12 only for now. " + v.why; return a; }
-    } else if (o.id == "FrameGen" && env.wine) { a.ok = false; a.why = env.mac ? "Not on a Mac (CrossOver)." : "Vulkan only on Proton / Wine."; return a; }
+    } else if (o.id == "FrameGen" && env.wine) { a.ok = false; a.why = env.mac ? "Not on a Mac (CrossOver)." : native_why(env, "Vulkan only on Proton / Wine."); return a; }
     else if (o.id == "FsrVulkan") on = runs_vulkan(s, env) && fsr_vulkan(env);      // review: opt-in, Vulkan builds with AMD's VK DLLs
     else if (o.id == "Sharpen" && sharpening_level(g, ver, s, env) > 0) {   // GitHub #496: the new option decides
         a.ok = false; a.why = "Set by Sharpening (AMD CAS)."; return a;
@@ -1556,7 +1558,7 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
     else if (o.id == "PeerIps") on = s.b("SystemLink");                              // GitHub #229
     else if (o.id == "Monitor") on = env.screen_count >= 2;                           // PS1 335
     else if (o.id == "AspectRatio") on = !s.b("Ultrawide");                          // 0.4.9: 4:3 not with ultrawide
-    else if (o.id == "WineApi") on = env.wine && s.i("Api") == 0;                     // Shagg 13:16, job 643
+    else if (o.id == "WineApi") on = env.wine && !env.native && s.i("Api") == 0;   // COGBox-linux: no such choice natively                     // Shagg 13:16, job 643
     if ((o.id == "Api" || o.id == "WineApi") && env.native) {                          // Linux port
         a.ok = false; a.why = "Native Linux build: it always runs on Vulkan."; return a;
     }
@@ -1648,9 +1650,33 @@ std::string tooltip_for(const Option& o, Game g, const Availability& a, const En
     return base;
 }
 
+// COGBox-linux: a native game under the native launcher - the Proton / Wine wording doesn't apply, say Linux instead
+static std::string native_why(const Environment& env, std::string why) {
+    if (!env.native) return why;
+    static const std::pair<const char*, const char*> k[] = {
+        {"Not under Proton / Wine in COGBox: ", "Native Linux build: "},
+        {"Not under Proton / Wine: the Linux desktop", "On Linux the desktop"},
+        {"Not under Proton / Wine.", "Not on Linux."},
+        {"Vulkan only on Proton / Wine.", "Native Linux build: Vulkan only."}};
+    for (const auto& r : k) {
+        const size_t at = why.find(r.first);
+        if (at != std::string::npos) why.replace(at, std::strlen(r.first), r.second);
+    }
+    return why;
+}
+
 // proton049: the line added under a row's description under Proton / Wine ("" on Windows and for other rows)
 std::string wine_note(const Option& o, const Environment& env) {
     if (!env.wine) return "";
+    if (env.native) {   // COGBox-linux: the Proton advice (NVAPI, Proton's HDR, launch options) is not about this build
+        if (o.id == "SystemLink" && env.low_port_start > 1000)
+            return "On Linux: other PCs can't join a game you host yet - the games host on port 1000, and Linux keeps the "
+                   "ports below 1024 for administrator programs (games on this PC work). To allow it: "
+                   "sudo sysctl net.ipv4.ip_unprivileged_port_start=1000";
+        if (o.id == "FrameCap" && env.steam_deck)
+            return "Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one.";
+        return "";
+    }
     // 0.6.2 review: the notes below are about Proton; on a Mac (CrossOver, D3DMetal) these are untested
     if (env.mac && (o.id == "AAMode" || o.id == "HDR"))
         return "On a Mac (CrossOver): untested with D3DMetal. If the game doesn't start or looks wrong, use SMAA and leave HDR off.";
@@ -1675,7 +1701,7 @@ Availability wine_choice_available(const Option& o, int index, const Environment
     if (!env.wine) return a;   // Windows: nothing changes
     if (o.id == "Fullscreen" && index == 2) {
         a.ok = false;
-        a.why = "Not under Proton / Wine: the Linux desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used.";
+        a.why = native_why(env, "Not under Proton / Wine: the Linux desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used.");
     } else if (o.id == "FrameGen" && index == k_fgDropped) {   // review 20 Nov: a dropped choice is never available
         a.ok = false;
         a.why = "No longer offered.";
@@ -1684,7 +1710,7 @@ Availability wine_choice_available(const Option& o, int index, const Environment
         a.why = "Needs an NVIDIA RTX graphics card with NVIDIA's own driver.";
     } else if (o.id == "FrameGen" && framegen_is_dlss(index)) {
         a.ok = false;
-        a.why = "Not under Proton / Wine in COGBox: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux.";
+        a.why = native_why(env, "Not under Proton / Wine in COGBox: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux.");
     } else if (env.mac && ((o.id == "Api" && index == 1) || (o.id == "WineApi" && index == 1))) {
         // independent review (r4) bug 1: on a Mac Vulkan can't start (CrossOver offers Vulkan 1.2, the renderer needs 1.3,
         // GitHub #36 / #40), yet it could be picked - or arrive in a settings.ini copied from Windows
@@ -2216,7 +2242,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // 0.4.5 (jobs 1198 / 1201): the window's own thread paints and presents the picture, not the game's renderer thread
     // (the presenter waited 0.5-1.4 ms per frame there): Gears 2 1440p 191 -> 195 fps, 1% low 150 -> 160.
     a.push_back("--host_present_from_non_ui_thread=false");
-    if (env.wine) notes.push_back("launcher: running under Wine / Proton");   // job 523
+    if (env.wine) notes.push_back(env.native ? "launcher: native Linux launcher" : "launcher: running under Wine / Proton");   // job 523
     // PS1 832-836: start at a chapter
     // 0.3.0: "Start at" removed (see the option list) - the game always opens at its own main menu.
     // PS1 837-842: render resolution ("Match my monitor" = scale 0 + native size; counts as 2x below)

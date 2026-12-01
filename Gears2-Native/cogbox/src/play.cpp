@@ -443,7 +443,11 @@ void play_start(App &a, int g, bool prepare)
             if (!now.empty() && was != now) {
                 ask(a, "coldprep", g, tr("Prepare the shaders first?"),
                     std::string(tr(was.empty() ? "The shaders haven't been prepared for this PC yet."
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: no Proton / Wine natively
+                                               : a.wine ? "Your graphics driver, graphics card or Graphics API has changed since the shaders were prepared."
+#else
                                                : a.wine ? "Your graphics driver, graphics card, Graphics API, COGBox or Proton / Wine version has changed since the shaders were prepared."
+#endif
                                                         : "Your graphics driver, graphics card or Graphics API has changed since the shaders were prepared."   /* (also after a COGBox update; the translated text is kept) */)) +
                         " " + tr("Without them, the first minutes of play stutter while the graphics driver builds them.") + "\n\n" +
                         tr("Prepare all shaders now? It takes a few minutes, once; the game opens to build them, closes, then starts again to play."),

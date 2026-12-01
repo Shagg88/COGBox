@@ -1094,7 +1094,11 @@ void front_draw(App &a, ImVec2 size)
         if (F_ICON) {
             struct Link { const char *label, *url, *tip; };
             static const Link links[] = {
+                #ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the fork's page (its releases and Linux tickets; COGBox itself is linked from there)
+                { ICON_GITHUB "##frontgithub", "https://github.com/deadlynch/COGBox-linux", "COGBox-linux on GitHub: releases, the source and the Linux tickets. Opens in your web browser." },
+#else
                 { ICON_GITHUB "##frontgithub", "https://github.com/Shagg88/COGBox", "COGBox on GitHub: releases, the source and the tickets. Opens in your web browser." },
+#endif
                 { ICON_DISCORD "##frontdiscord", "https://discord.gg/Y6qGbzBKQZ", "The COGBox Discord: people to play with, help and news. Opens in your web browser." } };
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
             for (const Link &l : links) {

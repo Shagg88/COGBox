@@ -46,7 +46,11 @@ static const HelpTest k_helpTest[] = {
 
 // legal2-050: issues live in GitLab's tickets now, which can't be pre-filled from a link - the details go on the
 // clipboard and the new-ticket page opens; the player pastes them.
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: Linux problems go to the fork, not to Shagg's tickets
+static const char *const kTicketsUrl = "https://github.com/deadlynch/COGBox-linux/issues";
+#else
 static const char *const kTicketsUrl = "https://github.com/Shagg88/COGBox/issues";   // 0.6.0: GitHub (GitLab is the backup)
+#endif
 static void open_ticket(const std::string &title, const std::string &body)
 {
     SDL_SetClipboardText((title + "\n\n" + body).c_str());
@@ -63,7 +67,11 @@ void report_share(App &a, int g, const std::string &zip, const std::string &what
     const std::string title = std::string(d.name) + ": " + (what.empty() ? "describe the problem here" : what.substr(0, 80));
     const std::string body = std::string("**What happened:** \n\n**Where in the game (chapter / menu / loading):** \n\n**Does it happen every time?** \n\n---\n") +
         "Game: " + d.name + "\nCOGBox: " COGBOX_VERSION "\nGraphics: " + (gpus.empty() ? "unknown" : gpus) +
+#ifdef COGBOX_WIN32_SHIM
+        std::string("\nCOGBox-linux: native launcher and game") +
+#else
         (a.wine ? std::string(a.mac ? "\nmacOS / Wine: " : "\nLinux / Steam Deck: ") + proton::summary(a.proton) : std::string()) +   // proton049
+#endif
         (what.empty() ? "" : "\nThe launcher's reading: " + what) +
         "\n\nPlease attach the report zip (" + zip.substr(zip.find_last_of("\\/") + 1) + ") before you submit.\n";
     shell_select(zip);

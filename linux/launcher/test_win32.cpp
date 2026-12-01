@@ -2,6 +2,10 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 #include <string>
 #include <vector>
 
@@ -138,6 +142,50 @@ int main()
     WinHttpCloseHandle(r);
     WinHttpCloseHandle(c);
     WinHttpCloseHandle(s);
+
+    printf("WinHTTP (local server: what goes out)\n");
+    {
+        // one request each: a POST with no body / headers (the social "join"), then one with a JSON body
+        auto serve = [](int ls, std::string *got) {
+            int c = accept(ls, nullptr, nullptr);
+            char buf[4096];
+            ssize_t n = recv(c, buf, sizeof buf - 1, 0);
+            if (n > 0) got->assign(buf, (size_t)n);
+            const char ok[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+            send(c, ok, sizeof ok - 1, 0);
+            close(c);
+        };
+        int ls = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in sa{};
+        sa.sin_family = AF_INET;
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(ls, (sockaddr *)&sa, sizeof sa);
+        socklen_t sl2 = sizeof sa;
+        getsockname(ls, (sockaddr *)&sa, &sl2);
+        listen(ls, 2);
+        const INTERNET_PORT port = ntohs(sa.sin_port);
+        auto post = [&](const wchar_t *hdrs, const char *body) {
+            std::string got;
+            std::thread t(serve, ls, &got);
+            HINTERNET ss = WinHttpOpen(L"COGBox-linux-test", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            HINTERNET cc = WinHttpConnect(ss, L"127.0.0.1", port, 0);
+            HINTERNET rr = WinHttpOpenRequest(cc, L"POST", L"/join", nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+            const DWORD bl = body ? (DWORD)strlen(body) : 0;
+            WinHttpSendRequest(rr, hdrs ? hdrs : WINHTTP_NO_ADDITIONAL_HEADERS, (DWORD)-1L, body ? (LPVOID)body : WINHTTP_NO_REQUEST_DATA, bl, bl, 0);
+            WinHttpReceiveResponse(rr, nullptr);
+            WinHttpCloseHandle(rr); WinHttpCloseHandle(cc); WinHttpCloseHandle(ss);
+            t.join();
+            for (char &ch : got) ch = (char)tolower((unsigned char)ch);
+            return got;
+        };
+        std::string a = post(nullptr, nullptr);
+        CHECK(a.find("post /join") == 0 && a.find("content-type") == std::string::npos && a.find("expect:") == std::string::npos,
+              "POST with no body: no Content-Type / Expect added (the server's 415)");
+        std::string b = post(L"Content-Type: application/json\r\n", "{\"a\":1}");
+        CHECK(b.find("content-type: application/json") != std::string::npos && b.find("x-www-form-urlencoded") == std::string::npos,
+              "POST with JSON: its own Content-Type kept, no other");
+        close(ls);
+    }
 
     std::string cmd = "rm -rf '" + root + "'";
     if (system(cmd.c_str()) != 0) printf("(couldn't remove %s)\n", root.c_str());

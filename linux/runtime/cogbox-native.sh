@@ -1,8 +1,10 @@
 #!/bin/bash
-# COGBox -> jogo NATIVO (Linux): gow1 / gow2 / gow3 / gowj, o que estiver nesta pasta. Chamado pelo CogBox.exe (Proton) via __wine_unix_spawnvp com os argumentos do
-# launcher já em caminhos Linux. Limpa o ambiente do Proton/Wine, soma native-extra-args.txt e roda o gow2 nativo.
+# COGBox -> jogo NATIVO (Linux): gow1 / gow2 / gow3 / gowj, o que estiver nesta pasta. Chamado pelo launcher nativo
+# (AppImage) ou pelo CogBox.exe do Windows rodando no Proton (via __wine_unix_spawnvp), com os argumentos do launcher já
+# em caminhos Linux. Soma native-extra-args.txt e roda o jogo.
 DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-# o ambiente vem do processo do Wine: tirar o que é do Proton (bibliotecas, Wine, vkd3d/dxvk)
+# chamado pelo Proton, o ambiente vem do processo do Wine: tirar o que é do Proton (bibliotecas, Wine, vkd3d/dxvk);
+# pelo launcher nativo essas variáveis nem existem
 unset LD_LIBRARY_PATH LD_PRELOAD WINEDLLPATH WINEDLLOVERRIDES WINEPREFIX WINELOADER WINESERVER WINEDEBUG \
       WINEESYNC WINEFSYNC WINE_LARGE_ADDRESS_AWARE VKD3D_CONFIG VKD3D_DEBUG DXVK_LOG_LEVEL DXVK_CONFIG_FILE \
       PROTON_LOG PRESSURE_VESSEL_FILESYSTEMS_RO

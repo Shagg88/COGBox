@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include <curl/curl.h>
+#include <strings.h>
 #include <openssl/evp.h>
 
 extern char **environ;
@@ -1747,7 +1748,16 @@ BOOL WinHttpReceiveResponse(HINTERNET req, LPVOID)
     if (!((r->secure && r->port == 443) || (!r->secure && r->port == 80))) url += ":" + std::to_string(r->port);
     url += r->path.empty() || r->path[0] != '/' ? "/" + r->path : r->path;
     curl_slist *hl = nullptr;
-    for (auto &h : r->headers) hl = curl_slist_append(hl, h.c_str());
+    bool hasType = false;
+    for (auto &h : r->headers) {
+        hl = curl_slist_append(hl, h.c_str());
+        if (h.size() >= 13 && strncasecmp(h.c_str(), "content-type:", 13) == 0) hasType = true;
+    }
+    // WinHTTP sends only the headers it is given. curl adds "Content-Type: application/x-www-form-urlencoded" to every
+    // POST without one (the launcher's social calls with no body: the COGBox server answered 415 Unsupported Media Type,
+    // and joining a listed match did nothing) and "Expect: 100-continue" to larger bodies: both left out, as on Windows.
+    if (!hasType) hl = curl_slist_append(hl, "Content-Type:");
+    hl = curl_slist_append(hl, "Expect:");
     curl_easy_setopt(c, CURLOPT_URL, url.c_str());
     curl_easy_setopt(c, CURLOPT_USERAGENT, r->agent.c_str());
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, hl);
