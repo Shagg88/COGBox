@@ -1,6 +1,6 @@
 # COGBox-linux
 
-**Native Linux builds of Gears of War, Gears of War 2 and Gears of War 3**, based on [COGBox](https://github.com/Shagg88/COGBox) by
+**Native Linux builds of Gears of War, Gears of War 2, Gears of War 3 and Judgment**, based on [COGBox](https://github.com/Shagg88/COGBox) by
 Shagg: static recompilations of the Xbox 360 games, running on Vulkan with no Wine or Proton between the game and
 your system.
 
@@ -9,9 +9,10 @@ your system.
 | Gears of War | Native Linux, 60 FPS with real occlusion culling |
 | Gears of War 2 | Native Linux, 60 FPS, no new-area texture stutter |
 | Gears of War 3 | Native Linux, about 55 FPS on the test PC (same as through Proton; investigation open) |
-| Judgment | Not ported yet (runs through Proton with the stock COGBox) |
+| Judgment | Native Linux, new: starts and reaches the title screen at 60 FPS; gameplay not tested yet |
 
-Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Other hardware hasn't been tested yet.
+Based on COGBox 0.7.1. Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Other hardware
+hasn't been tested yet.
 
 > [!IMPORTANT]
 > Unofficial fork, **not supported by Shagg or the COGBox team**: please don't report Linux problems upstream.
@@ -21,7 +22,7 @@ Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Ot
 ## Download
 
 **[Latest release](https://github.com/deadlynch/COGBox-linux/releases/latest)**: `COGBox-linux-…-x86_64.AppImage`, one
-file with the COGBox launcher **ported to Linux** and the native Gears 1, 2 and 3. No Proton, no Wine.
+file with the COGBox launcher **ported to Linux** and the native Gears 1, 2, 3 and Judgment. No Proton, no Wine.
 
 ```bash
 chmod +x COGBox-linux-*.AppImage && ./COGBox-linux-*.AppImage
@@ -47,7 +48,7 @@ and the **game** itself. This fork changes them like this:
 
 ## What this fork adds
 
-- **Linux port** of the shared renderer (`Gears2-Native/src/layer0_xenos`) and the Gears 1 / 2 / 3 game code:
+- **Linux port** of the shared renderer (`Gears2-Native/src/layer0_xenos`) and the Gears 1 / 2 / 3 / Judgment game code:
   Win32 shims, DXC loaded from `libdxcompiler.so`, `/` paths and Linux replacements for the Windows-only developer
   tools.
 - **Texture streaming without stutter.** When the game enters a new area it can load 100–260 textures in a single

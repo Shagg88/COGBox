@@ -11,6 +11,7 @@
 #include <rex/cvar.h>
 #include <rex/filesystem/vfs.h>
 #include <rex/logging/macros.h>
+#include <rex/memory/utils.h>  // Linux port: rex::memory::Protect
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
@@ -1318,13 +1319,14 @@ void GowjApplyUltrawideIfRequested(rex::Runtime* runtime) {
       REXLOG_WARN("gowj_ultrawide: aspect float {:08X} is {}, not 16:9 - not changed", addr, old_value);
       continue;
     }
-    DWORD old_protect = 0;
-    if (!VirtualProtect(p, 4, PAGE_READWRITE, &old_protect)) {
+    // Linux port: rex::memory::Protect (VirtualProtect / mprotect) instead of VirtualProtect
+    rex::memory::PageAccess old_access = rex::memory::PageAccess::kReadOnly;
+    if (!rex::memory::Protect(p, 4, rex::memory::PageAccess::kReadWrite, &old_access)) {
       REXLOG_WARN("gowj_ultrawide: aspect float {:08X} could not be unlocked - not changed", addr);
       continue;
     }
     for (int i = 0; i < 4; ++i) p[i] = uint8_t(bits >> (24 - 8 * i));
-    VirtualProtect(p, 4, old_protect, &old_protect);
+    rex::memory::Protect(p, 4, old_access, nullptr);
     REXLOG_INFO("gowj_ultrawide: aspect float {:08X} {} -> {}", addr, old_value, value);
   }
   const bool a = rex::cvar::SetFlagByName("gow2_present_frame_aspect", "true");

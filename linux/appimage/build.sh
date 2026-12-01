@@ -28,7 +28,7 @@ add_game() {   # $1 pasta, $2 port, $3 nome, $4 binário
 add_game Gears1 port gow1 "$REPO/Gears1-Native/build/linux/gow1"
 add_game Gears2 port-tu6 gow2 "$REPO/Gears2-Native/build/linux-tu6/gow2"
 add_game Gears3 port-tu6 gow3 "$REPO/Gears3-Native/build/linux-tu6/gow3"
-mkdir -p "$P/Judgment" && cp -a "$UP/Judgment/licenses" "$P/Judgment/"   # ainda não portado
+add_game Judgment port gowj "$REPO/GearsJ-Native/build/linux/gowj"
 cp -a "$W/libsdl/." "$A/usr/lib/"
 echo "$VER" > "$P/VERSION"
 cp "$HERE/AppRun" "$A/AppRun"

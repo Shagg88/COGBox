@@ -1,5 +1,5 @@
 #!/bin/bash
-# COGBox-linux AppImage: the COGBox launcher and the native Gears games, 100% Linux.
+# COGBox-linux AppImage: the COGBox launcher and the native Gears games (1, 2, 3 and Judgment), 100% Linux.
 # The launcher keeps everything beside itself (settings, saves, installed games), and an AppImage is read-only, so the
 # program files are copied once per version into a writable folder and run from there:
 #   COGBOX_HOME, else the COGBox folder the AppImage is put in, else ~/.local/share/COGBox-linux. An existing COGBox
@@ -24,7 +24,7 @@ if [ "$(cat "$DATA/.cogbox-linux-version" 2>/dev/null)" != "$VER" ]; then
           [ -f "$DATA/$f" ] && printf -- "--exclude=%s " "$f"; done) -cf - . | tar -C "$DATA" -xf - --overwrite ||
     { echo "COGBox-linux: copying the program to $DATA failed" >&2; exit 1; }
   # port/gowN.exe -> the native binary, only where no game exe is there yet (a Proton install keeps its own)
-  for link in "$SRC"/Gears*/port*/*.exe; do
+  for link in "$SRC"/Gears*/port*/*.exe "$SRC"/Judgment/port*/*.exe; do
     rel="${link#$SRC/}"
     [ -e "$DATA/$rel" ] || [ -L "$DATA/$rel" ] || { mkdir -p "$DATA/$(dirname "$rel")" && cp -a "$link" "$DATA/$rel"; }
   done

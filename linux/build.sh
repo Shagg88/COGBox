@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compila o SDK e/ou o Gears 2 nativo dentro do container cogbox-void-build (ver Containerfile.void).
-# Uso: linux/build.sh [sdk|game|gow1|gow3|all]   (game = Gears 2; gow1 = Gears 1; gow3 = Gears 3; all = sdk + Gears 2)
+# Uso: linux/build.sh [sdk|game|gow1|gow3|gowj|all]   (game = Gears 2; gow1 = Gears 1; gow3 = Gears 3; gowj = Judgment; all = sdk + Gears 2)
 #   MOUNT_ROOT=<pasta>  monta outra pasta no container (quando WORK ou os links de third_party apontam para fora do repo)
 #   EXTRA_FLAGS="-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" BUILD_SUFFIX=-fp  -> build de medição (perf)
 #   MARCH_FLAGS=...  troca o alvo de CPU (padrão: o que um FX/Piledriver e um Ryzen têm em comum)
@@ -60,4 +60,15 @@ if [ "$WHAT" = gow3 ]; then
   cmake build/linux-tu6${BUILD_SUFFIX:-} > /dev/null
   ninja -C build/linux-tu6${BUILD_SUFFIX:-} gow3
   echo "Jogo: $REPO/Gears3-Native/build/linux-tu6${BUILD_SUFFIX:-}/gow3"
+fi
+if [ "$WHAT" = gowj ]; then
+  cd "$REPO/GearsJ-Native"
+  cmake -S . -B build/linux${BUILD_SUFFIX:-} -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
+    -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
+    -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
+  ninja -C build/linux${BUILD_SUFFIX:-} gowj_codegen
+  cmake build/linux${BUILD_SUFFIX:-} > /dev/null
+  ninja -C build/linux${BUILD_SUFFIX:-} gowj
+  echo "Jogo: $REPO/GearsJ-Native/build/linux${BUILD_SUFFIX:-}/gowj"
 fi
