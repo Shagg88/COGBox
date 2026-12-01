@@ -6540,10 +6540,100 @@ index e8de1479..6ded00cb 100644
    if (rex::cvar::HasNonDefaultValue("log_flush_interval")) {
      config.flush_interval = std::chrono::seconds(REXCVAR_GET(log_flush_interval));
 diff --git a/src/core/memory_posix.cpp b/src/core/memory_posix.cpp
-index b52bf39c..c48bf584 100644
+index b52bf39c..7df4217a 100644
 --- a/src/core/memory_posix.cpp
 +++ b/src/core/memory_posix.cpp
-@@ -295,6 +295,15 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
+@@ -170,23 +170,77 @@ static bool ParseProcMapsLine(const std::string& line, LinuxMapEntry& out) {
+   return out.start < out.end;
+ }
+ 
+-// Find the mapping entry in /proc/self/maps that contains the given address
++// Find the mapping entry in /proc/self/maps that contains the given address.
++// COGBox-linux: called from the access-violation handler on every guest fault the write/read watches don't take, so it
++// is kept cheap and async-signal-safe: raw read() into a per-thread buffer, a hand-written hex parser instead of
++// getline + sscanf, and it stops at the first mapping past the address (the file is sorted by address), so the kernel
++// does not format the rest of a ~1,700-line file. It was ~5% of Judgment's game thread on an FX-6300.
++static bool ParseHex(const char*& p, const char* end, uintptr_t& out) {
++  uintptr_t v = 0;
++  const char* start = p;
++  for (; p < end; ++p) {
++    const char c = *p;
++    unsigned d;
++    if (c >= '0' && c <= '9') d = unsigned(c - '0');
++    else if (c >= 'a' && c <= 'f') d = unsigned(c - 'a' + 10);
++    else if (c >= 'A' && c <= 'F') d = unsigned(c - 'A' + 10);
++    else break;
++    v = (v << 4) | d;
++  }
++  out = v;
++  return p > start;
++}
++
+ static bool FindEntryForAddress(void* address, LinuxMapEntry& out_entry) {
+   const uintptr_t addr = reinterpret_cast<uintptr_t>(address);
+-  std::ifstream maps("/proc/self/maps");
+-  if (!maps.is_open())
++  const int fd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
++  if (fd < 0)
+     return false;
+-  std::string line;
+-  while (std::getline(maps, line)) {
+-    LinuxMapEntry e;
+-    if (!ParseProcMapsLine(line, e))
+-      continue;
+-    if (addr >= e.start && addr < e.end) {
+-      out_entry = e;
+-      return true;
++  static thread_local char buf[16384];
++  size_t len = 0;
++  bool found = false, done = false;
++  while (!done) {
++    const ssize_t n = ::read(fd, buf + len, sizeof(buf) - len);
++    if (n <= 0)
++      break;
++    len += size_t(n);
++    size_t pos = 0;
++    for (;;) {
++      const char* line = buf + pos;
++      const char* nl = static_cast<const char*>(std::memchr(line, '\n', len - pos));
++      if (!nl)
++        break;
++      const char* p = line;
++      uintptr_t start = 0, end = 0;
++      if (ParseHex(p, nl, start) && p < nl && *p == '-' && ParseHex(++p, nl, end) && p + 5 <= nl && *p == ' ') {
++        if (addr < start) {  // sorted by address: past it, no mapping holds it
++          done = true;
++          break;
++        }
++        if (addr < end) {
++          out_entry = LinuxMapEntry{};
++          out_entry.start = start;
++          out_entry.end = end;
++          std::memcpy(out_entry.perms, p + 1, 4);
++          out_entry.perms[4] = '\0';
++          found = true;
++          done = true;
++          break;
++        }
++      }
++      pos = size_t(nl - buf) + 1;
++    }
++    if (done)
++      break;
++    if (pos == 0 && len == sizeof(buf))  // a line longer than the buffer: drop it
++      len = 0;
++    else {
++      std::memmove(buf, buf + pos, len - pos);
++      len -= pos;
+     }
+   }
+-  return false;
++  ::close(fd);
++  return found;
+ }
+ 
+ // Check if [base, base+length) is fully covered by existing mappings (no gaps)
+@@ -295,6 +349,15 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
  #endif
  
    void* result = mmap(base_address, length, prot_initial, flags, -1, 0);
@@ -6559,7 +6649,7 @@ index b52bf39c..c48bf584 100644
    if (result != MAP_FAILED) {
      return result;
    }
-@@ -478,9 +487,11 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
+@@ -478,9 +541,11 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
    if (ret < 0) {
      return kFileMappingHandleInvalid;
    }
@@ -6572,7 +6662,7 @@ index b52bf39c..c48bf584 100644
      return kFileMappingHandleInvalid;
    }
    return static_cast<FileMappingHandle>(ret);
-@@ -488,11 +499,8 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
+@@ -488,11 +553,8 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
  }
  
  void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path) {
@@ -6585,7 +6675,7 @@ index b52bf39c..c48bf584 100644
  }
  
  void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, PageAccess access,
-@@ -532,5 +540,11 @@ bool UnmapFileView(FileMappingHandle handle, void* base_address, size_t length)
+@@ -532,5 +594,11 @@ bool UnmapFileView(FileMappingHandle handle, void* base_address, size_t length)
    return munmap(base_address, length) == 0;
  }
  
@@ -23653,7 +23743,7 @@ index 697399cd..0d008856 100644
          REXSYS_DEBUG("Deferred overlapped {:08X}: running completion", overlapped_ptr);
          auto result = completion_callback(extended_error, length);
 diff --git a/src/system/mmio_handler.cpp b/src/system/mmio_handler.cpp
-index 2b930058..8496e046 100644
+index 2b930058..ae3407aa 100644
 --- a/src/system/mmio_handler.cpp
 +++ b/src/system/mmio_handler.cpp
 @@ -14,6 +14,7 @@
@@ -23664,10 +23754,13 @@ index 2b930058..8496e046 100644
  #include <rex/exception_handler.h>
  #include <rex/logging.h>
  #include <rex/memory.h>
-@@ -23,6 +24,11 @@
+@@ -23,6 +24,14 @@
  
  using namespace rex::arch;
  
++REXCVAR_DEFINE_BOOL(read_watch_fast_path, true, "Memory",
++                    "COGBox-linux: as write_watch_fast_path, for guest read faults: the watches first, the page "
++                    "protection recheck (/proc/self/maps) only when no watch takes the fault; off = recheck first");
 +REXCVAR_DEFINE_BOOL(write_watch_fast_path, true, "Memory",
 +                    "Linux and Android: hand guest write faults to the write watches before "
 +                    "rechecking the page protection, which reads /proc/self/maps; off = recheck "
@@ -23676,7 +23769,7 @@ index 2b930058..8496e046 100644
  namespace rex::runtime {
  
  MMIOHandler* MMIOHandler::global_handler_ = nullptr;
-@@ -368,6 +374,15 @@ bool MMIOHandler::ExceptionCallbackThunk(arch::Exception* ex, void* data) {
+@@ -368,6 +377,15 @@ bool MMIOHandler::ExceptionCallbackThunk(arch::Exception* ex, void* data) {
    return reinterpret_cast<MMIOHandler*>(data)->ExceptionCallback(ex);
  }
  
@@ -23692,7 +23785,7 @@ index 2b930058..8496e046 100644
  bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
    if (ex->code() != arch::Exception::Code::kAccessViolation) {
      return false;
-@@ -406,21 +421,26 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
+@@ -406,21 +424,27 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
      // clears the watch we just hit).
      // Do this under the lock so we don't introduce another race condition.
      auto lock = global_critical_region_.Acquire();
@@ -23704,7 +23797,8 @@ index 2b930058..8496e046 100644
 +    // QueryProtect parses /proc/self/maps on POSIX, too slow for every write-watch fault: writes
 +    // go to the callback first there, and are rechecked only when it does not handle them.
 +    const bool recheck_after_callback =
-+        is_write && !REX_PLATFORM_WIN32 && REXCVAR_GET(write_watch_fast_path);
++        !REX_PLATFORM_WIN32 &&
++        (is_write ? REXCVAR_GET(write_watch_fast_path) : REXCVAR_GET(read_watch_fast_path));
 +    if (!recheck_after_callback && HostPageAllowsAccess(fault_host_address, is_write)) {
        // Another thread has cleared this watch. Abort.
        return true;

@@ -8,8 +8,8 @@ your system.
 |---|---|
 | Gears of War | Native Linux, 60 FPS with real occlusion culling |
 | Gears of War 2 | Native Linux, 60 FPS, no new-area texture stutter |
-| Gears of War 3 | Native Linux, about 55 FPS on the test PC (same as through Proton; investigation open) |
-| Judgment | Native Linux, new: starts and reaches the title screen at 60 FPS; gameplay not tested yet |
+| Gears of War 3 | Native Linux, about 55 FPS on the test PC (CPU-bound: the game thread on an FX-6300) |
+| Judgment | Native Linux (new): about 56 FPS in gameplay on the test PC, limited by the GPU at 1080p with high shadows |
 
 Based on COGBox 0.7.1. Tested on an AMD FX-6300 + Radeon RX 580 (Mesa RADV, no ReBAR) on Void Linux. Other hardware
 hasn't been tested yet.
@@ -69,6 +69,10 @@ and the **game** itself. This fork changes them like this:
   Also translated:
   - socket errors, to the Winsock codes the games expect;
   - socket options and ioctls, to Linux's numbering.
+- **Cheaper memory-watch faults on Linux.** The renderer watches guest memory pages, and each access to one is a page
+  fault. To recheck a page, the SDK read and parsed the whole `/proc/self/maps` (about 1,700 lines), where Windows
+  makes one cheap call. Read faults now go to the watches first, like write faults already did, and the remaining
+  lookups use a small parser that stops at the right line. That cost went from about 5% of the game thread to 0.1%.
 - **The launcher is ported to Linux** (AppImage) and starts the native builds. DirectX 12 options and frame
   generation are greyed out for them, and the upstream update check is off.
 
