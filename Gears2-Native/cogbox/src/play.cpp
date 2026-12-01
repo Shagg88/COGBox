@@ -275,6 +275,7 @@ static void write_menu_file(App &a, int g, gs::Version ver, const std::string &l
         if (o.kind == gs::Kind::Text) continue;   // 0.4.8: typed in the launcher only (the in-game menu has no text field)
         if (o.id == "Version") continue;          // 0.6.6: one version (the title update) - nothing to choose
         if (o.hidden) continue;                   // TODO 24 Nov item 4: kept for saved settings only (DofScale)
+        if (gs::native_hidden(o, a.env[g])) continue;   // COGBox-linux: never usable by a native game
         gs::Availability av = gs::available(o, G, ver, a.cur[g], a.env[g]);
         double v = a.cur[g].has(o.id) ? a.cur[g].f(o.id) : o.def;
         if (o.id == "Players") v = gs::played_players(G, a.cur[g]);   // GitHub #443: the count this play has (a saved 4 in Gears 3: 2)

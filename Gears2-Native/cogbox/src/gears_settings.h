@@ -189,6 +189,9 @@ bool dlss_fg_present(const Environment& env);
 constexpr int k_fgDropped = 7;
 inline bool framegen_is_dlss(int index) { return index >= 2 && index <= 6; }
 bool framegen_choice_hidden(int index, const Environment& env);
+// COGBox-linux: options a native Linux game can never use (DirectX 12, AMD / NVIDIA Windows libraries, Windows-only
+// controller APIs) - not listed in the launcher or the in-game menu, instead of greyed for good.
+bool native_hidden(const Option& o, const Environment& env);
 // Notes/83: on Vulkan only 1 (AMD, experimental) - with AMD's Vulkan DLLs, the exe's support and SDK patch 69.
 Availability framegen_choice_available(int index, const Environment& env, bool vulkan = false);
 // Notes/83: the game will run on Vulkan (Graphics API, or Proton / Wine's choice).

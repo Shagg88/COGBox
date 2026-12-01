@@ -1990,6 +1990,12 @@ static void about_tab(App &a, int g)
             ImGui::SameLine();
             if (small_button("Release page")) shell_open(update_page());
         }
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: no self-update and no RecompLauncher - new versions are the fork's AppImages
+    } else if (true) {
+        lamp_line(1, "COGBox " COGBOX_VERSION " (COGBox-linux) - new versions are on the fork's releases page.");
+        if (small_button("Releases")) shell_open("https://github.com/deadlynch/COGBox-linux/releases");
+        ImGui::SameLine();
+#endif
     } else if (update_managed_elsewhere()) {   // 0.7.0: RECOMPLAUNCHER=1 or a recompdata folder
         lamp_line(1, "COGBox " COGBOX_VERSION " - RecompLauncher keeps it up to date.");
         // safety audit: a player who left RecompLauncher still has its folder - say how to get COGBox's own updates back
@@ -2004,8 +2010,13 @@ static void about_tab(App &a, int g)
     // ---- proton049: LINUX / STEAM DECK - what COGBox found
     if (a.wine) {
         ui_section(a.proton.steamDeck ? "STEAM DECK" : a.mac ? "MAC (CROSSOVER)" : "LINUX");   // 0.6.2 review: not "LINUX" on a Mac
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the launcher and the games run natively (the Win32 layer only answers as Wine)
+        lamp_line(1, std::string("Native Linux build - no Wine or Proton") +
+                     (a.proton.distro.empty() ? std::string() : ", " + a.proton.distro) + (a.proton.gamescope ? ", Game Mode (gamescope)" : ""));
+#else
         lamp_line(a.proton.proton || a.mac ? 1 : 2, std::string(tr("Running through")) + " " + proton::summary(a.proton),
                   a.proton.proton || a.mac ? "" : "plain Wine: COGBox is tested with Steam's Proton (see the README's Linux and Steam Deck section)");
+#endif
         // 0.7.0 (Shagg): the "Use recommended Steam Deck / Proton settings" button is gone - the README lists them
     }
 
@@ -2053,7 +2064,12 @@ static void about_tab(App &a, int g)
     std::string exe = st.exe();
     // 0.2.0 (#3 / #7): name the file that is missing, so a screenshot says what's wrong
     lamp_line(exe.empty() ? 3 : 1, exe.empty() ? std::string("The port program is missing: expected ") + shown_path(a, join(join(game_root(g), *d.portTu ? d.portTu : d.portDisc), d.exeName)) +
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: port\gowN.exe is a link to the native game - name what really runs
+                                                     " - open the AppImage again to put the program files back." :
+                                                     "Native game: " + shown_path(a, std::filesystem::weakly_canonical(cogbox_fspath(exe)).string()));
+#else
                                                      " - unzip the release again, keeping its folders." : "Port: " + shown_path(a, exe));
+#endif
     // 0.2.0: downloadable content from the player's own console; one compact list under the copy
     const std::vector<DlcItem> &dl = dlc_list(g);
     int dupes = 0;
@@ -2129,9 +2145,14 @@ static void about_tab(App &a, int g)
     static const char *k_pinTip = "To pin one to the taskbar or Start, right-click the shortcut and choose Pin (Windows doesn't let programs do that themselves).";
     // 0.6.2 Proton / CrossOver review: under Wine a .lnk lands on Wine's own desktop inside the prefix / bottle, which the
     // player never sees - say how to get a one-game entry instead
-    if (a.wine && a.mac)
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the shortcut buttons below make .desktop launchers - no Wine advice
+    const bool wineShortcutNotes = false;
+#else
+    const bool wineShortcutNotes = a.wine;
+#endif
+    if (wineShortcutNotes && a.mac)
         ui_note(std::string("Desktop shortcuts: in CrossOver, use Run Command, add --play ") + d.key + " after CogBox.exe and choose Save Command as a Launcher - it starts this game straight away.");
-    else if (a.wine)
+    else if (wineShortcutNotes)
         ui_note(std::string("Desktop shortcuts: add CogBox.exe to Steam again and set its Launch Options to --play ") + d.key + " - it starts this game straight away.");
     else if (small_button("Desktop shortcut: COGBox")) {
         std::string err;
@@ -2407,6 +2428,7 @@ void page_draw(App &a, ImVec2 size)
             if (o.id == "WineApi" && !a.env[g].wine) continue;   // Shagg 13:16: Proton / Wine only
             if (o.id == "LogLevel") continue;   // docs/logging.md: in its own BUG REPORTS section (bug_report_section)
             if (o.hidden) continue;             // TODO 24 Nov item 4: kept for saved settings only (DofScale)
+            if (gs::native_hidden(o, a.env[g])) continue;   // COGBox-linux: never usable by a native game
             // SDK patch 117: a "Player N input" list for each player, only with 2 or more players (1 player: the game switches itself)
             if (o.id.compare(0, 12, "PlayerDevice") == 0 &&
                 !gs::available(o, (gs::Game)g, gs::effective_version((gs::Game)g, a.cur[g], a.env[g]), a.cur[g], a.env[g]).ok) continue;

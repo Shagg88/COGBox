@@ -373,7 +373,11 @@ static std::string linux_dialog(const wchar_t *title, const wchar_t *filter, boo
     const std::string t = title ? narrow(title) : std::string("COGBox");
     const char *home = getenv("HOME");
     std::string cmd;
-    if (system("command -v zenity >/dev/null 2>&1") == 0) {
+    // KDE's own dialog on KDE (zenity there can open behind the launcher on Wayland, and the launcher, waiting for it,
+    // looks frozen); zenity elsewhere, kdialog when it's the only one
+    const char *desk = getenv("XDG_CURRENT_DESKTOP");
+    const bool kde = desk && strstr(desk, "KDE") && system("command -v kdialog >/dev/null 2>&1") == 0;
+    if (!kde && system("command -v zenity >/dev/null 2>&1") == 0) {
         cmd = "zenity --file-selection --title=" + shq(t);
         if (folder) cmd += " --directory";
         if (save) cmd += " --save --confirm-overwrite" + (def.empty() ? std::string() : " --filename=" + shq(def));

@@ -1603,6 +1603,17 @@ int played_players(Game g, const Settings& s) {
     return std::max(0, std::min(s.i("Players"), max_local_players(g) - 1));
 }
 
+bool native_hidden(const Option& o, const Environment& env) {
+    if (!env.native) return false;
+    // GraphicsCard: the list comes from DXGI (Windows); on Linux the system picks the card (DRI_PRIME / prime-run) and
+    // the renderer takes the one with the most video memory, as Automatic does
+    static const char* const k_ids[] = { "Api", "WineApi", "FsrVulkan", "SceneMode", "DlssModel", "FrameGen", "TriggerRumble",
+                                         "GraphicsCard" };
+    for (const char* id : k_ids)
+        if (o.id == id) return true;
+    return false;
+}
+
 std::vector<int> choice_order(const Option& o, size_t count) {
     std::vector<int> ord;
     for (int i = 0; i < static_cast<int>(count); i++) ord.push_back(i);
@@ -1611,6 +1622,10 @@ std::vector<int> choice_order(const Option& o, size_t count) {
     if (o.id == "WindowSize" && count == 7) ord = { 0, 1, 6, 2, 3, 4, 5 };   // GitHub #436: 1366 x 768 by size
     if (o.id == "AO" && count == 5) ord = { 0, 1 };   // 0.6.7: Off is back (GitHub #406); 26 Nov: On (XeGTAO) removed
     if (o.id == "AAMode" && count == 6) ord = { 0, 1, 2, 3, 5 };       // 0.6.6: choice 4 dropped
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the native games have neither FSR nor DLSS (Windows libraries), nor exclusive fullscreen
+    if (o.id == "AAMode" && count == 6) ord = { 0, 1, 5 };
+    if (o.id == "Fullscreen" && count == 3) ord = { 0, 1 };
+#endif
     return ord;
 }
 
@@ -1911,6 +1926,13 @@ Settings Store::view(Game g, const Environment& env) const {
     // game fell back to when Intel's could not run).
     if (s.i("AAMode") == 4) s.set("AAMode", 1);
     if (s.i("FrameGen") == k_fgDropped) s.set("FrameGen", 1);
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: a native game's choices only (settings brought over from Windows / Proton)
+    if (env.native) {
+        if (s.i("AAMode") == 2 || s.i("AAMode") == 3) s.set("AAMode", 1);   // FSR / DLSS -> SMAA, as the game ran them
+        if (s.i("Fullscreen") == 2) s.set("Fullscreen", 1);                // exclusive -> borderless, as it ran
+        if (s.i("FrameGen") != 0) s.set("FrameGen", 0);
+    }
+#endif
     // GitHub #443 / #403: 3 or 4 players (2 / 3) are no longer offered - the games stop at their two-profile limit
     if (s.i("Players") > 1) s.set("Players", 1);
     // 0.6.6: Ambient occlusion was Default / On. 0.6.7 (GitHub #406, Shagg 21 Nov): Off (0) is offered again, so a
@@ -2946,7 +2968,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // 0.6.2 (GitHub #304): the graphics card chosen on the Graphics tab, by its name. Automatic (empty) sends nothing, and so
     // does a card that is not in this PC any more (the game then picks the card itself). The game matches part of the name,
     // case-insensitively; the whole name is sent. Every game (the renderer is shared).
-    if (avail("GraphicsCard")) {
+    if (avail("GraphicsCard") && !env.native) {   // COGBox-linux: a Windows card name saved earlier is not passed on
         const Option* co = find_option(g, "GraphicsCard");
         const std::string card = co ? sanitize_text(*co, s.str("GraphicsCard")) : std::string();
         if (!card.empty()) {
