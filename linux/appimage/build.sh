@@ -1,0 +1,41 @@
+#!/bin/bash
+# Monta o AppDir do COGBox-linux (launcher nativo + Gears 1/2/3 nativos) e a imagem squashfs.
+# Uso: linux/appimage/build.sh <versão> <pasta do COGBox 0.7.0 oficial extraído>
+#   Saída: linux/appimage/work/AppDir (roda com ./AppRun) e work/COGBox-linux.squashfs.
+#   O AppImage final = runtime type2 do projeto AppImage + a squashfs (ver README).
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+VER=${1:?versão}; UP=${2:?pasta do COGBox 0.7.0 extraído}
+W="$HERE/work"; A="$W/AppDir"; P="$A/usr/share/cogbox"
+rm -rf "$A"; mkdir -p "$P" "$A/usr/lib"
+# arquivos do COGBox oficial (sem nada de Windows: exes, DLLs, shared/, SHA256SUMS)
+for f in assets lang prompts recipes licenses README.txt LEGAL.md PRIVACY.md LICENSE.txt CONTRIBUTING.md stale_known.txt; do
+  cp -a "$UP/$f" "$P/"
+done
+cp "$REPO/Gears2-Native/cogbox/build-linux/CogBox" "$P/CogBox"
+# os jogos nativos; port/gowN.exe aponta para o binário nativo (o launcher lê dele as opções que o jogo tem)
+add_game() {   # $1 pasta, $2 port, $3 nome, $4 binário
+  local G="$P/$1"; mkdir -p "$G/native/lib" "$G/$2"
+  cp -a "$UP/$1/licenses" "$G/"
+  cp "$4" "$G/native/$3"
+  cp "$REPO/linux/runtime/cogbox-native.sh" "$REPO/linux/runtime/native-extra-args.txt" "$G/native/"
+  cp -a "$W/lib/." "$G/native/lib/"
+  ln -s "../native/$3" "$G/$2/$3.exe"
+  chmod +x "$G/native/cogbox-native.sh" "$G/native/$3"
+}
+add_game Gears1 port gow1 "$REPO/Gears1-Native/build/linux/gow1"
+add_game Gears2 port-tu6 gow2 "$REPO/Gears2-Native/build/linux-tu6/gow2"
+add_game Gears3 port-tu6 gow3 "$REPO/Gears3-Native/build/linux-tu6/gow3"
+mkdir -p "$P/Judgment" && cp -a "$UP/Judgment/licenses" "$P/Judgment/"   # ainda não portado
+cp -a "$W/libsdl/." "$A/usr/lib/"
+echo "$VER" > "$P/VERSION"
+cp "$HERE/AppRun" "$A/AppRun"
+cp "$HERE/cogbox-linux.desktop" "$A/"
+cp "$REPO/Gears2-Native/cogbox/art/cogbox-256.png" "$A/cogbox-linux.png"
+ln -sf cogbox-linux.png "$A/.DirIcon"
+# binários sem símbolos e a squashfs, no container (llvm-strip, mksquashfs)
+podman run --rm -v "$W:$W:z" --userns=keep-id cogbox-void-build sh -c \
+  "llvm-strip --strip-unneeded $P/CogBox $P/Gears*/native/gow* $P/Gears*/native/lib/librex*.so 2>/dev/null;
+   rm -f $W/COGBox-linux.squashfs; mksquashfs $A $W/COGBox-linux.squashfs -root-owned -noappend -comp zstd -Xcompression-level 19 -quiet"
+du -sh "$A" "$W/COGBox-linux.squashfs"
