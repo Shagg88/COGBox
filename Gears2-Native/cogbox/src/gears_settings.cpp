@@ -2489,7 +2489,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     const char* wineOccEnv = std::getenv("COGBOX_WINE_OCCLUSION");
     const bool wineOccOff = wineOccEnv && wineOccEnv[0] == '0';
     const bool wineQueries = env.wine && !env.mac && !wineOccOff && cap_exe(env, "gow2_renderer_query_wake_event");
-    const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && (!env.wine || wineQueries) && g != Game::Gears1 &&
+    const bool realOcclusion = (s.i("Api") == 0 || vkQueries) && (!env.wine || wineQueries) &&
+                               (g != Game::Gears1 || env.native) &&   // Linux port: fixed for Gears 1 (queries.h)
                                (g != Game::Gears2 || cap_exe(env, "gow2_renderer_queries"));
     if (realOcclusion) a.push_back("--gow2_renderer_queries=strict");
     // how-audit (Shagg: "the same way as on Windows"): under Wine / Proton the renderer now sleeps on the GPU's completion
