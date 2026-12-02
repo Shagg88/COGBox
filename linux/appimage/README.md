@@ -34,25 +34,48 @@ These modules are replaced by stubs in `linux_stubs.cpp`:
 
 ```bash
 MOUNT_ROOT=$HOME/Projetos/cogbox-linux linux/launcher/build.sh             # -> Gears2-Native/cogbox/build-linux/CogBox
-linux/appimage/build.sh 0.7.1-linux.9 <COGBox 0.7.1 release, extracted>   # -> work/AppDir + work/COGBox-linux.squashfs
-linux/appimage/package.sh 0.7.1-linux.9                                   # runtime + squashfs -> the .AppImage
+linux/appimage/build.sh 0.7.1-linux.10 <COGBox 0.7.1 release, extracted>  # -> work/AppDir + work/COGBox-linux.squashfs
+linux/appimage/package.sh 0.7.1-linux.10                                  # runtime + squashfs -> the .AppImage
 ```
 
 `build.sh` takes the upstream COGBox release files (0.7.1). It leaves out everything Windows-specific: the exes, the DLLs,
 `shared/` and `SHA256SUMS.txt`. Each `port/gowN.exe` is a link to the native binary, because the launcher reads from it
 which options the game has. `package.sh` downloads AppImage's official type2 runtime and puts it in front of the image.
 
+The bundled `libSDL3.so.0` links `libdecor-0.so.0` directly, so `build.sh` ships that too (from the build container).
+
+## Requirements
+
+- **glibc 2.38 or newer** and libstdc++ from GCC 13.2 or newer (`GLIBCXX_3.4.32`): Ubuntu 24.04, Fedora 39, Debian 13,
+  SteamOS 3.7 (Steam Deck) or newer, and current Arch-based distributions. Ubuntu 22.04, Debian 12, openSUSE Leap 15
+  and RHEL 9 are too old.
+- A Vulkan driver (Mesa or NVIDIA).
+- **NixOS:** run it with `appimage-run`, or set `programs.appimage.enable = true;` and `programs.appimage.binfmt = true;`.
+  NixOS needs this for every AppImage.
+
 ## At run time
 
 `AppRun` copies the program files once per version into `~/.local/share/COGBox-linux` (or `$COGBOX_HOME`) and starts the
-launcher from there, since the launcher keeps settings, saves and installed games beside itself.
+launcher from there, since the launcher keeps settings, saves and installed games beside itself. The libraries in
+`usr/lib` (SDL3, libdecor) are copied on every start, so a fix that keeps the version number still reaches existing
+installs.
 
 - On a new version, the program files are replaced. Saves, settings, games and an edited `native-extra-args.txt` are
   kept.
 - `COGBOX_HOME=~/Games/COGBox ./COGBox-linux.AppImage` uses an existing COGBox folder. The Windows game exes there are
   never replaced, so Proton keeps working with that folder too.
 
-## Status (0.7.1-linux.9, 2026-12-01)
+## Status (0.7.1-linux.10, 2026-12-02)
+
+New in linux.10:
+
+- **Ultrawide works on Linux.** Gears 2 and Gears 3 crashed on start with Ultrawide on (`Unhandled guest access
+  violation: write of guest 0x821D55A0`): the aspect constant in `.rdata` was unlocked only with `VirtualProtect`.
+  Judgment kept 16:9 silently (`mprotect` needs a page-aligned start). All four games now go through
+  `rex::memory::Protect` with a page-aligned range; tested at 3440:1440 in each.
+- **libdecor bundled.** The launcher failed to start where `libdecor` isn't installed (reported on NixOS).
+
+Tested up to linux.9:
 
 Tested on an FX-6300 + RX 580 PC and a Ryzen laptop with a Radeon 680M:
 
