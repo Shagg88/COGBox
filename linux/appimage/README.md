@@ -34,8 +34,8 @@ These modules are replaced by stubs in `linux_stubs.cpp`:
 
 ```bash
 MOUNT_ROOT=$HOME/Projetos/cogbox-linux linux/launcher/build.sh             # -> Gears2-Native/cogbox/build-linux/CogBox
-linux/appimage/build.sh 0.7.1-linux.7 <COGBox 0.7.1 release, extracted>   # -> work/AppDir + work/COGBox-linux.squashfs
-linux/appimage/package.sh 0.7.1-linux.7                                   # runtime + squashfs -> the .AppImage
+linux/appimage/build.sh 0.7.1-linux.8 <COGBox 0.7.1 release, extracted>   # -> work/AppDir + work/COGBox-linux.squashfs
+linux/appimage/package.sh 0.7.1-linux.8                                   # runtime + squashfs -> the .AppImage
 ```
 
 `build.sh` takes the upstream COGBox release files (0.7.1). It leaves out everything Windows-specific: the exes, the DLLs,
@@ -52,7 +52,7 @@ launcher from there, since the launcher keeps settings, saves and installed game
 - `COGBOX_HOME=~/Games/COGBox ./COGBox-linux.AppImage` uses an existing COGBox folder. The Windows game exes there are
   never replaced, so Proton keeps working with that folder too.
 
-## Status (0.7.1-linux.7, 2026-12-01)
+## Status (0.7.1-linux.8, 2026-12-01)
 
 Tested on an FX-6300 + RX 580 PC and a Ryzen laptop with a Radeon 680M:
 
@@ -63,6 +63,7 @@ Tested on an FX-6300 + RX 580 PC and a Ryzen laptop with a Radeon 680M:
 - adding DLC from a `.zip` (Gears 2's All Fronts Collection);
 - updating over an existing folder, with the launcher running, keeping saves, settings and edited options;
 - a COGBox folder copied to another PC and another GPU: it keeps its recorded shader pipelines.
+- Vsync in the launcher natively (Vulkan present mode without tearing), Gears 2 on the Ryzen laptop;
 - all four games after the Windows-only-path audit (runtime timers, events, thread priorities), on the Ryzen laptop;
 - Gears 3 movement without the twice-a-second judder, measured with the engine tick log (`--gow3_tick_log`, now on
   Linux too).

@@ -112,7 +112,8 @@ and the **game** itself. This fork changes them like this:
   - fixed on Linux: the mouse wheel skips empty weapon slots, the split-screen pause gate, button prompts that follow
     the connected pad (PlayStation, Steam Deck), and the freeze watchdog no longer crashes on an unmapped page.
 - **The launcher is ported to Linux** (AppImage) and starts the native builds. It lists only what works natively:
-  the DirectX 12, FSR / DLSS, frame generation and other Windows-only options are left out. It adds games, title
+  the DirectX 12, FSR / DLSS, frame generation and other Windows-only options are left out. Vsync is there: on Vulkan it
+  switches off the tearing present mode. It adds games, title
   updates and DLC from a `.zip` too, and the upstream update check is off.
 
 ## Build and install

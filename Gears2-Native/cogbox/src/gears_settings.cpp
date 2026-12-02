@@ -1282,7 +1282,13 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "walkkey") {   // GitHub #125: SDK patch 60 (the 0.4.5 runtime)
         if (!cap_rt(env, "keybind_walk")) return no(not_yet(gi, "needs its next build (SDK patch 60)"));
     } else if (f == "vsync") {   // launcher patch 0155
+#ifdef COGBOX_WIN32_SHIM
+        // COGBox-linux: the native runtime has no DirectX 12 (so no d3d12_present_vsync) and the option was hidden as
+        // "needs its next build"; on Vulkan vsync is the present mode (IMMEDIATE switched off, below)
+        if (!cap_rt(env, "vulkan_allow_present_mode_immediate")) return no(not_yet(gi, "needs its next build"));
+#else
         if (!cap_rt(env, "d3d12_present_vsync")) return no(not_yet(gi, "needs its next build (SDK patch 37)"));
+#endif
     }
     return Availability();
 }
@@ -3274,7 +3280,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             notes.push_back(std::string("launcher: frame pacing at the screen's exact rate ") + hz + " Hz");
         }
         if (vsync) {
-            a.push_back("--d3d12_present_vsync=true");
+            if (cap_rt(env, "d3d12_present_vsync")) a.push_back("--d3d12_present_vsync=true");   // COGBox-linux: not in the native runtime
             // 0.3.0 (Shagg 14:09, Gears 1 on Vulkan ran past its cap): the SDK's Vulkan presenter picks IMMEDIATE (no vsync)
             // whenever the driver offers it, and MAILBOX next - only FIFO waits for the screen. With vsync on, those two are
             // switched off so Vulkan gets FIFO like DirectX 12's vsync. (Runtime cvars; DirectX 12 ignores them.)
