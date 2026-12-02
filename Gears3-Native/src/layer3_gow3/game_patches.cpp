@@ -12,6 +12,7 @@
 #include <rex/filesystem.h>   // rex::path_to_utf8 (#193 log)
 #include <rex/filesystem/vfs.h>
 #include <rex/logging/macros.h>
+#include <rex/memory/utils.h>  // Linux port: rex::memory::Protect (VirtualProtect / mprotect)
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
@@ -1300,14 +1301,18 @@ void WriteGuestFloat(rex::Runtime* runtime, uint32_t addr, float expected, float
     REXLOG_WARN("{}: {:08X} holds {}, not {} ({}): left unchanged", what, addr, old_value, expected, gow3::addr::kVersion);
     return;
   }
-#ifdef _WIN32
-  DWORD old_protect = 0;
-  const bool lifted = VirtualProtect(p, 4, PAGE_READWRITE, &old_protect) != 0;
-#endif
+  // Linux port: rex::memory::Protect (VirtualProtect / mprotect). mprotect needs a page-aligned start, which the POSIX
+  // Protect does not do itself: without the write unlocked the store below faults (guest access violation).
+  const size_t page = rex::memory::page_size();
+  const uintptr_t first = reinterpret_cast<uintptr_t>(p) & ~uintptr_t(page - 1);
+  const size_t span = ((reinterpret_cast<uintptr_t>(p) + 4 - first) + page - 1) & ~(page - 1);
+  rex::memory::PageAccess old_access = rex::memory::PageAccess::kReadOnly;
+  if (!rex::memory::Protect(reinterpret_cast<void*>(first), span, rex::memory::PageAccess::kReadWrite, &old_access)) {
+    REXLOG_WARN("{}: {:08X} could not be unlocked - left at {}", what, addr, old_value);
+    return;
+  }
   for (int i = 0; i < 4; ++i) p[i] = uint8_t(bits >> (24 - 8 * i));
-#ifdef _WIN32
-  if (lifted) VirtualProtect(p, 4, old_protect, &old_protect);
-#endif
+  rex::memory::Protect(reinterpret_cast<void*>(first), span, old_access, nullptr);
   REXLOG_INFO("{}: {:08X} {} -> {}", what, addr, old_value, value);
 }
 // GitHub #220 (as Gears 2's #132): the camera's view offset counts a viewport as widescreen only within 16:9 +- 0.01

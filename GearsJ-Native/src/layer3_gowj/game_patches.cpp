@@ -1319,14 +1319,18 @@ void GowjApplyUltrawideIfRequested(rex::Runtime* runtime) {
       REXLOG_WARN("gowj_ultrawide: aspect float {:08X} is {}, not 16:9 - not changed", addr, old_value);
       continue;
     }
-    // Linux port: rex::memory::Protect (VirtualProtect / mprotect) instead of VirtualProtect
+    // Linux port: rex::memory::Protect (VirtualProtect / mprotect) instead of VirtualProtect. mprotect needs a
+    // page-aligned start, which the POSIX Protect does not do itself (EINVAL: the float was left at 16:9)
+    const size_t page = rex::memory::page_size();
+    const uintptr_t first = reinterpret_cast<uintptr_t>(p) & ~uintptr_t(page - 1);
+    const size_t span = ((reinterpret_cast<uintptr_t>(p) + 4 - first) + page - 1) & ~(page - 1);
     rex::memory::PageAccess old_access = rex::memory::PageAccess::kReadOnly;
-    if (!rex::memory::Protect(p, 4, rex::memory::PageAccess::kReadWrite, &old_access)) {
+    if (!rex::memory::Protect(reinterpret_cast<void*>(first), span, rex::memory::PageAccess::kReadWrite, &old_access)) {
       REXLOG_WARN("gowj_ultrawide: aspect float {:08X} could not be unlocked - not changed", addr);
       continue;
     }
     for (int i = 0; i < 4; ++i) p[i] = uint8_t(bits >> (24 - 8 * i));
-    rex::memory::Protect(p, 4, old_access, nullptr);
+    rex::memory::Protect(reinterpret_cast<void*>(first), span, old_access, nullptr);
     REXLOG_INFO("gowj_ultrawide: aspect float {:08X} {} -> {}", addr, old_value, value);
   }
   const bool a = rex::cvar::SetFlagByName("gow2_present_frame_aspect", "true");
