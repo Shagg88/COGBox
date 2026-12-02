@@ -229,17 +229,25 @@ int main() {
         CHECK(friends_changed(l1, l2));
     }
     {
-        const auto c = parse_region_counts(R"({"us":600,"oceania":50,"europe":1000})");
-        CHECK(c.size() == 3 && c.at("europe") == 1000 && c.at("us") == 600);
+        const auto c = parse_region_counts(R"({"us":600,"oceania":50,"europe":1000,"samerica":40})");
+        CHECK(c.size() == 4 && c.at("europe") == 1000 && c.at("us") == 600 && c.at("samerica") == 40);
+        CHECK(parse_region_counts(R"({"us":600,"oceania":50,"europe":1000})").size() == 3);   // an older server
+        CHECK(region_label(kSocialRegions[3], c, "players") == "S. America: ~40 players");
         CHECK(parse_region_counts("not json").empty());
         CHECK(region_label(kSocialRegions[0], c, "players") == "US: ~600 players");
         CHECK(region_label(kSocialRegions[1], c, "players") == "OCE: ~50 players");
         CHECK(region_label(kSocialRegions[0], {}, "players") == "US");
         CHECK(default_region_for_utc(-8 * 60) == "us");
         CHECK(default_region_for_utc(-5 * 60) == "us");
+        CHECK(default_region_for_utc(-4 * 60) == "us");
+        CHECK(default_region_for_utc(-3 * 60 - 30) == "us");     // Newfoundland
+        CHECK(default_region_for_utc(-3 * 60) == "samerica");   // Brazil, Argentina
+        CHECK(default_region_for_utc(-2 * 60) == "samerica");
+        CHECK(default_region_for_utc(-1 * 60) == "europe");
         CHECK(default_region_for_utc(1 * 60) == "europe");
         CHECK(default_region_for_utc(10 * 60) == "oceania");
         CHECK(region_or_default("europe", 10 * 60) == "europe");
+        CHECK(region_or_default("samerica", 1 * 60) == "samerica");
         CHECK(region_or_default("", 10 * 60) == "oceania");
         CHECK(region_or_default("mars", -5 * 60) == "us");
         CHECK(region_or_default("us-w", 10 * 60) == "us");  // the old US-W / US-E settings become US
@@ -257,6 +265,8 @@ int main() {
         CHECK(match_mode(m[0]) == std::string("KOTH"));
         CHECK(match_label(m[0]) == "KOTH \xC2\xB7 6/10 \xC2\xB7 Gears 3 \xC2\xB7 US");
         CHECK(match_label(m[1]) == "Match \xC2\xB7 10/10 \xC2\xB7 Judgment \xC2\xB7 Europe");   // no playlist: "Match"
+        { SocialMatch sa = m[1]; sa.region = "samerica";
+          CHECK(match_label(sa) == "Match \xC2\xB7 10/10 \xC2\xB7 Judgment \xC2\xB7 S. America"); }
         CHECK(m[1].full() && !m[0].full());
         CHECK(parse_matches("not json").empty());
         SocialMatch g2{}; g2.game = 0;

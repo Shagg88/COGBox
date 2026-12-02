@@ -210,7 +210,8 @@ std::map<std::string, int> parse_region_counts(const std::string& body) {
 }
 
 std::string default_region_for_utc(int minutes_east) {
-    if (minutes_east < -2 * 60) return "us";
+    if (minutes_east < -3 * 60) return "us";
+    if (minutes_east <= -2 * 60) return "samerica";
     if (minutes_east < 5 * 60) return "europe";
     return "oceania";
 }

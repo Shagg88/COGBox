@@ -1447,6 +1447,7 @@ that match is no longer open = そのマッチはもう募集していません
 that match is full = そのマッチは満員です
 # only with the social_tab.cpp change in p15 (region name, a friend's state)
 Europe = ヨーロッパ
+S. America = 南米
 Offline = オフライン
 Online - In Launcher = オンライン - ランチャー
 Playing = プレイ中

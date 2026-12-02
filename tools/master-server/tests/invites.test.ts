@@ -298,10 +298,11 @@ describe('join and invites', () => {
   it('population: players per region, across every game', async () => {
     const before = (await app.inject({ method: 'GET', url: '/api/v1/population/regions' })).json();
     const a = await claim(); const b = await claim();
-    const [wa, wb] = await Promise.all([open(a, `&role=game&title_id=${G3}&region=oceania`), open(b, `&role=game&title_id=${G2}&region=oceania`)]);
+    const [wa, wb] = await Promise.all([open(a, `&role=game&title_id=${G3}&region=oceania`), open(b, `&role=game&title_id=${G2}&region=samerica`)]);
     const now = (await app.inject({ method: 'GET', url: '/api/v1/population/regions' })).json();
-    expect(now.oceania).toBe(before.oceania + 2);
-    expect(Object.keys(now).sort()).toEqual(['europe', 'oceania', 'us']);
+    expect(now.oceania).toBe(before.oceania + 1);
+    expect(now.samerica).toBe(before.samerica + 1);
+    expect(Object.keys(now).sort()).toEqual(['europe', 'oceania', 'samerica', 'us']);
     await Promise.all([wa, wb].map((w) => new Promise((r) => { w.once('close', r); w.close(); })));
     await new Promise((r) => setTimeout(r, 100));
   });

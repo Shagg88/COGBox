@@ -1447,6 +1447,7 @@ that match is no longer open = 该比赛已不再开放
 that match is full = 该比赛已满
 # only with the social_tab.cpp change in p15 (region name, a friend's state)
 Europe = 欧洲
+S. America = 南美
 Offline = 离线
 Online - In Launcher = 在线 - 在启动器中
 Playing = 游戏中

@@ -1445,6 +1445,7 @@ that match is no longer open = quella partita non è più aperta
 that match is full = quella partita è piena
 # only with the social_tab.cpp change in p15 (region name, a friend's state)
 Europe = Europa
+S. America = Sud America
 Online - In Launcher = Online - nel launcher
 Playing = In gioco
 Playing Gears of War 2 = Gioca a Gears of War 2

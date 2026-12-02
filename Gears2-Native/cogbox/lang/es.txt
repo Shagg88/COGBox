@@ -1446,6 +1446,7 @@ that match is no longer open = esa partida ya no está abierta
 that match is full = esa partida está llena
 # only with the social_tab.cpp change in p15 (region name, a friend's state)
 Europe = Europa
+S. America = Sudamérica
 Offline = Sin conexión
 Online - In Launcher = En línea - en el launcher
 Playing = Jugando

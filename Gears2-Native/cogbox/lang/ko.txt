@@ -1447,6 +1447,7 @@ that match is no longer open = 그 매치는 더 이상 열려 있지 않습니�
 that match is full = 그 매치는 가득 찼습니다
 # only with the social_tab.cpp change in p15 (region name, a friend's state)
 Europe = 유럽
+S. America = 남미
 Offline = 오프라인
 Online - In Launcher = 온라인 - 런처
 Playing = 플레이 중
