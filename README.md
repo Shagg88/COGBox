@@ -111,6 +111,15 @@ and the **game** itself. This fork changes them like this:
   - a laptop with two GPUs now uses the discrete one, as on Windows;
   - fixed on Linux: the mouse wheel skips empty weapon slots, the split-screen pause gate, button prompts that follow
     the connected pad (PlayStation, Steam Deck), and the freeze watchdog no longer crashes on an unmapped page.
+- **AMD FSR on Linux, 1.0 and 3.1.**
+  - **FSR 1.0** ("Upscaling filter: AMD FSR 1.0"): edge-adaptive upscaling (EASU) plus its sharpening (RCAS) wherever
+    the picture is enlarged to the window, any GPU. On a Ryzen laptop (Radeon 680M), Gears 3 at 720p with FSR 1.0 ran
+    at 46 FPS against 29 at 1080p.
+  - **FSR 3.1** (Anti-aliasing: FSR): AMD's temporal upscaler, from AMD's FidelityFX SDK 1.1.4 sources (MIT) built for
+    Linux as `libamd_fidelityfx_vk.so` — AMD ships that library for Windows only. The build kit is in
+    [linux/ffx_linux](linux/ffx_linux) (from NX2navi and xplane-fsr3), with a fix for AMD GPUs: AMD's Vulkan backend
+    called functions of extensions the GPU offers but the game didn't enable (a crash on RADV). Tested: Gears 3 on a
+    Radeon 680M. FSR 4 and frame generation are not there yet.
 - **The launcher is ported to Linux** (AppImage) and starts the native builds. It lists only what works natively:
   the DirectX 12, FSR / DLSS, frame generation and other Windows-only options are left out. Vsync is there: on Vulkan it
   switches off the tearing present mode. It adds games, title
