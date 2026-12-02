@@ -96,6 +96,21 @@ and the **game** itself. This fork changes them like this:
   finished GPU work every millisecond, and Gears 3's and Judgment's game thread spun while it waited for the GPU. Both now
   sleep until the GPU signals. Gears 3 on the FX-6300 went from about 295% to 195% CPU at the same FPS; on the Ryzen
   laptop's APU, which shares its power between the CPU and the GPU, it went from about 27 to about 32 FPS.
+- **Windows-only paths audited for Linux.** A review of every Windows-only branch (renderer, games, runtime) found more
+  of the same:
+  - the runtime's timer queue spun and slept 1 ms at a time (about a quarter of a core in Gears 1 on the Ryzen laptop)
+    and now waits for the exact deadline;
+  - a guest `Sleep(0)` slept ~150 µs instead of yielding, because of a constant that is -1 on Windows and 8 on Linux;
+  - an event or semaphore signal woke every waiting thread instead of one, and every guest clock read could sleep on
+    a mutex;
+  - the timer slack is 1 ns instead of Linux's 50 µs;
+  - thread priorities were Windows-only: the render thread is now raised, and the background shader work is lowered
+    while you play, relative to the game's own priority;
+  - more object-table scans read in batches: a 200–700 ms hitch when a player joined online (Gears 1/2, Judgment),
+    others after a checkpoint and on the first class lookup;
+  - a laptop with two GPUs now uses the discrete one, as on Windows;
+  - fixed on Linux: the mouse wheel skips empty weapon slots, the split-screen pause gate, button prompts that follow
+    the connected pad (PlayStation, Steam Deck), and the freeze watchdog no longer crashes on an unmapped page.
 - **The launcher is ported to Linux** (AppImage) and starts the native builds. It lists only what works natively:
   the DirectX 12, FSR / DLSS, frame generation and other Windows-only options are left out. It adds games, title
   updates and DLC from a `.zip` too, and the upstream update check is off.
