@@ -2193,7 +2193,12 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     if (!env.online_server.empty() && cap_rt(env, "net_master_server")) {
         a.insert(a.end(), { "--net_online=true", "--net_live_emulation=true", "--net_master_server=" + q(env.online_server) });
         if (!env.online_stun.empty()) a.push_back("--net_stun_server=" + env.online_stun);
-        if (!env.online_region.empty() && cap_rt(env, "net_region")) a.push_back("--net_region=" + env.online_region);
+        if (!env.online_region.empty() && cap_rt(env, "net_region")) {
+            // SDK patch 144: a runtime without South America would read it as Any (and host lobbies no S. America search
+            // finds): such a game plays in US, the region those players had before.
+            const bool known = env.online_region != "samerica" || cap_rt(env, "samerica");
+            a.push_back("--net_region=" + (known ? env.online_region : std::string("us")));
+        }
         // GitHub #485: the friends' pop-ups the player turned off (only an exe that has the switches)
         if (!env.social_notify_online && cap_exe(env, "cogbox_social_notify_online")) a.push_back("--cogbox_social_notify_online=false");
         if (!env.social_notify_playing && cap_exe(env, "cogbox_social_notify_playing")) a.push_back("--cogbox_social_notify_playing=false");

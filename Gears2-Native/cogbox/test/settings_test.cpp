@@ -776,6 +776,13 @@ int summary() {
         const std::vector<std::string> b = build_args(Game::Gears3, Version::TitleUpdate, s, e, nullptr);
         const bool sent = std::find(b.begin(), b.end(), "--net_region=europe") != b.end();
         if (sent != (on != 0)) { std::cout << "FAIL region arg (" << on << ")\n"; ++fails; }
+        e.online_region = "samerica";   // SDK patch 144: sent as is; a runtime without it plays in US
+        const std::vector<std::string> sa = build_args(Game::Gears3, Version::TitleUpdate, s, e, nullptr);
+        if ((std::find(sa.begin(), sa.end(), "--net_region=samerica") != sa.end()) != (on != 0)) { std::cout << "FAIL samerica arg\n"; ++fails; }
+        e.cap.runtime_has = [](const std::string& n) { return n != "samerica"; };
+        const std::vector<std::string> old = build_args(Game::Gears3, Version::TitleUpdate, s, e, nullptr);
+        if ((std::find(old.begin(), old.end(), "--net_region=us") != old.end()) != (on != 0)) { std::cout << "FAIL samerica on an old runtime\n"; ++fails; }
+        e.cap.runtime_has = e.cap.exe_has;
         e.online_region.clear();
         const std::vector<std::string> c = build_args(Game::Gears3, Version::TitleUpdate, s, e, nullptr);
         for (const std::string& x : c) if (x.rfind("--net_region", 0) == 0) { std::cout << "FAIL region arg for Any\n"; ++fails; }
