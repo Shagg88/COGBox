@@ -46,6 +46,8 @@ include(${GN_LAYER0_HOME}/cmake/gn_translator_id.cmake)  # 0.7.0: the DXBC store
 gn_translator_id(gn_layer0_xenos ${GN_LAYER0_DIR})
 include(${GN_LAYER0_HOME}/cmake/spirv_opt.cmake)  # 0.6.1: SPIRV-Tools' optimiser for the Vulkan shader path
 gn_add_spirv_opt(gn_layer0_xenos ${GN_THIRD_PARTY})
+include(${GN_LAYER0_HOME}/cmake/fsr_linux.cmake)  # COGBox-linux: AMD FSR 3.1 on Linux
+gn_add_fsr_linux(gn_layer0_xenos ${GN_THIRD_PARTY} ${GN_LAYER0_DIR})
 target_include_directories(gn_layer0_xenos PRIVATE ${GN_THIRD_PARTY}/flip/src/cpp/tool)
 if(NOT WIN32)  # Linux port: stb_image / stb_image_write (public domain), as in Gears 2
     target_include_directories(gn_layer0_xenos PRIVATE ${GN_THIRD_PARTY}/stb)

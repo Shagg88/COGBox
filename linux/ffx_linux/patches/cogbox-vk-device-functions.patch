@@ -1,0 +1,37 @@
+--- a/sdk/src/backends/vk/ffx_vk.cpp	2026-12-01 23:18:28.059635922 -0300
++++ b/sdk/src/backends/vk/ffx_vk.cpp	2026-12-01 23:18:38.376304026 -0300
+@@ -1511,6 +1511,10 @@
+         backendContext->vkFunctionTable.vkDestroyShaderModule = (PFN_vkDestroyShaderModule)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkDestroyShaderModule");
+         backendContext->vkFunctionTable.vkGetBufferMemoryRequirements = (PFN_vkGetBufferMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements");
+         backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR = (PFN_vkGetBufferMemoryRequirements2KHR)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements2KHR");
++        // COGBox-linux: the KHR name is there only when VK_KHR_get_memory_requirements2 is enabled on the device; a
++        // Vulkan 1.1+ device that did not enable it has the core function (else the call below jumped to address 0)
++        if (!backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR)
++            backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR = (PFN_vkGetBufferMemoryRequirements2KHR)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements2");
+         backendContext->vkFunctionTable.vkGetImageMemoryRequirements = (PFN_vkGetImageMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetImageMemoryRequirements");
+         backendContext->vkFunctionTable.vkAllocateDescriptorSets = (PFN_vkAllocateDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkAllocateDescriptorSets");
+         backendContext->vkFunctionTable.vkFreeDescriptorSets = (PFN_vkFreeDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkFreeDescriptorSets");
+@@ -1669,7 +1673,8 @@
+ 
+             uint32_t memoryTypeBits = 0;
+             /// Enable usage of dedicated memory for Breadcrumbs buffers only when is required by the implementation
+-            if (devCaps.dedicatedAllocationSupported)
++            // COGBox-linux: the capabilities come from what the GPU offers, not from what the device enabled
++            if (devCaps.dedicatedAllocationSupported && backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR)
+             {
+                 // Decide whether use dedicated memory or not
+                 VkBufferMemoryRequirementsInfo2 bufferReq = {};
+@@ -1737,11 +1742,11 @@
+             }
+ 
+             // Will switch to use vkCmdWriteBufferMarkerAMD() to write breadcrumbs into the buffer instead of vkCmdFillBuffer() for ensuring proper ordering of writes
+-            if (devCaps.bufferMarkerSupported)
++            if (devCaps.bufferMarkerSupported && backendContext->vkFunctionTable.vkCmdWriteBufferMarkerAMD)   // COGBox-linux: enabled on the device?
+                 backendContext->breadcrumbsFlags |= BackendContext_VK::BREADCRUMBS_BUFFER_MARKER_ENABLED;
+ 
+             // Together with BREADCRUMBS_BUFFER_MARKER_ENABLED flag will switch to vkCmdWriteBufferMarker2AMD() to use new synchronization facilities
+-            if (devCaps.extendedSynchronizationSupported)
++            if (devCaps.extendedSynchronizationSupported && backendContext->vkFunctionTable.vkCmdWriteBufferMarker2AMD)   // COGBox-linux
+                 backendContext->breadcrumbsFlags |= BackendContext_VK::BREADCRUMBS_SYNCHRONIZATION2_ENABLED;
+         }
+     }
