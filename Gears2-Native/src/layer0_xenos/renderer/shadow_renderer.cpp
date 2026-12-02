@@ -73,6 +73,11 @@ void XenosRendererFatal(const std::string& why, bool vulkan);   // d3d12_backend
 #include <rex/system/interfaces/graphics.h>
 #include <rex/system/xvideo.h>
 #include <rex/kernel/xboxkrnl/video.h>
+#include <xenos/thread_priority.h>
+#ifndef _WIN32
+#include <sched.h>
+#include <time.h>
+#endif
 #ifdef _WIN32
 #include <rex/ui/d3d12/d3d12_presenter.h>
 #include <rex/ui/d3d12/d3d12_provider.h>
@@ -1787,6 +1792,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user))
       return (uint64_t(kernel.dwHighDateTime) << 32 | kernel.dwLowDateTime) +
              (uint64_t(user.dwHighDateTime) << 32 | user.dwLowDateTime);
+#else
+    // COGBox-linux: the same 100 ns units from the thread's CPU clock (it returned 0: no render-thread CPU in the logs)
+    timespec ts{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) return (uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec)) / 100;
 #endif
     return 0;
   }
@@ -2432,6 +2441,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         raised = want_raised;
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(), raised ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_LOWEST);
+#else
+        // COGBox-linux: the same (thread_priority.h), only where the thread can be put back to normal on a loading screen
+        if (::xenos::CanRestoreNormal()) ::xenos::SetCurrentThreadPriority(raised ? 0 : -2);
 #endif
       }
       const uint64_t h = XXH3_64bits(c.bytes.data(), c.bytes.size()) ^ (c.is_vertex ? 0x5653ull : 0ull);
@@ -16474,6 +16486,15 @@ uint32_t XenosUsableProcessors() {  // 0.6.3
     if (GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask) && process_mask) {
       count = uint32_t(std::popcount(uint64_t(process_mask)));
       source = "process affinity mask";
+    }
+#else
+    // COGBox-linux: the CPUs this process may run on (taskset, cgroup cpusets, a launcher pinning the game), as Windows'
+    // affinity mask - hardware_concurrency counts every online CPU
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof(set), &set) == 0 && CPU_COUNT(&set) > 0) {
+      count = uint32_t(CPU_COUNT(&set));
+      source = "process affinity";
     }
 #endif
     // A mask covers one processor group (64 at most): a bigger PC whose mask shows its whole group is not "small".

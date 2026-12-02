@@ -9,6 +9,10 @@
 #include "xenos/gpu_system.h"
 #include "xenos/display_size.h"
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
 #include <xenos/dev_tools.h>
 #include <xenos/frame_limiter.h>
 
@@ -92,7 +96,14 @@ REXCVAR_DEFINE_BOOL(gow2_gpu_vblank_deadline, true, "Gears2",
                     "burst. false = as before: a flat 1 ms sleep between checks (vblanks up to ~2 ms late, the 1000 Hz "
                     "mode ~600 Hz on Windows)");
 
-REXCVAR_DEFINE_INT32(gow2_gpu_vblank_spin_us, 1000, "Gears2",
+// COGBox-linux: 100 on Linux - a timed wait there ends within a few us of its deadline (the runtime sets a 1 ns timer
+// slack), so the 1 ms spin Windows' timer needs is ~6% of a core for nothing
+#ifdef _WIN32
+#define GN_VBLANK_SPIN_DEFAULT 1000
+#else
+#define GN_VBLANK_SPIN_DEFAULT 100
+#endif
+REXCVAR_DEFINE_INT32(gow2_gpu_vblank_spin_us, GN_VBLANK_SPIN_DEFAULT, "Gears2",
                      "how-audit (A/B, with --gow2_gpu_vblank_deadline): how much of each vblank at the video mode's rate "
                      "is spun (yield loop) after the high-resolution wait, in microseconds (0 - 1000). 1000 = 0.7.0 / Xenia "
                      "Edge (about 6% of a core at 60 Hz); a smaller value spins less, and a vblank can then come up to "
@@ -285,11 +296,20 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
   // lists - the Intel one. Unless the player set vulkan_device, pick the first discrete GPU (then integrated, then any)
   // by the loader's own order, the order the SDK numbers vulkan_device in.
   void PreferDiscreteVulkanDevice() {
-#if GN_SDK_VULKAN && defined(_WIN32)  // Linux port: one card, the loader picks it
+#if GN_SDK_VULKAN
     if (PlayerSet("vulkan_device")) return;   // the player's choice
+#ifdef _WIN32
     HMODULE lib = LoadLibraryW(L"vulkan-1.dll");
     if (!lib) return;
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(lib, "vkGetInstanceProcAddr"));
+#else
+    // COGBox-linux: the same choice (it was Windows-only: "one card, the loader picks it"). On a laptop with two GPUs
+    // Mesa's device-select layer usually lists the one driving the screen first - the integrated one - unless
+    // DRI_PRIME / prime-run is set, and the SDK took that one. The player's vulkan_device still wins.
+    void* lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return;
+    auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+#endif
     auto create = gipa ? reinterpret_cast<PFN_vkCreateInstance>(gipa(nullptr, "vkCreateInstance")) : nullptr;
     VkInstance inst = VK_NULL_HANDLE;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -319,7 +339,11 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
       }
       if (destroy) destroy(inst, nullptr);
     }
+#ifdef _WIN32
     FreeLibrary(lib);
+#else
+    dlclose(lib);
+#endif
 #endif
   }
 

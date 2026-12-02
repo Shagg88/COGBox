@@ -45,6 +45,7 @@
 #include <thread>
 #include <system_error>
 #include <unordered_set>
+#include <xenos/thread_priority.h>
 #ifdef GN_SPIRV_OPT
 #include <spirv-tools/optimizer.hpp>
 #endif
@@ -1680,7 +1681,10 @@ __declspec(dllimport) int __stdcall SetThreadPriority(void* thread, int priority
 }
 static void SpvThreadPriority(bool live) { SetThreadPriority(GetCurrentThread(), live ? 0 : -2); }  // NORMAL / LOWEST
 #else
-static void SpvThreadPriority(bool) {}
+// COGBox-linux: the same levels (thread_priority.h), only where a lowered thread can be put back to normal
+static void SpvThreadPriority(bool live) {
+  if (::xenos::CanRestoreNormal()) ::xenos::SetCurrentThreadPriority(live ? 0 : -2);
+}
 #endif
 void ShaderCache::SpvWorker() {
   bool live_now = true;

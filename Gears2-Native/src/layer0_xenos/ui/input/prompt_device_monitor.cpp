@@ -32,6 +32,8 @@
 #endif
 #include <windows.h>
 #include <Xinput.h>
+#else
+#include <dlfcn.h>
 #endif
 
 // Rework of PR #117: "auto" by default, but an Xbox / XInput pad keeps the game's own prompts (no overlay); the other
@@ -149,6 +151,35 @@ bool GameWindowInFront() {
   GetWindowThreadProcessId(fg, &pid);
   return pid == GetCurrentProcessId();
 }
+#else
+// COGBox-linux: the same SDL3 gamepad queries, from the SDL inside the runtime (librexruntime.so exports them). The
+// Linux build had no way to see the pad's kind (no Raw Input, and this lookup was Windows-only), so the button prompts
+// never followed a PlayStation or Steam Deck pad.
+struct SdlGamepadApi {
+  using SDL_JoystickID = uint32_t;
+  using GetGamepadsFn = SDL_JoystickID* (*)(int* count);
+  using FreeFn = void (*)(void* mem);
+  using GetGamepadTypeForIDFn = int (*)(SDL_JoystickID instance_id);
+  using GetGamepadVendorForIDFn = uint16_t (*)(SDL_JoystickID instance_id);
+  using GetGamepadProductForIDFn = uint16_t (*)(SDL_JoystickID instance_id);
+  using GetGamepadNameForIDFn = const char* (*)(SDL_JoystickID instance_id);
+  GetGamepadsFn GetGamepads = nullptr;
+  FreeFn Free = nullptr;
+  GetGamepadTypeForIDFn GetGamepadTypeForID = nullptr;
+  GetGamepadVendorForIDFn GetGamepadVendorForID = nullptr;
+  GetGamepadProductForIDFn GetGamepadProductForID = nullptr;
+  GetGamepadNameForIDFn GetGamepadNameForID = nullptr;
+  bool Resolve() {
+    if (GetGamepads && Free) return true;
+    GetGamepads = reinterpret_cast<GetGamepadsFn>(dlsym(RTLD_DEFAULT, "SDL_GetGamepads"));
+    Free = reinterpret_cast<FreeFn>(dlsym(RTLD_DEFAULT, "SDL_free"));
+    GetGamepadTypeForID = reinterpret_cast<GetGamepadTypeForIDFn>(dlsym(RTLD_DEFAULT, "SDL_GetGamepadTypeForID"));
+    GetGamepadVendorForID = reinterpret_cast<GetGamepadVendorForIDFn>(dlsym(RTLD_DEFAULT, "SDL_GetGamepadVendorForID"));
+    GetGamepadProductForID = reinterpret_cast<GetGamepadProductForIDFn>(dlsym(RTLD_DEFAULT, "SDL_GetGamepadProductForID"));
+    GetGamepadNameForID = reinterpret_cast<GetGamepadNameForIDFn>(dlsym(RTLD_DEFAULT, "SDL_GetGamepadNameForID"));
+    return GetGamepads != nullptr && Free != nullptr;
+  }
+};
 #endif
 
 }  // namespace
@@ -420,7 +451,7 @@ std::optional<DeviceStyle> PromptDeviceMonitor::DetectConnectedRawInputPadStyle(
 
 std::optional<DeviceStyle> PromptDeviceMonitor::ScanConnectedPadStyle() const {
   if (auto raw = DetectConnectedRawInputPadStyle()) return raw;
-#ifdef _WIN32
+  {  // COGBox-linux: on every platform (SdlGamepadApi above)
   static SdlGamepadApi sdl;  // monitor thread only
   if (sdl.Resolve()) {
     int count = 0;
@@ -437,7 +468,7 @@ std::optional<DeviceStyle> PromptDeviceMonitor::ScanConnectedPadStyle() const {
     if (ids) sdl.Free(ids);
     if (found) return found;
   }
-#endif
+  }
   if (IsSteamDeckEnvironment()) return DeviceStyle::kSteamDeck;
   return std::nullopt;
 }

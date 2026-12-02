@@ -32,6 +32,7 @@
 #include <unordered_set>
 #include <thread>
 #include <vector>
+#include <xenos/thread_priority.h>
 
 // Job 629 (keyboard button prompts, GitHub #41): re-encoding a prompt sheet after our key caps are drawn over it.
 // stb_dxt (public domain, Fabian Giesen / Sean Barrett).
@@ -2610,6 +2611,8 @@ __declspec(dllimport) int __stdcall SetThreadPriority(void* thread, int priority
 void TextureCache::PackWorker() {
 #ifdef _WIN32
   SetThreadPriority(GetCurrentThread(), -1);  // BELOW_NORMAL: disk work, the game's threads come first
+#else
+  ::xenos::SetCurrentThreadPriority(-1);   // COGBox-linux: below normal too (nice +5; thread_priority.h)
 #endif
   for (;;) {
     std::pair<uint64_t, std::filesystem::path> job;

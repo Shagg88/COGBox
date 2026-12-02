@@ -42,6 +42,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <xenos/thread_priority.h>
 
 REXCVAR_DEFINE_INT32(gow2_pm4_shadow, 0, "Gears2",
                      "Stage 5B: run our own PM4 processor next to the SDK's and compare the GPU state at every draw; "
@@ -417,6 +418,10 @@ class RenderPipe {
     if (auto fn = reinterpret_cast<SetDesc>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")))
       fn(GetCurrentThread(), L"GPU Render (ours)");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#else
+    // COGBox-linux: highest too (nice -5), where RLIMIT_NICE allows it; else it stays normal (thread_priority.h)
+    if (!::xenos::SetCurrentThreadPriority(2))
+      REXLOG_INFO("gow2_renderer: render thread left at normal priority (RLIMIT_NICE does not allow a higher one)");
 #endif
     for (;;) {
       std::unique_ptr<Block> b;
@@ -908,14 +913,23 @@ uint32_t XenosTakeNewUcode(XenosUcodeVisitor visitor, void* ctx) {  // patch 005
 
 XenosConstGenerations XenosConstGens() { return g_const_gens; }
 
+// COGBox-linux: threads in XenosWaitGuestWrite now. A wake is a futex syscall on Linux even with nobody waiting
+// (Windows' WakeByAddressAll stays in user mode then), and it runs for every ring kick and fence write. The waiter
+// counts itself in before it checks the sequence and the writer bumps the sequence before it reads the count (both
+// seq_cst), so either the writer sees the waiter or the waiter sees the new sequence.
+static std::atomic<uint32_t> g_guest_write_waiters{0};
+
 void XenosNotifyGuestWrite() {
-  g_guest_write_seq.fetch_add(1, std::memory_order_acq_rel);
-  WakeByAddressAll(&g_guest_write_seq);
+  g_guest_write_seq.fetch_add(1, std::memory_order_seq_cst);
+  if (g_guest_write_waiters.load(std::memory_order_seq_cst)) WakeByAddressAll(&g_guest_write_seq);
 }
 
 void XenosWaitGuestWrite(uint32_t seen, uint32_t timeout_ms) {
   if (g_guest_write_seq.load(std::memory_order_acquire) != seen) return;
-  WaitOnAddress(&g_guest_write_seq, &seen, sizeof(seen), timeout_ms);  // returns early on any write; spurious wakes ok
+  g_guest_write_waiters.fetch_add(1, std::memory_order_seq_cst);
+  if (g_guest_write_seq.load(std::memory_order_seq_cst) == seen)
+    WaitOnAddress(&g_guest_write_seq, &seen, sizeof(seen), timeout_ms);  // returns early on any write; spurious wakes ok
+  g_guest_write_waiters.fetch_sub(1, std::memory_order_relaxed);
 }
 
 bool XenosPm4DeferWrite(uint32_t physical, const void* bytes, uint32_t size) {
