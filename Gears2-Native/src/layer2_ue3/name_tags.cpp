@@ -258,8 +258,9 @@ void Ue3NameTagsTick(bool (*objects_ready)(), const Ue3NameTagStyle& style) {
   struct Want { uint32_t object; std::string name; };
   std::vector<Want> all;
   bool change = false;
-  for (const uint32_t o : obj::AllObjects()) {
-    if (!obj::IsA(o, cls)) continue;
+  // COGBox-linux: the classes read in batches, not an IsA (several syscalls on Linux) per object of the table - a
+  // 200-700 ms game-thread hitch each time a player joined or was renamed
+  for (const uint32_t o : obj::FindInstancesOfWithDefaults(cls)) {
     bool plain = true, changed = false;
     std::string name = TaggedName(o, &plain, &changed);
     if (!plain) return;  // a name we could not give back exactly: leave every name alone

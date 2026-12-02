@@ -59,6 +59,9 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 namespace {
 namespace obj = ue3::obj;
@@ -516,7 +519,14 @@ static SetGamePausedFn PauseGateFn() {
   }();
   return fn;
 #else
-  return nullptr;
+  // COGBox-linux: the runtime exports it on Linux too (SDK input_system.cpp); it was never looked up here
+  static SetGamePausedFn fn = [] {
+    auto f = reinterpret_cast<SetGamePausedFn>(dlsym(RTLD_DEFAULT, "rex_input_set_game_paused"));
+    REXLOG_INFO("gowj_pause_gate: split screen with the full-window pause menu - {} (GitHub #468)",
+                f ? "Start from the other players is held back while one has paused" : "this runtime has no pause gate (older than 074)");
+    return f;
+  }();
+  return fn;
 #endif
 }
 static void PauseGateTick() {

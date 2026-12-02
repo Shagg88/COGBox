@@ -144,6 +144,43 @@ void Read32Many(const uint32_t* addrs, uint32_t* out, size_t n) {
 #endif
 }
 
+// COGBox-linux: n reads of `each` bytes (out: n * each bytes; a failed read is left all zeros), batched as Read32Many
+void ReadBytesMany(const uint32_t* addrs, uint8_t* out, size_t each, size_t n) {
+  std::memset(out, 0, each * n);
+#ifndef _WIN32
+  constexpr size_t kChunk = 1024;   // IOV_MAX
+  std::vector<struct iovec> local, remote;
+  std::vector<size_t> idx;
+  for (size_t i = 0; i < n;) {
+    local.clear(), remote.clear(), idx.clear();
+    for (; i < n && idx.size() < kChunk; ++i) {
+      const uint32_t a = addrs[i];
+      if (a < 0x10000 || uint64_t(a) + each > 0xC0000000ull || (a >= 0x7FC00000 && a < 0x80000000)) continue;
+      bool ok = true;
+      for (uint32_t page = a & ~4095u; ok && page <= uint32_t(a + each - 1); page += 4096) ok = GuestPageReadable(page);
+      if (!ok) continue;
+      local.push_back({out + i * each, each});
+      remote.push_back({Host(a), each});
+      idx.push_back(i);
+    }
+    for (size_t done = 0; done < idx.size();) {
+      const size_t left = idx.size() - done;
+      const ssize_t r = process_vm_readv(getpid(), local.data() + done, left, remote.data() + done, left, 0);
+      done += r > 0 ? size_t(r) / each : 0;   // whole elements only (never split)
+      if (done < idx.size()) {                // this one failed: freed since its page was seen
+        const size_t k = idx[done++];
+        std::memset(out + k * each, 0, each);
+        for (uint32_t page = addrs[k] & ~4095u; page <= uint32_t(addrs[k] + each - 1); page += 4096)
+          g_readablePages[page >> 17].fetch_and(~(1u << ((page >> 12) & 31)), std::memory_order_relaxed);
+      }
+    }
+  }
+#else
+  for (size_t i = 0; i < n; ++i)
+    if (!Copy(addrs[i], out + i * each, each)) std::memset(out + i * each, 0, each);
+#endif
+}
+
 // one word of each object (at offset off), read in batches (Read32Many)
 std::vector<uint32_t> FieldOfEach(const std::vector<uint32_t>& objs, uint32_t off) {
   std::vector<uint32_t> addrs(objs.size()), out(objs.size());
@@ -513,8 +550,25 @@ bool NameKey(const std::string& full, uint32_t* index, uint32_t* number) {
   if (!g_names) return false;
   // up to the table's count (TArray {data, count, max} in the engine's global; empty slots are skipped)
   const uint32_t count = g_namesVar ? std::min<uint32_t>(Read32(g_namesVar + 4), 2000000) : 1000000;
-  for (; scanned < count; scanned++)
-    if (const uint32_t entry = Read32(g_names + 4 * scanned)) byText.emplace(EntryName(entry), scanned);
+  // COGBox-linux: in batches (Read32Many / ReadBytesMany): ~100-200k names were two syscalls each on Linux, a
+  // 150-300 ms game-thread hitch for the first class looked up (the path-choice watcher, say)
+  while (scanned < count) {
+    const uint32_t n = std::min<uint32_t>(count - scanned, 8192);
+    std::vector<uint32_t> addrs(n), entries(n);
+    for (uint32_t i = 0; i < n; ++i) addrs[i] = g_names + 4 * (scanned + i);
+    Read32Many(addrs.data(), entries.data(), n);
+    std::vector<uint32_t> text_at, slot;
+    for (uint32_t i = 0; i < n; ++i)
+      if (entries[i]) text_at.push_back(entries[i] + 8), slot.push_back(scanned + i);
+    constexpr size_t kText = 95;   // as EntryName
+    std::vector<uint8_t> text(text_at.size() * kText);
+    ReadBytesMany(text_at.data(), text.data(), kText, text_at.size());
+    for (size_t k = 0; k < text_at.size(); ++k) {
+      const char* t = reinterpret_cast<const char*>(text.data() + k * kText);
+      byText.emplace(std::string(t, strnlen(t, kText)), slot[k]);
+    }
+    scanned += n;
+  }
   const auto it = byText.find(base);
   if (it == byText.end()) return false;
   *index = it->second;
@@ -529,10 +583,10 @@ uint32_t FindObject(const char* name) {
   if (!NameKey(name, &index, &number)) return 0;   // (a name nothing has made yet: no such object)
   std::vector<uint32_t> table(g_objectCount);
   if (!g_objectCount || !Copy(g_objects, table.data(), table.size() * 4)) return 0;
-  for (uint32_t raw : table) {
-    const uint32_t o = Swap(raw);
-    if (o && Read32(o + 44) == index && Read32(o + 48) == number) return o;
-  }
+  const std::vector<uint32_t> objs = TableObjects(table);
+  const std::vector<uint32_t> names = FieldOfEach(objs, 44);   // COGBox-linux: batched (Read32Many)
+  for (size_t i = 0; i < objs.size(); ++i)
+    if (names[i] == index && Read32(objs[i] + 48) == number) return objs[i];
   return 0;
 }
 
@@ -548,28 +602,46 @@ std::vector<uint32_t> AllObjects() {
   return out;
 }
 
-std::vector<uint32_t> FindInstancesOf(uint32_t cls) {
+namespace {
+// COGBox-linux: (cls, class) -> the class is cls or derives from it, kept between calls (classes are not freed while
+// in use, as FindInstancesOfRange's cache). FindInstancesOf rebuilt it on every call: a class-chain walk of single
+// reads (each a syscall on Linux) for every class in the table, ~15-30k reads a call (checkpoint stream, squad slots).
+bool DerivesCached(uint32_t cls, uint32_t c) {
+  static std::mutex m;
+  static std::unordered_map<uint64_t, bool> cache;
+  const uint64_t key = (uint64_t(cls) << 32) | c;
+  {
+    std::lock_guard lock(m);
+    if (const auto it = cache.find(key); it != cache.end()) return it->second;
+  }
+  bool sub = false;
+  for (uint32_t k = c, guard = 0; k && guard < 64; k = Read32(k + 64), guard++)
+    if (k == cls) { sub = true; break; }
+  std::lock_guard lock(m);
+  if (cache.size() > 65536) cache.clear();
+  cache.emplace(key, sub);
+  return sub;
+}
+}  // namespace
+
+namespace {
+std::vector<uint32_t> InstancesOf(uint32_t cls, bool with_defaults) {
   std::vector<uint32_t> out;
-  std::unordered_map<uint32_t, bool> isSub;  // class -> derives from cls
+  if (!cls) return out;
   const std::vector<uint32_t> objs = AllObjects();
   const std::vector<uint32_t> classes = FieldOfEach(objs, 52);   // COGBox-linux: batched (Read32Many)
   for (size_t i = 0; i < objs.size(); ++i) {
     const uint32_t o = objs[i], c = classes[i];
-    if (!c) continue;
-    auto it = isSub.find(c);
-    if (it == isSub.end()) {
-      bool sub = false;
-      for (uint32_t k = c, guard = 0; k && guard < 64; k = Read32(k + 64), guard++)
-        if (k == cls) {
-          sub = true;
-          break;
-        }
-      it = isSub.emplace(c, sub).first;
-    }
-    if (it->second && ObjectName(o).rfind("Default__", 0) != 0) out.push_back(o);
+    if (!c || !DerivesCached(cls, c)) continue;
+    if (!with_defaults && ObjectName(o).rfind("Default__", 0) == 0) continue;
+    out.push_back(o);
   }
   return out;
 }
+}  // namespace
+
+std::vector<uint32_t> FindInstancesOf(uint32_t cls) { return InstancesOf(cls, false); }
+std::vector<uint32_t> FindInstancesOfWithDefaults(uint32_t cls) { return InstancesOf(cls, true); }
 
 std::vector<uint32_t> FindInstancesOfRange(uint32_t cls, uint32_t first, uint32_t count, uint32_t* total) {
   std::vector<uint32_t> out;

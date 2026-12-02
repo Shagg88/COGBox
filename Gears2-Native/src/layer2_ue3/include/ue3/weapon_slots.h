@@ -29,6 +29,10 @@
 // The slot of the weapon in hand (InventoryManager.PendingWeapon while switching, else Pawn.Weapon) goes there too
 // (rex_input_set_wheel_current_slot), so the wheel goes on from it after the game switched weapon itself.
 // Read-only; one log line per inventory change.
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
 namespace ue3 {
 
 using SetWheelWeaponSlotsFn = void (*)(int);
@@ -41,7 +45,9 @@ inline SetWheelWeaponSlotsFn WheelWeaponSlotsFn() {
   }();
   return fn;
 #else
-  return nullptr;
+  // COGBox-linux: the runtime (librexruntime.so) exports it on Linux too; it was never looked up here
+  static SetWheelWeaponSlotsFn fn = reinterpret_cast<SetWheelWeaponSlotsFn>(dlsym(RTLD_DEFAULT, "rex_input_set_wheel_weapon_slots"));
+  return fn;
 #endif
 }
 
@@ -54,7 +60,9 @@ inline SetWheelWeaponSlotsFn WheelCurrentSlotFn() {
   }();
   return fn;
 #else
-  return nullptr;
+  // COGBox-linux: the runtime (librexruntime.so) exports it on Linux too; it was never looked up here
+  static SetWheelWeaponSlotsFn fn = reinterpret_cast<SetWheelWeaponSlotsFn>(dlsym(RTLD_DEFAULT, "rex_input_set_wheel_current_slot"));
+  return fn;
 #endif
 }
 
