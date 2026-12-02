@@ -6336,10 +6336,18 @@ index 2e0070ae..a04177c3 100644
  }
  
 diff --git a/src/core/clock.cpp b/src/core/clock.cpp
-index ae72b7ae..e3e47fc8 100644
+index ae72b7ae..4d46d2eb 100644
 --- a/src/core/clock.cpp
 +++ b/src/core/clock.cpp
-@@ -22,6 +22,12 @@ REXCVAR_DEFINE_BOOL(clock_no_scaling, false, "Clock",
+@@ -11,6 +11,7 @@
+ 
+ #include <algorithm>
+ #include <limits>
++#include <atomic>
+ #include <mutex>
+ 
+ #include <rex/chrono/clock.h>
+@@ -22,6 +23,12 @@ REXCVAR_DEFINE_BOOL(clock_no_scaling, false, "Clock",
  
  REXCVAR_DEFINE_BOOL(clock_source_raw, false, "Clock", "Use raw clock source without scaling");
  
@@ -6352,7 +6360,19 @@ index ae72b7ae..e3e47fc8 100644
  namespace rex::chrono {
  
  // Time scalar applied to all time operations.
-@@ -61,11 +67,38 @@ void RecomputeGuestTickScalar() {
+@@ -36,7 +43,10 @@ uint64_t guest_system_time_base_ = Clock::QueryHostSystemTime();
+ std::pair<uint64_t, uint64_t> guest_tick_ratio_ = std::make_pair(1, 1);
+ 
+ // Native guest ticks.
+-uint64_t last_guest_tick_count_ = 0;
++// COGBox-linux: atomic, so a thread that finds another one updating it reads the last value instead of waiting
++// for the mutex (glibc's mutex sleeps in the kernel at once where Windows' spins first; every mftb of every guest
++// thread comes here).
++std::atomic<uint64_t> last_guest_tick_count_{0};
+ // Last sampled host tick count.
+ uint64_t last_host_tick_count_ = Clock::QueryHostTickCount();
+ // Mutex to ensure last_host_tick_count_ and last_guest_tick_count_ are in sync
+@@ -61,11 +71,38 @@ void RecomputeGuestTickScalar() {
    guest_tick_ratio_ = frac;
  }
  
@@ -6391,7 +6411,24 @@ index ae72b7ae..e3e47fc8 100644
    if (REXCVAR_GET(clock_no_scaling)) {
      // Nothing to update, calculate on the fly
      return host_tick_count * guest_tick_ratio_.first / guest_tick_ratio_.second;
-@@ -161,6 +194,9 @@ uint64_t Clock::QueryGuestTickCount() {
+@@ -79,12 +116,11 @@ uint64_t UpdateGuestClock() {
+     last_host_tick_count_ = host_tick_count;
+     uint64_t guest_tick_delta =
+         host_tick_delta * guest_tick_ratio_.first / guest_tick_ratio_.second;
+-    last_guest_tick_count_ += guest_tick_delta;
+-    return last_guest_tick_count_;
++    return last_guest_tick_count_.fetch_add(guest_tick_delta, std::memory_order_acq_rel) + guest_tick_delta;
+   } else {
+-    // Wait until another thread has finished updating the clock.
+-    lock.lock();
+-    return last_guest_tick_count_;
++    // COGBox-linux: another thread is updating the clock right now - its value is microseconds old at most, and the
++    // count only grows, so take it rather than sleep on the mutex until that thread is done.
++    return last_guest_tick_count_.load(std::memory_order_acquire);
+   }
+ }
+ 
+@@ -161,6 +197,9 @@ uint64_t Clock::QueryGuestTickCount() {
  }
  
  uint64_t Clock::QueryGuestSystemTime() {
@@ -6401,7 +6438,7 @@ index ae72b7ae..e3e47fc8 100644
    if (REXCVAR_GET(clock_no_scaling)) {
      return Clock::QueryHostSystemTime();
    }
-@@ -174,7 +210,24 @@ uint32_t Clock::QueryGuestUptimeMillis() {
+@@ -174,7 +213,24 @@ uint32_t Clock::QueryGuestUptimeMillis() {
                                                    std::numeric_limits<uint32_t>::max()));
  }
  
@@ -6816,7 +6853,7 @@ index fd06c662..59eb0e68 100644
    return value;
  }
 diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
-index 9ac8d15f..af45df5c 100644
+index 9ac8d15f..9095a718 100644
 --- a/src/core/threading_posix.cpp
 +++ b/src/core/threading_posix.cpp
 @@ -13,6 +13,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
@@ -6835,7 +6872,26 @@ index 9ac8d15f..af45df5c 100644
  
  #include <pthread.h>
  #include <semaphore.h>
-@@ -209,22 +211,28 @@ void Sleep(std::chrono::microseconds duration) {
+@@ -30,6 +32,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
+ 
+ #include <fcntl.h>
+ #endif
++#include <sys/prctl.h>
+ #include <sys/syscall.h>
+ #include <sys/time.h>
+ #include <sys/types.h>
+@@ -183,6 +186,10 @@ uint32_t current_thread_system_id() {
+ #endif
+ }
+ 
++// COGBox-linux: the same 1 ns timer slack for the main thread at load, so every host thread (renderer, audio,
++// workers - created from it or from guest threads) inherits it.
++static const int g_timer_slack_set = prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0);
++
+ void MaybeYield() {
+   sched_yield();
+   __sync_synchronize();
+@@ -209,22 +216,28 @@ void Sleep(std::chrono::microseconds duration) {
  // TODO(bwrsandman) Implement by allowing alert interrupts from IO operations
  thread_local bool alertable_state_ = false;
  bool DispatchCurrentThreadUserCallback();
@@ -6879,7 +6935,7 @@ index 9ac8d15f..af45df5c 100644
  }
  
  TlsHandle AllocateTlsHandle() {
-@@ -270,7 +278,9 @@ static sem_t* RexCreateAnonymousSemaphore() {
+@@ -270,7 +283,9 @@ static sem_t* RexCreateAnonymousSemaphore() {
  class PosixConditionBase {
   public:
    PosixConditionBase() {
@@ -6890,7 +6946,7 @@ index 9ac8d15f..af45df5c 100644
      // Use robust mutexes so waits can recover if owner thread terminates.
      pthread_mutexattr_t attr;
      if (pthread_mutexattr_init(&attr) == 0) {
-@@ -290,7 +300,8 @@ class PosixConditionBase {
+@@ -290,7 +305,8 @@ class PosixConditionBase {
    WaitResult Wait(std::chrono::milliseconds timeout) {
      bool executed;
      auto predicate = [this] { return this->signaled(); };
@@ -6900,7 +6956,7 @@ index 9ac8d15f..af45df5c 100644
      auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
      int lock_result = pthread_mutex_lock(native_mutex);
      if (lock_result == EOWNERDEAD) {
-@@ -329,107 +340,183 @@ class PosixConditionBase {
+@@ -329,107 +345,193 @@ class PosixConditionBase {
        auto result = handles[0]->Wait(timeout);
        return std::make_pair(result, 0);
      }
@@ -6961,6 +7017,16 @@ index 9ac8d15f..af45df5c 100644
 +  // Call with mutex_ held wherever the condition may have become signaled.
 +  void NotifyWaiters() {
 +    cond_.notify_all();
++    for (PosixWaiter* waiter : waiters_) {
++      WakeWaiter(waiter);
++    }
++  }
++
++  // COGBox-linux: for a signal only `count` single-handle waiters can take (an auto-reset event: 1, a semaphore
++  // release: its count), wake that many of them instead of all (as Windows does); multi-handle waiters are always
++  // woken, they check every handle again. A woken thread that finds the signal taken waits again, so none is lost.
++  void NotifyWaitersFor(uint32_t count) {
++    for (uint32_t i = 0; i < count; ++i) cond_.notify_one();
 +    for (PosixWaiter* waiter : waiters_) {
 +      WakeWaiter(waiter);
 +    }
@@ -7164,25 +7230,39 @@ index 9ac8d15f..af45df5c 100644
  };
  
  // There really is no native POSIX handle for a single wait/signal construct
-@@ -449,7 +536,7 @@ class PosixCondition<Event> : public PosixConditionBase {
+@@ -449,7 +551,11 @@ class PosixCondition<Event> : public PosixConditionBase {
    bool Signal() override {
      auto lock = std::unique_lock<std::mutex>(mutex_);
      signal_ = true;
 -    cond_.notify_all();
-+    NotifyWaiters();
++    if (manual_reset_) {
++      NotifyWaiters();
++    } else {
++      NotifyWaitersFor(1);
++    }
      return true;
    }
  
-@@ -486,7 +573,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
+@@ -486,7 +592,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
        *out_previous_count = count_;
      }
      count_ += release_count;
 -    cond_.notify_all();
-+    NotifyWaiters();
++    NotifyWaitersFor(release_count);
      return true;
    }
  
-@@ -518,7 +605,7 @@ class PosixCondition<Mutant> : public PosixConditionBase {
+@@ -494,7 +600,8 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
+   inline bool signaled() const override { return count_ > 0; }
+   inline void post_execution() override {
+     count_--;
+-    cond_.notify_all();
++    // COGBox-linux: notify_all here woke every waiter after each successful wait; one more only if count is left
++    if (count_ > 0) cond_.notify_one();
+   }
+   uint32_t count_;
+   const uint32_t maximum_count_;
+@@ -518,7 +625,7 @@ class PosixCondition<Mutant> : public PosixConditionBase {
        --count_;
        // Free to be acquired by another thread
        if (count_ == 0) {
@@ -7191,7 +7271,7 @@ index 9ac8d15f..af45df5c 100644
        }
        return true;
      }
-@@ -550,7 +637,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
+@@ -550,7 +657,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
    bool Signal() override {
      std::lock_guard<std::mutex> lock(mutex_);
      signal_ = true;
@@ -7200,7 +7280,7 @@ index 9ac8d15f..af45df5c 100644
      return true;
    }
  
-@@ -857,6 +944,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -857,6 +964,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
        std::unique_lock<std::mutex> lock(callback_mutex_);
        user_callbacks_.push_back(std::move(callback));
        has_pending_user_callbacks_.store(true, std::memory_order_release);
@@ -7210,7 +7290,7 @@ index 9ac8d15f..af45df5c 100644
      }
  
      // If the callback is queued on the current thread, don't self-signal.
-@@ -887,6 +977,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -887,6 +997,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
      }
    }
  
@@ -7222,7 +7302,7 @@ index 9ac8d15f..af45df5c 100644
    bool DispatchQueuedUserCallbacks() {
      if (!has_pending_user_callbacks_.load(std::memory_order_acquire)) {
        return false;
-@@ -978,7 +1073,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -978,7 +1093,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
  
        exit_code_ = exit_code;
        signaled_ = true;
@@ -7231,7 +7311,7 @@ index 9ac8d15f..af45df5c 100644
      }
      if (is_current_thread) {
        pthread_exit(reinterpret_cast<void*>(exit_code));
-@@ -1043,6 +1138,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -1043,6 +1158,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
    mutable std::condition_variable state_signal_;
    std::deque<std::function<void()>> user_callbacks_;
    std::atomic<bool> has_pending_user_callbacks_{false};
@@ -7239,7 +7319,7 @@ index 9ac8d15f..af45df5c 100644
  #if REX_PLATFORM_ANDROID
    // Name accessible via name() on Android before API 26 which added
    // pthread_getname_np.
-@@ -1068,9 +1164,16 @@ bool DispatchCurrentThreadUserCallback() {
+@@ -1068,9 +1184,16 @@ bool DispatchCurrentThreadUserCallback() {
    return current_thread_condition_ && current_thread_condition_->DispatchQueuedUserCallbacks();
  }
  
@@ -7258,7 +7338,7 @@ index 9ac8d15f..af45df5c 100644
  
  class ScopedAlertableState {
   public:
-@@ -1089,33 +1192,20 @@ class ScopedAlertableState {
+@@ -1089,33 +1212,20 @@ class ScopedAlertableState {
    bool alertable_;
  };
  
@@ -7301,7 +7381,7 @@ index 9ac8d15f..af45df5c 100644
  // This wraps a condition object as our handle because posix has no single
  // native handle for higher level concurrency constructs such as semaphores
  template <typename T>
-@@ -1162,27 +1252,11 @@ WaitResult Wait(WaitHandle* wait_handle, bool is_alertable, std::chrono::millise
+@@ -1162,27 +1272,11 @@ WaitResult Wait(WaitHandle* wait_handle, bool is_alertable, std::chrono::millise
    if (!is_alertable) {
      return posix_wait_handle->condition().Wait(timeout);
    }
@@ -7330,7 +7410,7 @@ index 9ac8d15f..af45df5c 100644
    auto posix_wait_handle_to_signal = dynamic_cast<PosixWaitHandle*>(wait_handle_to_signal);
    auto posix_wait_handle_to_wait_on = dynamic_cast<PosixWaitHandle*>(wait_handle_to_wait_on);
    if (posix_wait_handle_to_signal == nullptr || posix_wait_handle_to_wait_on == nullptr) {
-@@ -1195,21 +1269,7 @@ WaitResult SignalAndWait(WaitHandle* wait_handle_to_signal, WaitHandle* wait_han
+@@ -1195,21 +1289,7 @@ WaitResult SignalAndWait(WaitHandle* wait_handle_to_signal, WaitHandle* wait_han
    if (!is_alertable) {
      return posix_wait_handle_to_wait_on->condition().Wait(timeout);
    }
@@ -7353,7 +7433,7 @@ index 9ac8d15f..af45df5c 100644
  }
  
  std::pair<WaitResult, size_t> WaitMultiple(WaitHandle* wait_handles[], size_t wait_handle_count,
-@@ -1229,20 +1289,7 @@ std::pair<WaitResult, size_t> WaitMultiple(WaitHandle* wait_handles[], size_t wa
+@@ -1229,20 +1309,7 @@ std::pair<WaitResult, size_t> WaitMultiple(WaitHandle* wait_handles[], size_t wa
    }
  
    ScopedAlertableState alertable_state_guard(true);
@@ -7375,7 +7455,17 @@ index 9ac8d15f..af45df5c 100644
  }
  
  class PosixEvent : public PosixConditionHandle<Event> {
-@@ -1448,7 +1495,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+@@ -1399,6 +1466,9 @@ class PosixThread : public PosixConditionHandle<Thread> {
+ thread_local PosixThread* current_thread_ = nullptr;
+ 
+ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
++  // COGBox-linux: 1 ns timer slack (Linux default 50 us) - a guest Sleep / timed wait of a few us otherwise slept
++  // ~55 us more than asked (Windows has no such slack). Threads this one creates inherit it.
++  prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0);
+ #if !REX_PLATFORM_ANDROID
+   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
+     assert_always();
+@@ -1448,7 +1518,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
      std::unique_lock<std::mutex> lock(thread->handle_.mutex_);
      thread->handle_.exit_code_ = 0;
      thread->handle_.signaled_ = true;
@@ -7384,6 +7474,227 @@ index 9ac8d15f..af45df5c 100644
    }
  
    current_thread_ = nullptr;
+diff --git a/src/core/timer_queue.cpp b/src/core/timer_queue.cpp
+index 5cfea058..5377c09d 100644
+--- a/src/core/timer_queue.cpp
++++ b/src/core/timer_queue.cpp
+@@ -10,53 +10,46 @@
+  */
+ 
+ #include <algorithm>
++#include <condition_variable>
+ #include <forward_list>
+-
+-#include <disruptorplus/multi_threaded_claim_strategy.hpp>
+-#include <disruptorplus/ring_buffer.hpp>
+-#include <disruptorplus/sequence_barrier.hpp>
+-#include <disruptorplus/spin_wait_strategy.hpp>
++#include <mutex>
++#include <vector>
+ 
+ #include <rex/assert.h>
+ #include <rex/thread.h>
+ #include <rex/thread/timer_queue.h>
+ 
+-namespace dp = disruptorplus;
+-
+ namespace rex::thread {
+ 
+ using WaitItem = TimerQueueWaitItem;
+ 
++// COGBox-linux: the dispatch thread sleeps until the earliest timer is due or a new one is queued (mutex + condition
++// variable, an exact wait_until on the steady clock). The disruptorplus spin_wait_strategy it used before waited by
++// ~4,000 pause instructions, 19 sched_yield and then sleep(1 ms), checking the deadline only between steps: on Linux,
++// where guest XTimers and the kernel's 1 ms timestamp tick run on this queue (Windows uses native waitable timers),
++// timers fired up to ~1.2 ms late and the thread kept 10-15% of a core busy.
+ class TimerQueue {
+  public:
+   using clock = WaitItem::clock;
+   static_assert(clock::is_steady);
+ 
+  public:
+-  TimerQueue()
+-      : buffer_(kWaitCount),
+-        wait_strategy_(),
+-        claim_strategy_(kWaitCount, wait_strategy_),
+-        consumed_(wait_strategy_) {
+-    claim_strategy_.add_claim_barrier(consumed_);
++  TimerQueue() {
+     dispatch_thread_ =
+         std::jthread([this](std::stop_token stop_token) { TimerThreadMain(stop_token); });
+   }
+ 
+   ~TimerQueue() {
+     dispatch_thread_.request_stop();
+-
+-    // Kick dispatch thread to check stop token
+-    auto wait_item = std::make_shared<WaitItem>(nullptr, nullptr, this, clock::time_point::min(),
+-                                                clock::duration::zero());
+-    wait_item->Disarm();
+-    QueueTimer(std::move(wait_item));
+-
++    {
++      std::lock_guard<std::mutex> lock(mutex_);
++      kick_ = true;
++    }
++    cv_.notify_all();
+     // std::jthread auto-joins on destruction
+   }
+ 
+   void TimerThreadMain(std::stop_token stop_token) {
+-    dp::sequence_t next_sequence = 0;
+     const auto comp = [](const std::shared_ptr<WaitItem>& left,
+                          const std::shared_ptr<WaitItem>& right) {
+       return left->due_ < right->due_;
+@@ -64,62 +57,62 @@ class TimerQueue {
+ 
+     set_current_thread_name("rex::thread::TimerQueue");
+ 
++    std::unique_lock<std::mutex> lock(mutex_);
+     while (!stop_token.stop_requested()) {
+-      {
+-        // Consume new wait items and add them to sorted wait queue
+-        dp::sequence_t available = claim_strategy_.wait_until_published(
+-            next_sequence, next_sequence - 1,
+-            wait_queue_.empty() ? clock::time_point::max() : wait_queue_.front()->due_);
+-
+-        // Check for timeout
+-        if (available != next_sequence - 1) {
+-          std::forward_list<std::shared_ptr<WaitItem>> wait_items;
+-          do {
+-            wait_items.push_front(std::move(buffer_[next_sequence]));
+-          } while (next_sequence++ != available);
+-
+-          consumed_.publish(available);
+-
+-          wait_items.sort(comp);
+-          wait_queue_.merge(wait_items, comp);
+-        }
++      // new wait items -> the sorted wait queue
++      if (!pending_.empty()) {
++        pending_.sort(comp);
++        wait_queue_.merge(pending_, comp);
++      }
++      kick_ = false;
++      const auto woken = [&] { return kick_ || !pending_.empty() || stop_token.stop_requested(); };
++      if (wait_queue_.empty()) {
++        cv_.wait(lock, woken);
++        continue;
++      }
++      const auto due = wait_queue_.front()->due_;
++      if (due > clock::now()) {
++        if (cv_.wait_until(lock, due, woken)) continue;   // a new item (maybe earlier) or stop
+       }
+ 
+-      {
+-        // Check wait queue, invoke callbacks and reschedule
+-        std::forward_list<std::shared_ptr<WaitItem>> wait_items;
+-        while (!wait_queue_.empty() && wait_queue_.front()->due_ <= clock::now()) {
+-          auto wait_item = std::move(wait_queue_.front());
+-          wait_queue_.pop_front();
+-
+-          // Ensure that it isn't disarmed
+-          auto state = WaitItem::State::kIdle;
+-          if (wait_item->state_.compare_exchange_strong(state, WaitItem::State::kInCallback,
+-                                                        std::memory_order_acq_rel)) {
+-            // Possibility to dispatch to a thread pool here
+-            assert_not_null(wait_item->callback_);
+-            wait_item->callback_(wait_item->userdata_);
+-
+-            if (wait_item->interval_ != clock::duration::zero() &&
+-                wait_item->state_.load(std::memory_order_acquire) !=
+-                    WaitItem::State::kInCallbackSelfDisarmed) {
+-              // Item is recurring and didn't self-disarm during callback:
+-              wait_item->due_ += wait_item->interval_;
+-              wait_item->state_.store(WaitItem::State::kIdle, std::memory_order_release);
+-              wait_item->state_.notify_all();
+-              wait_items.push_front(std::move(wait_item));
+-            } else {
+-              wait_item->state_.store(WaitItem::State::kDisarmed, std::memory_order_release);
+-              wait_item->state_.notify_all();
+-            }
++      // the items due now; their callbacks run without the lock (a callback may queue a timer)
++      std::vector<std::shared_ptr<WaitItem>> due_items;
++      const auto now = clock::now();
++      while (!wait_queue_.empty() && wait_queue_.front()->due_ <= now) {
++        due_items.push_back(std::move(wait_queue_.front()));
++        wait_queue_.pop_front();
++      }
++      lock.unlock();
++      std::forward_list<std::shared_ptr<WaitItem>> wait_items;
++      for (auto& wait_item : due_items) {
++        // Ensure that it isn't disarmed
++        auto state = WaitItem::State::kIdle;
++        if (wait_item->state_.compare_exchange_strong(state, WaitItem::State::kInCallback,
++                                                      std::memory_order_acq_rel)) {
++          // Possibility to dispatch to a thread pool here
++          assert_not_null(wait_item->callback_);
++          wait_item->callback_(wait_item->userdata_);
++
++          if (wait_item->interval_ != clock::duration::zero() &&
++              wait_item->state_.load(std::memory_order_acquire) !=
++                  WaitItem::State::kInCallbackSelfDisarmed) {
++            // Item is recurring and didn't self-disarm during callback:
++            wait_item->due_ += wait_item->interval_;
++            wait_item->state_.store(WaitItem::State::kIdle, std::memory_order_release);
++            wait_item->state_.notify_all();
++            wait_items.push_front(std::move(wait_item));
+           } else {
+-            // Specifically, kInCallback is illegal here
+-            assert_true(WaitItem::State::kDisarmed == state);
++            wait_item->state_.store(WaitItem::State::kDisarmed, std::memory_order_release);
++            wait_item->state_.notify_all();
+           }
++        } else {
++          // Specifically, kInCallback is illegal here
++          assert_true(WaitItem::State::kDisarmed == state);
+         }
+-        wait_items.sort(comp);
+-        wait_queue_.merge(wait_items, comp);
+       }
++      lock.lock();
++      wait_items.sort(comp);
++      wait_queue_.merge(wait_items, comp);
+     }
+   }
+ 
+@@ -129,9 +122,11 @@ class TimerQueue {
+     // Mitigate callback flooding
+     wait_item->due_ = std::max(clock::now() - wait_item->interval_, wait_item->due_);
+ 
+-    auto sequence = claim_strategy_.claim_one();
+-    buffer_[sequence] = std::move(wait_item);
+-    claim_strategy_.publish(sequence);
++    {
++      std::lock_guard<std::mutex> lock(mutex_);
++      pending_.push_front(std::move(wait_item));
++    }
++    cv_.notify_one();
+ 
+     return wait_item_weak;
+   }
+@@ -139,15 +134,13 @@ class TimerQueue {
+   std::jthread::id dispatch_thread_id() const { return dispatch_thread_.get_id(); }
+ 
+  private:
+-  // This ring buffer will be used to introduce timers queued by the public API
+-  static constexpr size_t kWaitCount = 512;
+-  dp::ring_buffer<std::shared_ptr<WaitItem>> buffer_;
+-  dp::spin_wait_strategy wait_strategy_;
+-  dp::multi_threaded_claim_strategy<dp::spin_wait_strategy> claim_strategy_;
+-  dp::sequence_barrier<dp::spin_wait_strategy> consumed_;
+-
++  std::mutex mutex_;
++  std::condition_variable cv_;
++  bool kick_ = false;
++  // timers queued by the public API, not yet in the wait queue (guarded by mutex_)
++  std::forward_list<std::shared_ptr<WaitItem>> pending_;
+   // This is a _sorted_ (ascending due_) list of active timers managed by a
+-  // dedicated thread
++  // dedicated thread (guarded by mutex_)
+   std::forward_list<std::shared_ptr<WaitItem>> wait_queue_;
+   std::jthread dispatch_thread_;
+ };
 diff --git a/src/core/utf8.cpp b/src/core/utf8.cpp
 index 4fcfd7b5..939995b8 100644
 --- a/src/core/utf8.cpp
@@ -10016,7 +10327,7 @@ index 52e00737..ee0affd0 100644
    user0_.clear();
    user0_.reserve(devices.size());
 diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
-index 40740ee5..fb6c9292 100644
+index 40740ee5..7c37ad99 100644
 --- a/src/input/input_system.cpp
 +++ b/src/input/input_system.cpp
 @@ -9,9 +9,13 @@
@@ -10033,7 +10344,7 @@ index 40740ee5..fb6c9292 100644
  
  #include <rex/dbg.h>
  #include <rex/input/device_assignment.h>
-@@ -26,12 +30,48 @@
+@@ -26,12 +30,51 @@
  #include <rex/logging.h>
  #include <rex/system/kernel_state.h>
  
@@ -10070,11 +10381,14 @@ index 40740ee5..fb6c9292 100644
 +  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() + 1;
 +}
 +}  // namespace
++// COGBox-linux: exported on Linux too (it was Windows-only, so the #468 pause gate never worked natively)
 +#ifdef _WIN32
 +extern "C" __declspec(dllexport) void rex_input_set_game_paused(int state) {
++#else
++extern "C" __attribute__((visibility("default"))) void rex_input_set_game_paused(int state) {
++#endif
 +  g_pause_gate_paused.store(state < 0 ? 0 : state > 5 ? 5 : state, std::memory_order_relaxed);
 +}
-+#endif
 +
 +REXCVAR_DEFINE_BOOL(menu_combo_guard, true, "Input",
 +                    "Patch 43: Back + Start together (COGBox's in-game menu) never reach the game; Back or Start alone "
@@ -10082,7 +10396,7 @@ index 40740ee5..fb6c9292 100644
  
  REXCVAR_DEFINE_DOUBLE(left_stick_deadzone_percentage, 0.0, "Input",
                        "Deadzone applied to the left stick, as a fraction of its range")
-@@ -39,9 +79,138 @@ REXCVAR_DEFINE_DOUBLE(left_stick_deadzone_percentage, 0.0, "Input",
+@@ -39,9 +82,138 @@ REXCVAR_DEFINE_DOUBLE(left_stick_deadzone_percentage, 0.0, "Input",
  REXCVAR_DEFINE_DOUBLE(right_stick_deadzone_percentage, 0.0, "Input",
                        "Deadzone applied to the right stick, as a fraction of its range")
      .range(0.0, 1.0);
@@ -10221,7 +10535,7 @@ index 40740ee5..fb6c9292 100644
  
  // Synthetic devices are parked past every physical ordinal so they cannot push
  // a real pad off guest user 0. SlotAssignment routes them by their synthetic
-@@ -53,6 +222,14 @@ constexpr uint32_t kXNotificationSystemInputDevicesChanged = 0x00000012;
+@@ -53,6 +225,14 @@ constexpr uint32_t kXNotificationSystemInputDevicesChanged = 0x00000012;
  
  }  // namespace
  
@@ -10236,7 +10550,7 @@ index 40740ee5..fb6c9292 100644
  InputSystem::InputSystem(rex::ui::Window* window) : window_(window) {}
  
  InputSystem::~InputSystem() = default;
-@@ -62,6 +239,11 @@ X_STATUS InputSystem::Setup() {
+@@ -62,6 +242,11 @@ X_STATUS InputSystem::Setup() {
  }
  
  void InputSystem::Shutdown() {
@@ -10248,7 +10562,7 @@ index 40740ee5..fb6c9292 100644
    // device_owners_ holds raw driver pointers.
    devices_.clear();
    device_owners_.clear();
-@@ -69,6 +251,7 @@ void InputSystem::Shutdown() {
+@@ -69,6 +254,7 @@ void InputSystem::Shutdown() {
  }
  
  void InputSystem::AddDriver(std::unique_ptr<InputDriver> driver) {
@@ -10256,7 +10570,7 @@ index 40740ee5..fb6c9292 100644
    drivers_.push_back(std::move(driver));
  }
  
-@@ -86,6 +269,7 @@ void InputSystem::SetActiveCallback(std::function<bool()> callback) {
+@@ -86,6 +272,7 @@ void InputSystem::SetActiveCallback(std::function<bool()> callback) {
  }
  
  void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignment) {
@@ -10264,7 +10578,7 @@ index 40740ee5..fb6c9292 100644
    assignment_ = std::move(assignment);
    if (assignment_) {
      assignment_->OnDevicesChanged(devices_);
-@@ -93,6 +277,7 @@ void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignme
+@@ -93,6 +280,7 @@ void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignme
  }
  
  void InputSystem::RefreshDevices() {
@@ -10272,7 +10586,7 @@ index 40740ee5..fb6c9292 100644
    std::vector<DeviceInfo> seen;
    std::vector<InputDriver*> owners;
    std::vector<DeviceInfo> enumerated;
-@@ -218,6 +403,7 @@ DeviceId InputSystem::ChooseDeviceForUser(uint32_t user_index) const {
+@@ -218,6 +406,7 @@ DeviceId InputSystem::ChooseDeviceForUser(uint32_t user_index) const {
  
  X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
                                        X_INPUT_CAPABILITIES* out_caps) {
@@ -10280,7 +10594,7 @@ index 40740ee5..fb6c9292 100644
    SCOPE_profile_cpu_f("hid");
    if (!out_caps || !assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
-@@ -233,6 +419,7 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
+@@ -233,6 +422,7 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
  }
  
  void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
@@ -10288,7 +10602,7 @@ index 40740ee5..fb6c9292 100644
    if (user_index >= kMaxGuestUsers || connected_users_.test(user_index) == connected) {
      return;
    }
-@@ -255,7 +442,7 @@ void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
+@@ -255,7 +445,7 @@ void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
      return;
    }
  
@@ -10297,7 +10611,7 @@ index 40740ee5..fb6c9292 100644
    DeviceId chosen = ChooseDeviceForUser(user_index);
    auto* driver = DriverForDevice(chosen);
    if (!driver) {
-@@ -270,6 +457,7 @@ void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
+@@ -270,6 +460,7 @@ void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
  }
  
  X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
@@ -10305,7 +10619,7 @@ index 40740ee5..fb6c9292 100644
    SCOPE_profile_cpu_f("hid");
  
    // A dialog owns the controller.
-@@ -280,7 +468,16 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -280,7 +471,16 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
      return X_ERROR_SUCCESS;
    }
  
@@ -10323,7 +10637,7 @@ index 40740ee5..fb6c9292 100644
  
    if (result == X_ERROR_SUCCESS && out_state && user_index < kMaxGuestUsers &&
        consumed_buttons_[user_index] != 0) {
-@@ -290,10 +487,80 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -290,10 +490,80 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
      out_state->gamepad.buttons = static_cast<uint16_t>(buttons & ~consumed_buttons_[user_index]);
    }
  
@@ -10404,7 +10718,7 @@ index 40740ee5..fb6c9292 100644
    SCOPE_profile_cpu_f("hid");
    if (!assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
-@@ -314,7 +581,22 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
+@@ -314,7 +584,22 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
      if (driver->GetDeviceState(id, &state) != X_ERROR_SUCCESS) {
        continue;
      }
@@ -10427,7 +10741,7 @@ index 40740ee5..fb6c9292 100644
      if (!any) {
        merged = state;
        any = true;
-@@ -328,7 +610,6 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
+@@ -328,7 +613,6 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
      return X_ERROR_DEVICE_NOT_CONNECTED;
    }
    UpdateConnectedUser(user_index, true);
@@ -10435,7 +10749,7 @@ index 40740ee5..fb6c9292 100644
    if (static_cast<uint16_t>(merged.gamepad.buttons) != 0 && user_index < kMaxGuestUsers) {
      last_used_user_ = user_index;
    }
-@@ -339,7 +620,13 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
+@@ -339,7 +623,13 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
  }
  
  void InputSystem::AddUIInputBlocker() {
@@ -10450,7 +10764,7 @@ index 40740ee5..fb6c9292 100644
  }
  
  void InputSystem::RemoveUIInputBlocker() {
-@@ -352,7 +639,11 @@ void InputSystem::RemoveUIInputBlocker() {
+@@ -352,7 +642,11 @@ void InputSystem::RemoveUIInputBlocker() {
      }
    }
  
@@ -10463,7 +10777,7 @@ index 40740ee5..fb6c9292 100644
  }
  
  bool InputSystem::GetVibrationEnabled() const {
-@@ -366,6 +657,7 @@ void InputSystem::ToggleVibration() {
+@@ -366,6 +660,7 @@ void InputSystem::ToggleVibration() {
    for (uint32_t user_index = 0; user_index < kMaxGuestUsers; user_index++) {
      SetState(user_index, &silence);
    }
@@ -10471,7 +10785,7 @@ index 40740ee5..fb6c9292 100644
  }
  
  void InputSystem::AdjustDeadzoneLevels(uint32_t user_index, X_INPUT_GAMEPAD* gamepad) const {
-@@ -373,23 +665,28 @@ void InputSystem::AdjustDeadzoneLevels(uint32_t user_index, X_INPUT_GAMEPAD* gam
+@@ -373,23 +668,28 @@ void InputSystem::AdjustDeadzoneLevels(uint32_t user_index, X_INPUT_GAMEPAD* gam
      return;
    }
  
@@ -10511,7 +10825,7 @@ index 40740ee5..fb6c9292 100644
    };
  
    const auto& maxima = user_max_joystick_value_[user_index];
-@@ -415,7 +712,143 @@ X_INPUT_VIBRATION InputSystem::ModifyVibrationLevel(const X_INPUT_VIBRATION* vib
+@@ -415,7 +715,143 @@ X_INPUT_VIBRATION InputSystem::ModifyVibrationLevel(const X_INPUT_VIBRATION* vib
    return modified;
  }
  
@@ -10655,7 +10969,7 @@ index 40740ee5..fb6c9292 100644
    SCOPE_profile_cpu_f("hid");
    if (!assignment_ || !vibration) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
-@@ -461,6 +894,7 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
+@@ -461,6 +897,7 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
  
  X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
                                     X_INPUT_KEYSTROKE* out_keystroke) {
@@ -10663,7 +10977,7 @@ index 40740ee5..fb6c9292 100644
    SCOPE_profile_cpu_f("hid");
    if (!assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
-@@ -470,6 +904,19 @@ X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
+@@ -470,6 +907,19 @@ X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
    std::vector<DeviceId> ids;
    assignment_->DevicesForUser(user_index, ids);
  
@@ -10683,7 +10997,7 @@ index 40740ee5..fb6c9292 100644
    bool any_connected = false;
    for (DeviceId id : ids) {
      auto* driver = DriverForDevice(id);
-@@ -504,6 +951,7 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
+@@ -504,6 +954,7 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
      if (REXCVAR_GET(input_backend) == "sdl") {
        auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);
        if (sdl_driver->Setup() == X_STATUS_SUCCESS) {
@@ -10691,7 +11005,7 @@ index 40740ee5..fb6c9292 100644
          input->AddDriver(std::move(sdl_driver));
        }
      }
-@@ -518,7 +966,12 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
+@@ -518,7 +969,12 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
    // NOP driver (primary in tool mode, fallback otherwise)
    uint8_t nop_index = tool_mode ? 0 : 1;
    input->AddDriver(std::make_unique<nop::NopInputDriver>(nullptr, nop_index));
@@ -25993,7 +26307,7 @@ index 0b966267..3924feef 100644
  
  bool XSocket::QueuePacket(uint32_t src_ip, uint16_t src_port, const uint8_t* buf, size_t len) {
 diff --git a/src/system/xthread.cpp b/src/system/xthread.cpp
-index 77bce256..592889a1 100644
+index 77bce256..359df651 100644
 --- a/src/system/xthread.cpp
 +++ b/src/system/xthread.cpp
 @@ -11,6 +11,7 @@
@@ -26080,11 +26394,12 @@ index 77bce256..592889a1 100644
    } else if (timeout_ticks < 0) {
      // Relative time.
      timeout_ms = uint32_t(-timeout_ticks / 10000);  // Ticks -> MS
-@@ -1025,7 +1053,18 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
+@@ -1025,9 +1053,25 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
      }
    } else {
      if (timeout_ms == 0) {
 -      if (priority_ <= rex::thread::ThreadPriority::kBelowNormal) {
+-        rex::thread::Sleep(std::chrono::microseconds(100));
 +      // patch 74: count zero delays in a row on this thread (thread_local: only this thread polls its own count)
 +      thread_local uint32_t zero_run = 0;
 +      thread_local std::chrono::steady_clock::time_point last_zero{};
@@ -26096,10 +26411,17 @@ index 77bce256..592889a1 100644
 +        const int32_t ms = std::min(5, std::max(1, int32_t(REXCVAR_GET(kernel_delay0_backoff_ms))));
 +        rex::thread::Sleep(std::chrono::milliseconds(ms));
 +        last_zero = std::chrono::steady_clock::now();  // our own sleep doesn't end the polling run
++#if REX_PLATFORM_WIN32
 +      } else if (priority_ <= rex::thread::ThreadPriority::kBelowNormal) {
-         rex::thread::Sleep(std::chrono::microseconds(100));
++        rex::thread::Sleep(std::chrono::microseconds(100));   // ::Sleep(0) on Windows (100 us / 1000 = 0 ms)
++#endif
        } else {
++        // COGBox-linux: priority_ is the guest's increment (0 = normal), but ThreadPriority's POSIX values are 1..32
++        // (kBelowNormal = 8), so on Linux nearly every thread took the branch above and slept ~150 us (100 us + the
++        // timer slack) per guest Sleep(0) / delay under 1 ms, where Windows yields. A yield on every platform, as Windows.
          rex::thread::MaybeYield();
+       }
+     } else {
 diff --git a/src/system/xtimer.cpp b/src/system/xtimer.cpp
 index eabf0aeb..16400e2f 100644
 --- a/src/system/xtimer.cpp
