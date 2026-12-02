@@ -1318,7 +1318,12 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
           present_resample_ = rs ? backend_->CreateComputePipeline(rs) : 0;
           REXLOG_INFO("gow2_present: native size on - the image is resampled to the window's size{}",
                       present_resample_ ? "" : " - RESAMPLE SHADER MISSING (shown as before)");
-          present_lanczos_ = REXCVAR_GET(gow2_present_upscale_filter) == "lanczos";
+          // COGBox-linux: "fsr" = AMD FSR 1's EASU (kPresentResampleCs c1.x = 2); RCAS is the sharpening pass below
+          present_filter_ = REXCVAR_GET(gow2_present_upscale_filter) == "fsr" ? 2u
+                             : REXCVAR_GET(gow2_present_upscale_filter) == "lanczos" ? 1u : 0u;
+          present_lanczos_ = present_filter_ == 1u;
+          if (present_filter_ == 2u) REXLOG_INFO("gow2_present: enlarging with AMD FSR 1 (EASU){}",
+                                                 REXCVAR_GET(gow2_present_sharpen) > 0.0 ? " + RCAS" : " (no RCAS: sharpening off)");
         }
         if (present_ours_ && REXCVAR_GET(gow2_present_sharpen) > 0.0) {   // 0.2.0
           const gpu::ShaderHandle sh = cache_->GetBuiltin("sharpen_cs", rr::builtin::kSharpenCs, gpu::ShaderStage::kCompute);
@@ -3194,7 +3199,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           b.constants[1] = h;
           b.constants[2] = ow;
           b.constants[3] = oh;
-          b.constants[4] = present_lanczos_ ? 1u : 0u;   // 0.2.0: c1.x = filter for enlarging
+          b.constants[4] = present_filter_;   // 0.2.0: c1.x = filter for enlarging (0 bilinear, 1 lanczos, 2 FSR 1 EASU)
           b.constant_count = 8;
           b.srv[0] = present_out_;
           b.uav_texture = present_scaled_;
@@ -3462,6 +3467,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   gpu::TextureHandle present_sharp_ = 0;
   uint32_t present_sharp_w_ = 0, present_sharp_h_ = 0;
   bool present_lanczos_ = false;
+  uint32_t present_filter_ = 0;   // COGBox-linux: 0 bilinear, 1 lanczos, 2 FSR 1 EASU (gow2_present_upscale_filter)
   uint32_t present_scaled_w_ = 0, present_scaled_h_ = 0;
   bool present_native_logged_ = false;
   // ---- Stage 7.2: SMAA on the presented image (smaa/smaa_passes.h, notes/54) ----
@@ -7642,7 +7648,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       b.constants[1] = h;
       b.constants[2] = ow;
       b.constants[3] = oh;
-      b.constants[4] = present_lanczos_ ? 1u : 0u;
+      b.constants[4] = present_filter_;
       b.constant_count = 8;
       b.srv[0] = out;
       b.uav_texture = hl_scaled_;

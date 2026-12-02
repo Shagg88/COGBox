@@ -910,7 +910,8 @@ REXCVAR_DEFINE_BOOL(gow2_present_native_size, false, "Gears2",
                     "the game's shape is kept (bars only where the window's shape differs). Needs --gow2_present=ours");
 REXCVAR_DEFINE_STRING(gow2_present_upscale_filter, "bilinear", "Gears2",
                       "0.2.0: how \"Match my monitor\" enlarges the image when the window is bigger than the game's: "
-                      "bilinear (as before) or lanczos (sharper; clamped to the nearest source pixels, so no ringing)");
+                      "bilinear (as before), lanczos (sharper; clamped to the nearest source pixels, so no ringing) or "
+                      "fsr (AMD FidelityFX FSR 1's edge-adaptive EASU; with --gow2_present_sharpen its RCAS follows: FSR 1)");
 REXCVAR_DEFINE_DOUBLE(gow2_present_sharpen, 0.0, "Gears2",
                       "0.2.0: contrast-adaptive sharpening (RCAS, kSharpenCs) of the image as shown, after it is resized "
                       "to the window - 0 = off, 1 = full");
