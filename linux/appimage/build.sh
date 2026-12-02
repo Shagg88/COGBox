@@ -30,6 +30,9 @@ add_game Gears2 port-tu6 gow2 "$REPO/Gears2-Native/build/linux-tu6/gow2"
 add_game Gears3 port-tu6 gow3 "$REPO/Gears3-Native/build/linux-tu6/gow3"
 add_game Judgment port gowj "$REPO/GearsJ-Native/build/linux/gowj"
 cp -a "$W/libsdl/." "$A/usr/lib/"
+# o SDL3 liga a libdecor direto (NEEDED, não dlopen): sem ela no sistema (NixOS, distros mínimas) o launcher nem abre.
+# Vai junto, do container (a mesma glibc 2.41 dos binários); só depende de libwayland-client, que todo desktop tem.
+podman run --rm -v "$A/usr/lib:/out:z" --userns=keep-id cogbox-void-build cp -L /usr/lib/libdecor-0.so.0 /out/
 echo "$VER" > "$P/VERSION"
 cp "$HERE/AppRun" "$A/AppRun"
 cp "$HERE/cogbox-linux.desktop" "$A/"

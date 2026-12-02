@@ -34,9 +34,11 @@ if [ "$(cat "$DATA/.cogbox-linux-version" 2>/dev/null)" != "$VER" ]; then
     rel="${link#$SRC/}"
     [ -e "$DATA/$rel" ] || [ -L "$DATA/$rel" ] || { mkdir -p "$DATA/$(dirname "$rel")" && cp -a "$link" "$DATA/$rel"; }
   done
-  mkdir -p "$DATA/.lib" && cp -a --remove-destination "$HERE/usr/lib/." "$DATA/.lib/"
   echo "$VER" > "$DATA/.cogbox-linux-version"
 fi
+# as bibliotecas do launcher (SDL3 + libdecor) a cada início, não só numa versão nova: um hotfix com a mesma versão
+# (ex.: libdecor, que faltava no NixOS) chega a quem já tinha instalado. São poucos MB.
+mkdir -p "$DATA/.lib" && cp -a --remove-destination "$HERE/usr/lib/." "$DATA/.lib/"
 export LD_LIBRARY_PATH="$DATA/.lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cd "$DATA"
 exec "$DATA/CogBox" "$@"
