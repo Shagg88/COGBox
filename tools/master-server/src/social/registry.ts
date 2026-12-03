@@ -79,7 +79,7 @@ export class Registry {
 
   // Games online per region, across every game (the launcher's Region dropdown).
   regionCounts(): Record<string, number> {
-    const out: Record<string, number> = { us: 0, oceania: 0, europe: 0 };
+    const out: Record<string, number> = { us: 0, oceania: 0, europe: 0, samerica: 0 };
     for (const e of this.entries.values()) {
       const r = e.game?.region;
       if (r && r in out) ++out[r];

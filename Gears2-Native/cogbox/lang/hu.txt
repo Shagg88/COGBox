@@ -1308,6 +1308,7 @@ Online = Online
 Server = Szerver
 Region = Régió
 Europe = Európa
+S. America = Dél-Amerika
 ONLINE PLAY = ONLINE JÁTÉK
 Use the COGBox multiplayer server = Használd a COGBox multiplayer szervert
 DELETE ONLINE ACCOUNT = ONLINE FIÓK TÖRLÉSE

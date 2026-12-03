@@ -1451,6 +1451,7 @@ that match is no longer open = этот матч больше не открыт
 that match is full = этот матч заполнен
 # only with the social_tab.cpp change in p15 (region name, a friend's state)
 Europe = Европа
+S. America = Южная Америка
 Offline = Не в сети
 Online - In Launcher = В сети - в лаунчере
 Playing = Играет

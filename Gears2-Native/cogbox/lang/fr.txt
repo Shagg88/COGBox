@@ -1802,6 +1802,7 @@ Author = Auteur
 Description = Description
 Server = Serveur
 Europe = Europe
+S. America = Amérique du Sud
 Left out by the game: = Écartés par le jeu :
 Signed out: = Déconnecté :
 INVITES = INVITATIONS

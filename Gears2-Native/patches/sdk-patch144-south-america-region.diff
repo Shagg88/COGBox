@@ -1,0 +1,52 @@
+diff --git a/include/rex/kernel/xam/net/master_protocol.h b/include/rex/kernel/xam/net/master_protocol.h
+index fc2a60e..fd4c3de 100644
+--- a/include/rex/kernel/xam/net/master_protocol.h
++++ b/include/rex/kernel/xam/net/master_protocol.h
+@@ -77,7 +77,7 @@ std::string MaskedIp(uint32_t ip);
+ bool PlainHttpAllowed(const std::string& host);
+ // The signaling WebSocket's path: /ws/signal?uuid=..&token=..&role=game[&title_id=<8 upper hex>] (title 0: none).
+ // The role and title let the server keep a launcher and a game connection side by side and show friends which game.
+-// A launcher region (oceania, us, europe; us-e / us-w from older launchers are us); anything else is "global", the Any region choice.
++// A launcher region (oceania, us, europe, samerica; us-e / us-w from older launchers are us); anything else is "global", the Any region choice.
+ std::string NormalizeRegion(const std::string& region);
+ std::string LobbySearchPath(uint32_t title_id, const std::string& region);
+ std::string SignalingPath(const std::string& uuid, const std::string& token, uint32_t title_id, const std::string& region = "global");
+diff --git a/src/kernel/xam/net/master_protocol.cpp b/src/kernel/xam/net/master_protocol.cpp
+index 1d7ba2e..f6e839f 100644
+--- a/src/kernel/xam/net/master_protocol.cpp
++++ b/src/kernel/xam/net/master_protocol.cpp
+@@ -275,7 +275,7 @@ std::string UrlEncode(const std::string& s) {
+ 
+ std::string NormalizeRegion(const std::string& region) {
+   if (region == "us-e" || region == "us-w") return "us";  // US-W and US-E were merged into US
+-  for (const char* r : {"oceania", "us", "europe"}) {
++  for (const char* r : {"oceania", "us", "europe", "samerica"}) {
+     if (region == r) return region;
+   }
+   return "global";
+diff --git a/src/kernel/xam/net/online_startup.cpp b/src/kernel/xam/net/online_startup.cpp
+index f0bd853..dd7501e 100644
+--- a/src/kernel/xam/net/online_startup.cpp
++++ b/src/kernel/xam/net/online_startup.cpp
+@@ -47,7 +47,7 @@ REXCVAR_DEFINE_STRING(net_prefer_lobby, "", "Network",
+                       "COGBox online play, Gears 3 Open matches: for a few minutes once the game is at its menus, its own "
+                       "Social matchmaking finds only this match (room code COG-XXXX), so the host's game picks the team.");
+ REXCVAR_DEFINE_STRING(net_region, "", "Network",
+-                      "COGBox online play: matchmaking region (oceania, us, europe). Empty = Any region.");
++                      "COGBox online play: matchmaking region (oceania, us, europe, samerica). Empty = Any region.");
+ REXCVAR_DEFINE_STRING(net_identity_dir, "", "Network",
+                       "COGBox online play: the profile folder holding identity.json, shared by all games of a profile. "
+                       "Empty = <user_data_root>\cogbox-online.");
+diff --git a/tests/unit/net/master_protocol_test.cpp b/tests/unit/net/master_protocol_test.cpp
+index d5b3d3c..c496194 100644
+--- a/tests/unit/net/master_protocol_test.cpp
++++ b/tests/unit/net/master_protocol_test.cpp
+@@ -149,7 +149,7 @@ TEST_CASE("Protocol: a launch id goes out and comes back; old messages have none
+ }
+ 
+ TEST_CASE("Protocol: only the launcher's regions count; anything else is Any", "[net][master]") {
+-  for (const char* r : {"oceania", "us", "europe"}) CHECK(NormalizeRegion(r) == r);
++  for (const char* r : {"oceania", "us", "europe", "samerica"}) CHECK(NormalizeRegion(r) == r);
+   CHECK(NormalizeRegion("us-w") == "us");  // US-W and US-E were merged into US
+   CHECK(NormalizeRegion("us-e") == "us");
+   CHECK(NormalizeRegion("") == "global");

@@ -427,3 +427,8 @@ Gears 3 and Judgment use the same runtime.
   pickups and forced switches (the boomshield) don't leave it behind. Ported from the Gears 3 recomp's SDK
   patch 0090. The launcher offers the wheel (key capture, "Mouse wheel switches weapons") only for a runtime with the
   text `mnk_wheel_weapon_cycle`. Apply in the SDK root (`git apply`) after 142.
+- `sdk-patch144-south-america-region.diff` (after 143, by Flippage; the runtime): a fourth matchmaking region, South America
+  (`samerica`, the launcher's "S. America"). `NormalizeRegion` keeps it instead of turning it into "global" (Any), so the
+  game registers, searches and counts players in it; `--net_region` help text and the protocol test name it. An older
+  runtime still reads `samerica` as Any. The master server counts it in `/api/v1/population/regions`. Apply in the SDK
+  root (`git apply`) after 143.

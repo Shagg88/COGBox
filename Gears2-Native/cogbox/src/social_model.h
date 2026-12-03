@@ -120,12 +120,14 @@ std::string server_error(const std::string& body);
 // The worker claims an account once; it tries again only when the server did not answer (status 0: no account made).
 inline bool claim_retry(int status) { return status == 0; }
 
-// The three matchmaking regions, in the dropdown's order (US-W and US-E were merged into US).
+// The matchmaking regions, in the dropdown's order (US-W and US-E were merged into US). A game whose runtime does not
+// know South America (before SDK patch 144) is sent US instead (gears_settings.cpp).
 struct SocialRegion { const char* id; const char* name; };
-inline constexpr SocialRegion kSocialRegions[] = { { "us", "US" }, { "oceania", "OCE" }, { "europe", "Europe" } };
+inline constexpr SocialRegion kSocialRegions[] = { { "us", "US" }, { "oceania", "OCE" }, { "europe", "Europe" }, { "samerica", "S. America" } };
 // GET /api/v1/population/regions: region id -> players; empty when the answer is not that.
 std::map<std::string, int> parse_region_counts(const std::string& body);
-// A first guess from the PC's time zone (minutes east of UTC).
+// A first guess from the PC's time zone (minutes east of UTC). Never South America: the Americas' time zones (UTC-3
+// included) default to US, and S. America is the player's own choice.
 std::string default_region_for_utc(int minutes_east);
 // The saved region, or that guess when none (or an unknown one) is saved.
 std::string region_or_default(const std::string& saved, int minutes_east);
