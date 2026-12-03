@@ -126,8 +126,8 @@ struct SocialRegion { const char* id; const char* name; };
 inline constexpr SocialRegion kSocialRegions[] = { { "us", "US" }, { "oceania", "OCE" }, { "europe", "Europe" }, { "samerica", "S. America" } };
 // GET /api/v1/population/regions: region id -> players; empty when the answer is not that.
 std::map<std::string, int> parse_region_counts(const std::string& body);
-// A first guess from the PC's time zone (minutes east of UTC). UTC-3 to UTC-2 (Brazil, Argentina, Uruguay, Paraguay,
-// Chile in summer) is South America; the UTC-4 / UTC-5 countries share their offset with the US and stay US.
+// A first guess from the PC's time zone (minutes east of UTC). Never South America: the Americas' time zones (UTC-3
+// included) default to US, and S. America is the player's own choice.
 std::string default_region_for_utc(int minutes_east);
 // The saved region, or that guess when none (or an unknown one) is saved.
 std::string region_or_default(const std::string& saved, int minutes_east);

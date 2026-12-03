@@ -241,8 +241,8 @@ int main() {
         CHECK(default_region_for_utc(-5 * 60) == "us");
         CHECK(default_region_for_utc(-4 * 60) == "us");
         CHECK(default_region_for_utc(-3 * 60 - 30) == "us");     // Newfoundland
-        CHECK(default_region_for_utc(-3 * 60) == "samerica");   // Brazil, Argentina
-        CHECK(default_region_for_utc(-2 * 60) == "samerica");
+        CHECK(default_region_for_utc(-3 * 60) == "us");   // Brazil, Argentina: S. America only when chosen
+        CHECK(default_region_for_utc(-2 * 60) == "europe");
         CHECK(default_region_for_utc(-1 * 60) == "europe");
         CHECK(default_region_for_utc(1 * 60) == "europe");
         CHECK(default_region_for_utc(10 * 60) == "oceania");
