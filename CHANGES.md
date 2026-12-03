@@ -28,6 +28,21 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
 - **Problem reports take the right session**: each start gets its own log folder (two in the same second shared one), and
   a Prepare all shaders run is marked, so "Report a problem" / "Collect logs" take the last real play.
 - **Vulkan device loss named after a crash (#550)**: the "graphics card lost" hint only knew the D3D12 messages.
+- **Faster high-resolution rendering (experimental, #551)**: fremanhl21's scaled-resolve and EDRAM transfer shortcuts
+  (13 switches), measured on Gears 2 at 4K on DirectX 12 (GTX 1660 Ti) at about 48 -> 98 fps together with the #536
+  fix. Off by default: Graphics -> "Faster high-resolution rendering" turns them all on. Thanks fremanhl21.
+
+Contributions merged (thanks to everyone who sent them):
+
+- **Gears 1: real occlusion queries** (PR #532, deadlynch): the title-screen freeze that kept them off in Gears 1 since
+  0.3.0 is fixed (its older XDK marks the pending report in another half), so Gears 1 gets them like the other games.
+- **Vulkan: cheaper texture creation** in new-area bursts (PR #533, deadlynch) and **copy workers for guest-memory
+  uploads** behind `--gow2_renderer_copy_threads` (PR #534, deadlynch; 0 = off, the default).
+- **Gears 2: Fast menu animations** option (PR #531, ripdajacker) and **title-update config files no longer override a
+  mod's ini edits** (PR #529, ripdajacker).
+- **South America matchmaking region** (PR #547, Flippage; runtime 085).
+- **Hungarian translation** for 0.7.1 (PR #540, hevesij) and **launcher texts that skipped the translation** (PR #503,
+  KiltedKernel).
 
 ## 0.7.1
 
