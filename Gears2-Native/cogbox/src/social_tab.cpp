@@ -225,16 +225,22 @@ void social_delete_poll(App &a)
     }
     // the profile the delete was started for, not the current one: the player may have switched while it ran
     const std::string dir = profile_dir(exe_dir(), std::to_string(g_delete_profile));
-    const std::wstring f = widen(join(dir, "identity.json"));
-    MoveFileExW(f.c_str(), (f + L".deleted").c_str(), MOVEFILE_REPLACE_EXISTING);
+    // 0.7.2 (review of 0.7.1): the local copy goes aside under a name that never overwrites an earlier one, and a
+    // failure is said - the server's account is gone either way, but a left-over identity.json would sign in again
+    const bool aside = set_account_aside(dir, "deleted");
     if (current_profile() != g_delete_profile) {   // Online/Enabled is launcher-wide: leave it for the other profile
-        set_message(a, tr("The online account of the profile you switched from was deleted."), false);
+        set_message(a, aside ? tr("The online account of the profile you switched from was deleted.")
+                             : tr("The online account was deleted on the server, but its file on this PC couldn't be moved aside "
+                                  "(identity.json in that profile's folder) - delete it by hand."), !aside);
         return;
     }
     a.ini.seti("Online", "Enabled", 0);
-    a.ini.save();
+    const bool saved = a.ini.save();
     social_restart(a);
-    set_message(a, tr("Your online account was deleted. Online play is off for this profile."), false);
+    if (aside && saved) set_message(a, tr("Your online account was deleted. Online play is off for this profile."), false);
+    else set_message(a, tr("Your online account was deleted on the server, but this PC couldn't finish cleaning up (") +
+                         (aside ? std::string("the launcher settings couldn't be saved") : std::string("identity.json couldn't be moved aside")) +
+                         tr(") - check that the COGBox folder isn't read-only."), true);
 }
 
 void social_remove_answer(int answer)

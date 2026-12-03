@@ -13247,8 +13247,23 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       return;
     }
     std::vector<std::filesystem::path> items;
-    for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
-      items.push_back(it->path());
+    // 0.7.2 (review of 0.7.1): a folder not named shadercache (a custom --gow2_shader_cache_dir that also holds other
+    // files) loses only what COGBox's shader cache writes there, never anything else
+    const bool whole = leaf == "shadercache";
+    const auto ours_item = [](std::string n) {
+      for (char& c : n) c = char(std::tolower((unsigned char)c));
+      auto starts = [&](const char* p) { return n.rfind(p, 0) == 0; };
+      auto ends = [&](const char* x) { const size_t l = std::strlen(x); return n.size() >= l && n.compare(n.size() - l, l, x) == 0; };
+      return starts("pipelines") || n == "ucode" || starts("dxbc") || starts("spirv") || starts("builtin-") || starts("shaders.") ||
+             starts("prepare") || ends(".dxil") || ends(".spv") || ends(".dxbc") || n == "noat.list";
+    };
+    uint64_t kept = 0;
+    for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+      if (whole || ours_item(it->path().filename().string())) items.push_back(it->path());
+      else ++kept;
+    }
+    if (ec) REXLOG_WARN("gow2_renderer: shader cache wipe: listing {} stopped early ({})", dir.string(), ec.message());
+    if (kept) REXLOG_INFO("gow2_renderer: shader cache wipe: {} other file(s) in {} left alone (not COGBox's)", kept, dir.string());
     uint64_t removed = 0, failed = 0;
     for (const auto& p : items) {
       std::error_code e2;

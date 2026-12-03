@@ -109,13 +109,14 @@ void CharactersWorker() {
       }
       if (!at) continue;
     }
+    // 0.7.2 (review of 0.7.1): the slow part (the Horde scan) first, then the script bytes checked right before the
+    // one-byte write - the package could be unloaded or its memory reused while the scan ran
+    const uint8_t want = HordeHosted(horde_cls) ? kOr : kAnd;
     if (!IsCondition(at)) {   // the package was reloaded / the memory reused: look again
       at = 0;
       continue;
     }
-    const uint8_t now = Byte(at);
-    const uint8_t want = HordeHosted(horde_cls) ? kOr : kAnd;
-    if (now == want) continue;
+    if (Byte(at) == want) continue;
     obj::Write8(at, want);
     REXLOG_INFO("gow3_horde_bot_characters: {}", want == kOr ? "on (this PC hosts Horde): bots added mid-match load their character"
                                                              : "off (not hosting Horde): the game's own check");

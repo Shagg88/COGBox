@@ -46,6 +46,7 @@
 using namespace cogbox_update;
 
 static volatile LONG g_started = 0, g_done = 0;
+static volatile LONG g_unreached = 0;   // 0.7.2: no update source answered (About says "couldn't check", not "the latest")
 static std::string g_current, g_latest;
 static int g_foundSource = -1;   // kSources index the latest release came from
 static SfFile g_found;           // its file (SourceForge), or version + ext (GitHub)
@@ -369,6 +370,7 @@ static void run_check()
         g_found = found;
         g_latest = isNewer ? found.version : "";
     }
+    InterlockedExchange(&g_unreached, src < 0 ? 1 : 0);
     if (src < 0) ulog("RESULT: no source answered - current %s, no update", g_current.c_str());
     else ulog("RESULT: latest %s from %s, current %s -> %s", found.version.c_str(), kSources[src].name, g_current.c_str(),
               isNewer ? "UPDATE AVAILABLE" : "no update");
@@ -410,12 +412,15 @@ void update_check_start(const std::string &current)
     g_current = current;
     // COGBox-linux: an update from upstream would replace this launcher (and its native-build support) with the Windows
     // one, so no check is made; this fork's releases are on GitHub (deadlynch/COGBox-linux).
+    // 0.7.2 merge: only in the native Linux build - unguarded it turned the Windows launcher's own update check off too
+#ifdef COGBOX_WIN32_SHIM
     {
         ulog("COGBox-linux: no update check - this fork's releases are at github.com/deadlynch/COGBox-linux");
         save_log();
         InterlockedExchange(&g_done, 1);
         return;
     }
+#endif
     if (update_managed_elsewhere()) {   // no request goes out; update_newer() stays empty
         ulog("RecompLauncher keeps COGBox up to date (RECOMPLAUNCHER=1 or a recompdata folder) - no update check");
         save_log();
@@ -435,6 +440,7 @@ std::string update_newer()
 }
 
 bool update_checked() { return g_done != 0; }
+bool update_unreached() { return g_done != 0 && g_unreached != 0; }
 
 // ---- where the release's files are -----------------------------------------------------------------------------------
 struct Candidate { std::vector<std::string> urls; std::vector<std::string> sumUrls; std::string ext, md5; };

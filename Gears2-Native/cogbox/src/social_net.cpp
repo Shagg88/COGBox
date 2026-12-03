@@ -170,7 +170,8 @@ bool set_account_aside(const std::string& identity_dir_utf8, const std::string& 
         if (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) break;
     }
     std::error_code ec;
-    return !std::filesystem::exists(file, ec);
+    const bool still = std::filesystem::exists(file, ec);
+    return !still && !ec;   // 0.7.2: a failed check is not a success
 }
 
 void clear_account_read_only(const std::string& identity_dir_utf8) {

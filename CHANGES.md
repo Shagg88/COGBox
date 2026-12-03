@@ -32,6 +32,19 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   switches) with the fused scaled resolve and a 32 MB scaled window, on by default in all four games. Measured on
   Gears 2 at 4K on DirectX 12 (GTX 1660 Ti): about 48 -> 98 fps together with the #536 fix. Each switch stays as a way
   back (`--gow2_renderer_<name>=false`). Thanks fremanhl21.
+- **The launcher checks for updates again on Windows**: a change merged from the native Linux build turned the check
+  off everywhere. About also says "couldn't check for updates" when no update server answered, instead of "the latest".
+- **Problem reports say what they left out**: a file that changed while it was read is marked inside the report (a log)
+  or left out (anything else), and the report lists what was left out and why in `omitted.txt`.
+- **Social: deleting an account checks that it worked**, and says so when its folder or settings could not be changed.
+- **A custom shader cache folder is never emptied**: when the cache is wiped after an update, only COGBox's own files
+  are removed from a folder you chose; the default `shadercache` folder is still cleared whole.
+- **Button prompts follow the controller you use**: an idle Xbox pad left plugged in no longer keeps Xbox prompts while
+  you play on another controller or the keyboard.
+- **Gears 3 Horde bots**: the class switch is checked again right before it is written (the level could unload while
+  COGBox was looking).
+- README: save import and DLC are where the launcher has them, the requirements read the same in both READMEs, and
+  HDR10 is marked experimental.
 
 Contributions merged (thanks to everyone who sent them):
 

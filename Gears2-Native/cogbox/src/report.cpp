@@ -548,29 +548,42 @@ static void scrub_hex_rows(std::string &t, const std::vector<std::string> &names
 }
 
 // ---- the zip ------------------------------------------------------------------------------------------------
-static bool read_whole(const std::string &path, std::string &out, size_t limit, bool trim)
+// 0.7.2 (review of 0.7.1): why a file was left out of the zip or came in short, for the zip's own omissions list
+static bool read_whole(const std::string &path, std::string &out, size_t limit, bool trim, std::string *why = nullptr)
 {
     // shared reading: a log the game still has open can be read
     HANDLE h = CreateFileW(widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    if (h == INVALID_HANDLE_VALUE) { if (why) *why = GetLastError() == ERROR_FILE_NOT_FOUND ? "" : "could not be opened"; return false; }
     LARGE_INTEGER size;
     bool ok = GetFileSizeEx(h, &size) != 0;
     if (ok) {
         // a very long log: its start (the PC, the settings) and its end (what went wrong) are what matter
         unsigned long long n = (unsigned long long)size.QuadPart;
+        // 0.7.2: a read that returns fewer bytes than asked (the file shrank, or a read error) is no longer taken as the
+        // whole file: a text file says so in the zip, a binary one (a crash dump) is left out - a cut dump looks complete
+        bool shortRead = false;
         auto chunk = [&](unsigned long long at, size_t len, std::string &to) {
             to.resize(len);
             LARGE_INTEGER p; p.QuadPart = (LONGLONG)at;
             DWORD got = 0;
-            return SetFilePointerEx(h, p, NULL, FILE_BEGIN) && ReadFile(h, &to[0], (DWORD)len, &got, NULL) && (to.resize(got), true);
+            if (!SetFilePointerEx(h, p, NULL, FILE_BEGIN) || !ReadFile(h, &to[0], (DWORD)len, &got, NULL)) return false;
+            if (got < len) shortRead = true;
+            to.resize(got);
+            return true;
         };
         if (n <= limit) ok = chunk(0, (size_t)n, out);
-        else if (!trim) ok = false;   // a crash dump cut in the middle can't be opened: left out
+        else if (!trim) { ok = false; if (why) *why = "too large (" + std::to_string(n >> 20) + " MB)"; }   // a crash dump cut in the middle can't be opened: left out
         else {
             std::string head, tail;
             ok = chunk(0, limit / 4, head) && chunk(n - limit * 3 / 4, limit * 3 / 4, tail);
             out = head + "\r\n\r\n[... " + std::to_string(n - limit) + " bytes of the log left out here ...]\r\n\r\n" + tail;
+        }
+        if (ok && shortRead) {
+            if (!trim) { ok = false; if (why) *why = "changed while it was read (incomplete)"; }
+            else { out += "\r\n[COGBox: this file changed while the report read it - it may be incomplete]\r\n"; if (why) *why = "may be incomplete (it changed while read)"; }
+        } else if (!ok && why && why->empty()) {
+            *why = "could not be read";
         }
     }
     CloseHandle(h);
@@ -594,11 +607,20 @@ bool report_write(const std::vector<ReportFile> &files, const std::string &syste
     bool ok = true;
     std::string about = masked(system);
     ok &= mz_zip_writer_add_mem(&z, "report.txt", about.data(), about.size(), MZ_DEFAULT_COMPRESSION) != 0;
+    std::string omitted;   // 0.7.2: what is missing or incomplete, and why (omitted.txt in the zip)
     for (auto &f : files) {
-        std::string data;
-        if (!read_whole(f.path, data, f.text ? 24u << 20 : 160u << 20, f.text)) continue;   // not there: left out
+        std::string data, why;
+        if (!read_whole(f.path, data, f.text ? 24u << 20 : 160u << 20, f.text, &why)) {
+            if (!why.empty()) omitted += f.name + ": left out - " + why + "\r\n";   // (a file that isn't there: nothing to say)
+            continue;
+        }
+        if (!why.empty()) omitted += f.name + ": " + why + "\r\n";
         if (f.text) data = masked(data); else blank_binary(data);
         ok &= mz_zip_writer_add_mem(&z, f.name.c_str(), data.data(), data.size(), MZ_DEFAULT_COMPRESSION) != 0;
+    }
+    if (!omitted.empty()) {
+        omitted = "Files of this report that are missing or incomplete:\r\n" + omitted;
+        ok &= mz_zip_writer_add_mem(&z, "omitted.txt", omitted.data(), omitted.size(), MZ_DEFAULT_COMPRESSION) != 0;
     }
     void *buf = nullptr;
     size_t size = 0;

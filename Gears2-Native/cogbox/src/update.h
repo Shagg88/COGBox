@@ -19,6 +19,7 @@ void update_check_start(const std::string &current);
 std::string update_newer();
 // whether the check has finished (found a version or failed)
 bool update_checked();
+bool update_unreached();   // 0.7.2: the check ran but no update source answered
 // the page players download it from
 const char *update_page();
 

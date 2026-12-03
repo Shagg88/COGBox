@@ -21,10 +21,11 @@ only support games started from COGBox.
 
 What you need
 -------------
-- Windows 10 or 11, 64-bit - or Linux / Steam Deck through Proton (see below, experimental).
-- A 64-bit CPU with SSE4.2 (Intel Core i 1st generation / AMD Bulldozer or newer, about 2009 on). Since 0.7.0
-  no AVX2 is needed.
-- A graphics card with DirectX 12 (Shader Model 6.5 or newer) or Vulkan.
+- Windows 10 or 11, 64-bit - or Linux / Steam Deck through Proton, or a Mac with Apple Silicon through
+  CrossOver (both experimental). A native Linux build is also available (experimental).
+- A 64-bit CPU with SSE4.2 (roughly 2009 or newer; since 0.7.0 no AVX2 needed).
+- A graphics card with DirectX 12 (Shader Model 6.5 or newer) or Vulkan 1.3 (under Proton or the native
+  Linux build: a recent Mesa or NVIDIA driver).
 - Your own copy of the game, in one of these forms:
     * a disc image (.iso) of the US disc (the Japanese Gears of War 2 and Judgment discs work too),
     * a Games on Demand copy from your console's hard drive, or
@@ -44,7 +45,7 @@ What you need
 
 Getting started
 ---------------
-1. Right-click COGBox-0.7.1.7z > Extract All... (Windows 11; on Windows 10 use 7-Zip, free from
+1. Right-click COGBox-0.7.2.7z > Extract All... (Windows 11; on Windows 10 use 7-Zip, free from
    7-zip.org) to a folder of its own that you can write to, for example C:\Games\COGBox. Don't start
    COGBox from inside the archive, and don't use Program Files (Windows protects it) - COGBox tells
    you on start-up if it's in such a place.
@@ -294,7 +295,7 @@ New in 0.6.1
   (Judgment +77%, Gears 2 +38%).
 - Vulkan's first-play shader freezes are gone in all four games.
 - Add games without drag and drop: Choose a file... / Choose a folder... / Paste a path.
-- Import saves... (a game's About tab): your saves from Xenia or an Xbox 360. A save dropped onto
+- Import saves... (a game's Gameplay tab since 0.6.4): your saves from Xenia or an Xbox 360. A save dropped onto
   COGBox is imported the same way.
 - Online play (by Flippage): matchmaking finds only the playlist you picked, Gears 2 players can host
   again after a quit, and Show ping (Display tab) shows your ping to the host in the FPS bar.
@@ -536,7 +537,8 @@ COGBox's language: asked on first start (or Automatic, Windows' language); chang
 About tab. The game's own language: a game's Gameplay tab - every language of the US and European
 releases is there; the ones on your copy of the game work, the others fall back to English.
 Keyboard and mouse: every key can be changed on a game's Controls tab.
-DLC and mods: a game's About tab (Downloadable content, Mods).
+DLC: drop it onto COGBox; the DLC you have is listed on a game's About tab. Mods: a game's Mods tab.
+Saves: a game's Gameplay tab (Back up saves, Import saves...). HDR10 is experimental.
 
 
 System Link - LAN play (Title Update versions of all four games)

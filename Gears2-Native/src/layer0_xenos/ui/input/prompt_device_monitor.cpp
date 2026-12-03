@@ -927,7 +927,9 @@ void PromptDeviceMonitor::ThreadMain() {
       }
     }
 #endif
-    if (!any_connected && input) {
+    // 0.7.2 (review of 0.7.1): also read when the XInput pads are idle, not only when none is connected - an idle spare
+    // Xbox pad hid a DualSense / Switch pad (SDL only) that was actually playing, and its prompts never showed
+    if (!active && input) {
       for (uint32_t i = 0; i < (split ? 1u : 4u); ++i) {
         rex::input::X_INPUT_STATE st = {};
         if (input->GetStateForUI(i, &st) != rex::X_RESULT(0)) continue;  // X_ERROR_SUCCESS

@@ -69,7 +69,7 @@ The games' Xbox 360 code is translated ahead of time into ordinary Windows progr
 and our own renderer draws every frame on Direct3D 12 (or Vulkan).
 
 - **Any resolution** up to 5K, or matched to your monitor, with real extra detail; **ultrawide** up to 48:9 (three
-  screens) and **HDR10**.
+  screens) and **HDR10** (experimental).
 - **Modern lighting extras** (off by default): experimental PCSS soft shadows (Gears 3 and Judgment).
 - **Upscaling and anti-aliasing:** SMAA, AMD FSR and NVIDIA DLSS (experimental).
 - **High frame rates:** the 30 fps limit lifted, frame-rate caps from 30 to 180 (and 40 / 45 for the Steam Deck), and
@@ -91,8 +91,9 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
 
 - **Windows 10 or 11, 64-bit** (or Linux / Steam Deck through Proton, or a Mac with Apple Silicon through CrossOver -
   both experimental).
-- **A 64-bit CPU with SSE4.2** (roughly 2009 or newer; since 0.7.0 no AVX2 needed) and **a DirectX 12 graphics card** (under Proton: a graphics driver with
-  Vulkan 1.3, such as a recent Mesa or NVIDIA driver).
+- **A 64-bit CPU with SSE4.2** (roughly 2009 or newer; since 0.7.0 no AVX2 needed).
+- **A graphics card with DirectX 12 (Shader Model 6.5 or newer) or Vulkan 1.3** (under Proton or the native Linux build:
+  a recent Mesa or NVIDIA driver).
 - **Your own copy of each game** - a disc image (.iso), a Games on Demand copy or the disc's extracted files - and its
   **title update**, copied from your console's `Content\0000000000000000\<title ID>\000B0000\` folder
   (Gears of War `4D5307D5`, Gears 2 `4D53082D`, Gears 3 `4D5308AB`, Judgment `4D530A26`).
@@ -116,12 +117,13 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
 **In COGBox:** the D-pad or arrow keys pick a game, LB / RB pick a button, A presses it. The bar at the bottom shows
 the buttons for your controller or keyboard.
 
-**DLC:** drop the DLC's folder or package onto COGBox, or use **Downloadable content** on the game's About tab.
+**DLC:** drop the DLC's folder or package onto COGBox (or use **Choose a file...** / **Choose a folder...** on the
+game's About tab). The DLC you have is listed on the About tab, under your copy.
 
 **Players and profiles:** click the **PLAYER** plate to set your name and picture. Each person can have their own
 profile with their own saves; player 2 can be signed out from their card.
 
-**Saves from Xenia or an Xbox 360:** on a game's About tab, **Import saves...** brings in your own saves of that game
+**Saves from Xenia or an Xbox 360:** on a game's **Gameplay** tab, **Import saves...** brings in your own saves of that game
 from Xenia (choose its `content` folder) or from an Xbox 360 (the `Content` folder copied from the console's USB stick
 or hard drive). Whatever it replaces - saves and saved game progress - is moved to a `_saves-before-import-...`
 folder in the game's saves folder (the **Saves** button opens it), never deleted.
