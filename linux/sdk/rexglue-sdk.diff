@@ -179,7 +179,7 @@ index 00000000..e028e834
 +
 +}  // namespace rex::audio
 diff --git a/include/rex/audio/sdl/sdl_audio_driver.h b/include/rex/audio/sdl/sdl_audio_driver.h
-index f8949cae..0b4225ce 100644
+index f8949cae..31801d25 100644
 --- a/include/rex/audio/sdl/sdl_audio_driver.h
 +++ b/include/rex/audio/sdl/sdl_audio_driver.h
 @@ -11,11 +11,15 @@
@@ -198,7 +198,7 @@ index f8949cae..0b4225ce 100644
  #include <rex/thread.h>
  
  #include <SDL3/SDL.h>
-@@ -35,11 +39,40 @@ class SDLAudioDriver : public AudioDriver {
+@@ -35,17 +39,57 @@ class SDLAudioDriver : public AudioDriver {
    static void SDLCallback(void* userdata, SDL_AudioStream* stream, int additional_amount,
                            int total_amount);
  
@@ -240,6 +240,23 @@ index f8949cae..0b4225ce 100644
  
    static const uint32_t frame_frequency_ = 48000;
    static const uint32_t frame_channels_ = 6;
+   static const uint32_t channel_samples_ = 256;
+   static const uint32_t frame_samples_ = frame_channels_ * channel_samples_;
+   static const uint32_t frame_size_ = sizeof(float) * frame_samples_;
++  // COGBox SDK patch 145 (GitHub #554 / #542 / #550, sound gone after 10-15 min on Proton with nothing in the log):
++  // counters the health thread logs - frames the game submitted, SDL callbacks, callbacks that found no frame (silence
++  // filled), failed SDL puts - and when the last submit / callback was (steady-clock ms). One summary line every 60 s,
++  // a warning as soon as either side stops for 3 s while a stream plays, and one SDL resume try when SDL stopped asking.
++  void HealthLoop();
++  std::thread health_thread_;
++  std::atomic<bool> health_stop_{false};
++  std::atomic<uint64_t> health_submits_{0}, health_callbacks_{0}, health_silence_{0}, health_put_failed_{0};
++  std::atomic<int64_t> health_last_submit_ms_{0}, health_last_callback_ms_{0};
++  std::atomic<uint32_t> health_queue_max_{0};
++  std::mutex health_stream_mutex_;   // held while the health thread uses the stream and while CloseSdlOutput destroys it
+   std::queue<float*> frames_queued_ = {};
+   std::stack<float*> frames_unused_ = {};
+   std::mutex frames_mutex_ = {};
 diff --git a/include/rex/audio/xma/context.h b/include/rex/audio/xma/context.h
 index 84267987..8ef95fbb 100644
 --- a/include/rex/audio/xma/context.h
@@ -2098,7 +2115,7 @@ index 00000000..3f72609f
 +}  // namespace rex::kernel::xam::net
 diff --git a/include/rex/kernel/xam/net/master_protocol.h b/include/rex/kernel/xam/net/master_protocol.h
 new file mode 100644
-index 00000000..fc2a60e6
+index 00000000..fd4c3de0
 --- /dev/null
 +++ b/include/rex/kernel/xam/net/master_protocol.h
 @@ -0,0 +1,85 @@
@@ -2181,7 +2198,7 @@ index 00000000..fc2a60e6
 +bool PlainHttpAllowed(const std::string& host);
 +// The signaling WebSocket's path: /ws/signal?uuid=..&token=..&role=game[&title_id=<8 upper hex>] (title 0: none).
 +// The role and title let the server keep a launcher and a game connection side by side and show friends which game.
-+// A launcher region (oceania, us, europe; us-e / us-w from older launchers are us); anything else is "global", the Any region choice.
++// A launcher region (oceania, us, europe, samerica; us-e / us-w from older launchers are us); anything else is "global", the Any region choice.
 +std::string NormalizeRegion(const std::string& region);
 +std::string LobbySearchPath(uint32_t title_id, const std::string& region);
 +std::string SignalingPath(const std::string& uuid, const std::string& token, uint32_t title_id, const std::string& region = "global");
@@ -4271,7 +4288,7 @@ index 7a711a88..38ea51c4 100644
    memory()->SystemHeapFree(clients_[index].wrapped_callback_arg);
    clients_[index] = {nullptr, 0, 0, 0, false};
 diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
-index 20a2cd84..4c462fe2 100644
+index 20a2cd84..639bfd3f 100644
 --- a/src/audio/sdl/sdl_audio_driver.cpp
 +++ b/src/audio/sdl/sdl_audio_driver.cpp
 @@ -11,12 +11,16 @@
@@ -4413,10 +4430,12 @@ index 20a2cd84..4c462fe2 100644
  
  namespace rex::audio::sdl {
  
-@@ -32,11 +150,20 @@ SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* s
+@@ -32,11 +150,22 @@ SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* s
      : AudioDriver(memory), semaphore_(semaphore) {}
  
  SDLAudioDriver::~SDLAudioDriver() {
++  health_stop_ = true;   // patch 145
++  if (health_thread_.joinable()) health_thread_.join();
 +  silent_stop_ = true;
 +  if (silent_thread_.joinable()) silent_thread_.join();
    assert_true(frames_queued_.empty());
@@ -4435,7 +4454,7 @@ index 20a2cd84..4c462fe2 100644
    // Set audio category for proper OS audio handling
    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");
  
-@@ -44,52 +171,70 @@ bool SDLAudioDriver::Initialize() {
+@@ -44,52 +173,70 @@ bool SDLAudioDriver::Initialize() {
    SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "rexglue");
  
    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -4527,7 +4546,7 @@ index 20a2cd84..4c462fe2 100644
      }
    }
  
-@@ -97,15 +242,168 @@ bool SDLAudioDriver::Initialize() {
+@@ -97,15 +244,242 @@ bool SDLAudioDriver::Initialize() {
    // first thing worth knowing when a report says the balance is wrong on one
    // speaker setup and right on another.
    const char* device_name = SDL_GetAudioDeviceName(sdl_device);
@@ -4547,6 +4566,7 @@ index 20a2cd84..4c462fe2 100644
 +    return fail();
    }
  
++  health_last_callback_ms_.store(0);   // patch 145: a new stream has not been asked yet (no stale "stopped")
 +  sdl_stream_.store(stream);
 +  return true;
 +}
@@ -4606,7 +4626,10 @@ index 20a2cd84..4c462fe2 100644
 +}
 +
 +void SDLAudioDriver::CloseSdlOutput() {
-+  if (SDL_AudioStream* stream = sdl_stream_.exchange(nullptr)) SDL_DestroyAudioStream(stream);
++  {
++    std::lock_guard<std::mutex> lock(health_stream_mutex_);   // patch 145: the health thread may be using the stream
++    if (SDL_AudioStream* stream = sdl_stream_.exchange(nullptr)) SDL_DestroyAudioStream(stream);
++  }
 +  if (sdl_initialized_) {
 +    SDL_QuitSubSystem(SDL_INIT_AUDIO);
 +    sdl_initialized_ = false;
@@ -4686,7 +4709,77 @@ index 20a2cd84..4c462fe2 100644
 +  }
 +}
 +
++namespace {
++int64_t HealthNowMs() {
++  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
++      .count();
++}
++}  // namespace
++
++// Patch 145: the audio health thread (see the header). Light: wakes once a second, reads atomics, logs rarely.
++void SDLAudioDriver::HealthLoop() {
++  const int64_t start = HealthNowMs();
++  int64_t last_summary = start;
++  uint64_t s0 = 0, c0 = 0, z0 = 0, f0 = 0;
++  bool submits_stopped = false, callbacks_stopped = false, resumed = false;
++  while (!health_stop_.load()) {
++    std::this_thread::sleep_for(std::chrono::seconds(1));
++    if (health_stop_.load()) break;
++    const int64_t now = HealthNowMs();
++    std::lock_guard<std::mutex> stream_lock(health_stream_mutex_);   // the stream stays alive while it is used here
++    SDL_AudioStream* const stream = sdl_stream_.load();
++    size_t queued = 0;
++    {
++      std::lock_guard<std::mutex> frames_lock(frames_mutex_);
++      queued = frames_queued_.size();
++    }
++    const int64_t ls = health_last_submit_ms_.load(), lc = health_last_callback_ms_.load();
++    // the game side: frames stop coming (its audio thread waits on the semaphore the callback releases, or stalled)
++    const bool s_stop = ls && now - ls > 3000;
++    if (s_stop != submits_stopped) {
++      submits_stopped = s_stop;
++      if (s_stop)
++        REXAPU_WARN("audio health: the game has sent no audio for {:.1f} s (last at {:.1f} s into the run); SDL callbacks "
++                    "{} in that time, queue {} frames, stream {}",
++                    (now - ls) / 1000.0, (ls - start) / 1000.0, health_callbacks_.load() - c0, queued,
++                    stream ? "open" : "none (silent sink)");
++      else
++        REXAPU_INFO("audio health: the game sends audio again");
++    }
++    // the output side: SDL stops asking (device lost / suspended under PulseAudio or PipeWire)
++    const bool c_stop = stream && lc && now - lc > 3000;
++    if (c_stop != callbacks_stopped) {
++      callbacks_stopped = c_stop;
++      if (c_stop) {
++        const SDL_AudioDeviceID dev = SDL_GetAudioStreamDevice(stream);
++        const char* name = dev ? SDL_GetAudioDeviceName(dev) : nullptr;
++        REXAPU_WARN("audio health: the sound output ('{}') has asked for no audio for {:.1f} s (last at {:.1f} s into "
++                    "the run); the game's frames wait ({} queued){}",
++                    name ? name : "?", (now - lc) / 1000.0, (lc - start) / 1000.0, queued,
++                    resumed ? "" : " - trying to resume the output once");
++        if (!resumed && dev) {
++          resumed = true;
++          const bool ok = SDL_ResumeAudioStreamDevice(stream);
++          REXAPU_WARN("audio health: resume of the output {}{}", ok ? "asked" : "failed: ", ok ? "" : SDL_GetError());
++        }
++      } else {
++        REXAPU_INFO("audio health: the sound output asks for audio again");
++      }
++    }
++    if (now - last_summary >= 60000) {
++      const uint64_t s = health_submits_.load(), c = health_callbacks_.load(), z = health_silence_.load(),
++                     f = health_put_failed_.load();
++      REXAPU_INFO("audio health: last {:.0f} s: {} frames from the game, {} output callbacks ({} with no frame - "
++                  "silence), {} failed puts, queue at most {} frames; stream {}",
++                  (now - last_summary) / 1000.0, s - s0, c - c0, z - z0, f - f0, health_queue_max_.exchange(0),
++                  stream ? "open" : "none (silent sink)");
++      s0 = s; c0 = c; z0 = z; f0 = f; last_summary = now;
++    }
++  }
++}
++
 +bool SDLAudioDriver::Initialize() {
++  if (!health_thread_.joinable()) health_thread_ = std::thread([this] { HealthLoop(); });   // patch 145
 +  if (REXCVAR_GET(audio_force_silent)) {
 +    StartSilentSink(false);
 +    return true;
@@ -4701,7 +4794,7 @@ index 20a2cd84..4c462fe2 100644
    return true;
  }
  
-@@ -124,6 +422,38 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+@@ -124,6 +498,38 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
  
    std::memcpy(output_frame, input_frame, frame_samples_ * sizeof(float));
  
@@ -4740,7 +4833,15 @@ index 20a2cd84..4c462fe2 100644
    static uint32_t sdl_submit_count = 0;
    if (sdl_submit_count < 10) {
      REXAPU_DEBUG("SDLAudioDriver::SubmitFrame: frame_ptr={:08X} queued_count={}", frame_ptr,
-@@ -139,14 +469,10 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+@@ -135,18 +541,20 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+     std::unique_lock<std::mutex> guard(frames_mutex_);
+     frames_queued_.push(output_frame);
+     PROFILE_BUFFER_QUEUE_DEPTH(static_cast<int64_t>(frames_queued_.size()));
++    const uint32_t depth = static_cast<uint32_t>(frames_queued_.size());   // patch 145
++    if (depth > health_queue_max_.load(std::memory_order_relaxed)) health_queue_max_.store(depth, std::memory_order_relaxed);
+   }
++  health_submits_.fetch_add(1, std::memory_order_relaxed);   // patch 145
++  health_last_submit_ms_.store(HealthNowMs(), std::memory_order_relaxed);
  }
  
  void SDLAudioDriver::Shutdown() {
@@ -4752,6 +4853,8 @@ index 20a2cd84..4c462fe2 100644
 -    SDL_QuitSubSystem(SDL_INIT_AUDIO);
 -    sdl_initialized_ = false;
 -  }
++  health_stop_ = true;   // patch 145
++  if (health_thread_.joinable()) health_thread_.join();
 +  // The silent sink first (it may be in the middle of opening SDL), then the SDL stream.
 +  silent_stop_ = true;
 +  if (silent_thread_.joinable()) silent_thread_.join();
@@ -4759,7 +4862,16 @@ index 20a2cd84..4c462fe2 100644
    std::unique_lock<std::mutex> guard(frames_mutex_);
    while (!frames_unused_.empty()) {
      delete[] frames_unused_.top();
-@@ -178,6 +504,10 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+@@ -166,6 +574,8 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+     return;
+   }
+   const auto driver = static_cast<SDLAudioDriver*>(userdata);
++  driver->health_callbacks_.fetch_add(1, std::memory_order_relaxed);   // patch 145
++  driver->health_last_callback_ms_.store(HealthNowMs(), std::memory_order_relaxed);
+   const int sample_count =
+       static_cast<int>(channel_samples_ * std::max<uint8_t>(driver->sdl_device_channels_, 1));
+   const int len = static_cast<int>(sizeof(float) * sample_count);
+@@ -178,10 +588,15 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
    const StereoFold fold = GetStereoFold();
    const SurroundMix mix = GetSurroundMix();
    const float gain = GetOutputGain();
@@ -4770,7 +4882,20 @@ index 20a2cd84..4c462fe2 100644
    while (additional_amount > 0) {
      static uint32_t sdl_callback_count = 0;
      std::unique_lock<std::mutex> guard(driver->frames_mutex_);
-@@ -202,15 +532,31 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+     if (driver->frames_queued_.empty()) {
++      driver->health_silence_.fetch_add(1, std::memory_order_relaxed);   // patch 145
+       if (sdl_callback_count < 10) {
+         REXAPU_DEBUG("SDLCallback: no frames queued (silence)");
+         sdl_callback_count++;
+@@ -189,6 +604,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+       std::memset(data, 0, len);
+       if (!SDL_PutAudioStreamData(stream, data, len)) {
+         REXAPU_ERROR("SDL_PutAudioStreamData() failed while filling silence: {}", SDL_GetError());
++        driver->health_put_failed_.fetch_add(1, std::memory_order_relaxed);   // patch 145
+         break;
+       }
+       additional_amount -= len;
+@@ -202,18 +618,35 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
            case 2:
              conversion::sequential_6_BE_to_interleaved_2_LE(data, buffer, channel_samples_, fold,
                                                              gain);
@@ -4802,6 +4927,10 @@ index 20a2cd84..4c462fe2 100644
        }
        if (!SDL_PutAudioStreamData(stream, data, len)) {
          REXAPU_ERROR("SDL_PutAudioStreamData() failed: {}", SDL_GetError());
++        driver->health_put_failed_.fetch_add(1, std::memory_order_relaxed);   // patch 145
+         driver->frames_unused_.push(buffer);
+         break;
+       }
 diff --git a/src/audio/xma_context.cpp b/src/audio/xma_context.cpp
 index 11b83bea..cfb31eed 100644
 --- a/src/audio/xma_context.cpp
@@ -13879,7 +14008,7 @@ index 00000000..20c77c1b
 +}  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/net/master_protocol.cpp b/src/kernel/xam/net/master_protocol.cpp
 new file mode 100644
-index 00000000..1d7ba2ed
+index 00000000..f6e839f9
 --- /dev/null
 +++ b/src/kernel/xam/net/master_protocol.cpp
 @@ -0,0 +1,319 @@
@@ -14160,7 +14289,7 @@ index 00000000..1d7ba2ed
 +
 +std::string NormalizeRegion(const std::string& region) {
 +  if (region == "us-e" || region == "us-w") return "us";  // US-W and US-E were merged into US
-+  for (const char* r : {"oceania", "us", "europe"}) {
++  for (const char* r : {"oceania", "us", "europe", "samerica"}) {
 +    if (region == r) return region;
 +  }
 +  return "global";
@@ -14926,7 +15055,7 @@ index 00000000..077ddf4a
 +}  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/net/online_startup.cpp b/src/kernel/xam/net/online_startup.cpp
 new file mode 100644
-index 00000000..f0bd853e
+index 00000000..dd7501ef
 --- /dev/null
 +++ b/src/kernel/xam/net/online_startup.cpp
 @@ -0,0 +1,325 @@
@@ -14979,7 +15108,7 @@ index 00000000..f0bd853e
 +                      "COGBox online play, Gears 3 Open matches: for a few minutes once the game is at its menus, its own "
 +                      "Social matchmaking finds only this match (room code COG-XXXX), so the host's game picks the team.");
 +REXCVAR_DEFINE_STRING(net_region, "", "Network",
-+                      "COGBox online play: matchmaking region (oceania, us, europe). Empty = Any region.");
++                      "COGBox online play: matchmaking region (oceania, us, europe, samerica). Empty = Any region.");
 +REXCVAR_DEFINE_STRING(net_identity_dir, "", "Network",
 +                      "COGBox online play: the profile folder holding identity.json, shared by all games of a profile. "
 +                      "Empty = <user_data_root>\cogbox-online.");
@@ -29459,7 +29588,7 @@ index 00000000..e4f59c25
 +}
 diff --git a/tests/unit/net/master_protocol_test.cpp b/tests/unit/net/master_protocol_test.cpp
 new file mode 100644
-index 00000000..d5b3d3c3
+index 00000000..c4961940
 --- /dev/null
 +++ b/tests/unit/net/master_protocol_test.cpp
 @@ -0,0 +1,201 @@
@@ -29614,7 +29743,7 @@ index 00000000..d5b3d3c3
 +}
 +
 +TEST_CASE("Protocol: only the launcher's regions count; anything else is Any", "[net][master]") {
-+  for (const char* r : {"oceania", "us", "europe"}) CHECK(NormalizeRegion(r) == r);
++  for (const char* r : {"oceania", "us", "europe", "samerica"}) CHECK(NormalizeRegion(r) == r);
 +  CHECK(NormalizeRegion("us-w") == "us");  // US-W and US-E were merged into US
 +  CHECK(NormalizeRegion("us-e") == "us");
 +  CHECK(NormalizeRegion("") == "global");
