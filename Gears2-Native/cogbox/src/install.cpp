@@ -404,7 +404,9 @@ void install_start(App &a, const std::string &path, int forGame)
 {
     if (a.job.state.load() == 1 || a.modal.open) return;
     if (a.run.proc) { set_message(a, "Close the game first.", true); return; }
+#ifdef COGBOX_WIN32_SHIM   // 0.7.2 merge review: .zip unpacking is the native Linux launcher's; Windows as in 0.7.1
     if (ends_with_zip(path) && file_exists(path)) { unzip_start(a, path, forGame); return; }
+#endif
     Plan p;
     p.source = path;
     std::filesystem::path res;

@@ -340,12 +340,19 @@ std::vector<Option> make_options(Game g) {
                "some textures look wrong (GitHub #59) - if so, turn it off.", 0), "presentsharpen");
     // COGBox-linux: AMD FSR 1.0 (EASU + RCAS) for every enlarging to the window - the shared renderer's resize pass with
     // --gow2_present_upscale_filter=fsr. Saved by index: 0 = Lanczos (as before), 1 = FSR 1.0.
-    add(choice("UpscaleFilter", "Upscaling filter", Tab::Graphics, PG, { "Lanczos", "AMD FSR 1.0" }, 0,
+    // 0.7.2 merge review: only offered in the native Linux build until it is tested on Windows (DirectX 12 / Vulkan)
+    {
+    Option o = choice("UpscaleFilter", "Upscaling filter", Tab::Graphics, PG, { "Lanczos", "AMD FSR 1.0" }, 0,
                "How the picture is enlarged to your screen when the game draws fewer lines than the screen has (720p on a "
                "1080p or 1440p screen, the upscaled 1080p / 768p / 900p): Lanczos (as before) or AMD FidelityFX FSR 1.0 - "
                "edge-adaptive upscaling (EASU) followed by its sharpening (RCAS; Sharpening's strength, Medium if Off). "
                "Any GPU, light on performance. Not a temporal upscaler: no effect when the game draws at your screen's size or above.",
-               0), "fsr1");
+               0);
+#ifndef COGBOX_WIN32_SHIM
+    o.hidden = true;
+#endif
+    add(std::move(o), "fsr1");
+    }
     add(choice("AAMode", "Anti-aliasing", Tab::Graphics, PG, { "Off", "SMAA (recommended)", "FSR (FSR 4 on RX 6000 or newer, FSR 3.1 otherwise)", "DLSS (NVIDIA RTX, experimental)", "(no longer offered)",   /* fsr049 */   /* 0.4.7: DLSS tested clean in G2/G3/GJ; 0.6.4 (Shagg 16 Nov, GitHub #345): experimental again - scene scaling in Gears 3 / Judgment */
                  "SMAA T2x (temporal)" }, 1,   /* Shagg 11-06: SMAA by default */
                "SMAA: light, sharp, any GPU. FSR: AMD's temporal anti-aliasing / upscaler for the 3D scene - FSR 4 on RX 6000 or "
@@ -1130,6 +1137,9 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "presentsharpen") {   // GitHub #496: the shared renderer's present RCAS
         if (!cap_exe(env, "gow2_present_sharpen")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "fsr1") {   // COGBox-linux: the resize pass's FSR 1 EASU (its cvar's description names it)
+#ifndef COGBOX_WIN32_SHIM
+        return no("Native Linux build only for now.");   // 0.7.2 merge review: a saved 1 never reaches a Windows game
+#endif
         if (!cap_exe(env, "AMD FidelityFX FSR 1's edge-adaptive EASU")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "fpsdetails") {   // GitHub #516: 0.7.0 review - greyed for an exe without the details line
         if (!cap_exe(env, "gow2_fps_bar_details")) return no(not_yet(gi, "needs its next build"));

@@ -59,7 +59,7 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_texture_load_hash, true, "Gears2",
                     "Linux port (REA/Frida, 30 Nov: ~28% of a new texture's load): hash its pages when it loads, so a "
                     "later write that leaves the bytes as they were keeps the upload. false = as the SDK's renderer: "
                     "hashed only at its first write (that check then reloads it once)");
-REXCVAR_DEFINE_UINT32(gow2_renderer_pending_rgba, 0xFF808080u, "Gears2",
+REXCVAR_DEFINE_UINT32(gow2_renderer_pending_rgba, 0xFFFFFFFFu, "Gears2",   // 0.7.2 merge review: white, as before
                       "Linux port: colour (A8B8G8R8, 0xAABBGGRR) drawn for a new texture held back by "
                       "--gow2_renderer_texture_load_budget_ms instead of the white default (0xFFFFFFFF = white as before)");
 REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_reload_budget_ms, 0.0, "Gears2",
