@@ -1,0 +1,125 @@
+diff --git a/include/rex/kernel/xam/net/live_emulation.h b/include/rex/kernel/xam/net/live_emulation.h
+index 97457db..974bf5f 100644
+--- a/include/rex/kernel/xam/net/live_emulation.h
++++ b/include/rex/kernel/xam/net/live_emulation.h
+@@ -19,6 +19,13 @@ void SetEmulationXuid(uint64_t xuid);
+ bool LiveEmulationOn();
+ uint32_t EmulatedSigninState(uint32_t real_state);
+ uint64_t EmulatedOnlineXuid(uint64_t real_xuid);
++// COGBox SDK patch 146 (GitHub #523): local player `user_index`'s online XUID for a given player-1 online XUID. Player 1
++// keeps it; players 2-4 get their own, derived from it (bits 40-47 = the slot; the 0009 prefix and the rest kept, so it
++// is the same every run). Before, every split-screen player got player 1's, and Gears 3 kept player 2's medals and
++// stats under player 1's identity.
++uint64_t LocalPlayerOnlineXuid(uint64_t player1_xuid, uint32_t user_index);
++// The same for this run's emulation XUID (LIVE emulation on), else real_xuid.
++uint64_t EmulatedOnlineXuidFor(uint32_t user_index, uint64_t real_xuid = 0);
+ uint32_t EmulatedPrivilege(uint32_t real_value);
+ // X_USER_SIGNIN_INFO dwInfoFlags: XUSER_INFO_FLAG_LIVE_ENABLED (0x1) added, as for a LIVE profile.
+ uint32_t EmulatedSigninInfoFlags(uint32_t real_flags);
+diff --git a/src/kernel/xam/net/live_emulation.cpp b/src/kernel/xam/net/live_emulation.cpp
+index a790f6f..f2a1fa1 100644
+--- a/src/kernel/xam/net/live_emulation.cpp
++++ b/src/kernel/xam/net/live_emulation.cpp
+@@ -48,6 +48,15 @@ uint64_t EmulatedOnlineXuid(uint64_t real_xuid) {
+   return LiveEmulationOn() ? g_emulation_xuid.load() : real_xuid;
+ }
+ 
++uint64_t LocalPlayerOnlineXuid(uint64_t player1_xuid, uint32_t user_index) {   // patch 146
++  if (!player1_xuid || user_index == 0 || user_index > 3) return player1_xuid;
++  return player1_xuid ^ (uint64_t(user_index) << 40);
++}
++
++uint64_t EmulatedOnlineXuidFor(uint32_t user_index, uint64_t real_xuid) {   // patch 146
++  return LiveEmulationOn() ? LocalPlayerOnlineXuid(g_emulation_xuid.load(), user_index) : real_xuid;
++}
++
+ uint32_t EmulatedPrivilege(uint32_t real_value) {
+   return LiveEmulationOn() ? 1 : real_value;
+ }
+diff --git a/src/kernel/xam/net/online_startup.cpp b/src/kernel/xam/net/online_startup.cpp
+index dd7501e..c2cee69 100644
+--- a/src/kernel/xam/net/online_startup.cpp
++++ b/src/kernel/xam/net/online_startup.cpp
+@@ -266,6 +266,29 @@ std::filesystem::path OnlineDataDir(const std::filesystem::path& user_data_root,
+   return user_data_root / "cogbox-online";
+ }
+ 
++// COGBox SDK patch 146 (GitHub #523): players 2-4's Gears 3 saves (their profiles are profile_xuid + 1..3). Under LIVE
++// emulation each now gets an online XUID of its own (LocalPlayerOnlineXuid); before, they had player 1's, and their
++// saves were signed with it. Saves signed with a key COGBox can name - 0 (offline), player 1's online XUID (0.6.x -
++// 0.7.1), this player's own - are converted to this run's key with a check (the first copy kept as .pre-p146), then
++// what is left is adopted like player 1's (patch 106, if on). Player 1's key history is not touched. Never throws.
++static void PrepareOtherLocalPlayersSaves(const std::filesystem::path& user_data_root, uint64_t profile_xuid,
++                                          uint64_t online_xuid, bool emulating, bool adopt) {
++  if (user_data_root.empty() || !profile_xuid || !online_xuid) return;
++  for (uint32_t i = 1; i <= 3; ++i) {
++    const uint64_t player = profile_xuid + i;
++    std::error_code ec;
++    if (!std::filesystem::exists(user_data_root / fmt::format("{:016X}", player), ec)) continue;
++    const uint64_t own = LocalPlayerOnlineXuid(online_xuid, i);
++    const uint64_t run_key = emulating ? own : 0;
++    for (const uint64_t k : {uint64_t(0), online_xuid, own}) {
++      if (k != run_key) rex::system::CogConvertGears3SaveSigning(user_data_root, player, k, run_key, ".pre-p146", false);
++    }
++    if (adopt) rex::system::CogAdoptGears3Saves(user_data_root, player, run_key);
++    rex::system::CogReportGears3SaveSigning(user_data_root, player, run_key, emulating ? 0 : own);
++    REXKRNL_INFO("cogbox_save_convert: player {} ({:016X}) saves prepared for key {:016X}", i + 1, player, run_key);
++  }
++}
++
+ void OnlineStartup(const std::filesystem::path& user_data_root, uint64_t profile_xuid) {
+   if (user_data_root.empty()) {
+     return;
+@@ -314,10 +337,12 @@ void OnlineStartup(const std::filesystem::path& user_data_root, uint64_t profile
+     SetEmulationXuid(xuid);
+     REXKRNL_INFO("cogbox_online: LIVE emulation with online XUID {:016X}", xuid);
+     rex::system::CogPrepareGears3Saves(user_data_root, profile_xuid, xuid, 0, adopt, adopt_key);   // 79 / 101 / 106
++    PrepareOtherLocalPlayersSaves(user_data_root, profile_xuid, xuid, true, adopt);   // patch 146 (#523)
+     rex::system::CogSwapJudgmentSettings(user_data_root, profile_xuid, true);
+   } else {
+     SetEmulationXuid(0);
+     rex::system::CogPrepareGears3Saves(user_data_root, profile_xuid, 0, xuid, adopt, adopt_key);   // 79 / 101 / 106
++    PrepareOtherLocalPlayersSaves(user_data_root, profile_xuid, xuid, false, adopt);   // patch 146 (#523)
+     rex::system::CogSwapJudgmentSettings(user_data_root, profile_xuid, false);
+   }
+ }
+diff --git a/src/kernel/xam/xam_user.cpp b/src/kernel/xam/xam_user.cpp
+index f1e5b89..d7a6092 100644
+--- a/src/kernel/xam/xam_user.cpp
++++ b/src/kernel/xam/xam_user.cpp
+@@ -155,7 +155,7 @@ REXCVAR_DEFINE_BOOL(net_unique_offline_xuid, false, "Network",
+                     "COGBox online play, testing only: a per-player offline XUID under LIVE emulation.");
+ static uint64_t CogboxOfflineXuid(uint32_t user_index, uint64_t profile_xuid) {
+   if (REXCVAR_GET(net_unique_offline_xuid) && rex::kernel::xam::net::LiveEmulationOn()) {
+-    return rex::kernel::xam::net::EmulatedOnlineXuid(user_index);  // the same ID the beacon reservation carries
++    return rex::kernel::xam::net::EmulatedOnlineXuidFor(user_index);  // patch 146: the same ID GetXUID / GetSigninInfo give
+   }
+   return profile_xuid;
+ }
+@@ -175,7 +175,7 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
+       if ((type_mask & (2 | 4)) && rex::kernel::xam::net::LiveEmulationOn()) {
+         // COGBox SDK patch 79: LIVE emulation - any request that accepts an online XUID gets the master server's
+         // XUID (the profile's own XUID is the offline one, the same on every copy).
+-        xuid = rex::kernel::xam::net::EmulatedOnlineXuid(0);
++        xuid = rex::kernel::xam::net::EmulatedOnlineXuidFor(uint32_t(user_index));  // patch 146 (#523): per player
+         result = X_E_SUCCESS;
+       } else if (type & (2 | 4)) {
+         // maybe online profile?
+@@ -183,7 +183,7 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
+         result = X_E_SUCCESS;
+       } else if ((type_mask & (2 | 4)) && rex::kernel::xam::net::LiveEmulationOn()) {
+         // COGBox SDK patch 79: LIVE emulation - an online XUID request gets the master server's XUID.
+-        xuid = rex::kernel::xam::net::EmulatedOnlineXuid(0);
++        xuid = rex::kernel::xam::net::EmulatedOnlineXuidFor(uint32_t(user_index));  // patch 146 (#523): per player
+         result = X_E_SUCCESS;
+       } else if (type & 1) {
+         // maybe offline profile?
+@@ -252,7 +252,7 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
+   // COGBox SDK patch 79: LIVE emulation - "online XUID only" (1) and "any" (0) get the master server's XUID, as a LIVE
+   // profile's would; "offline XUID only" keeps the profile's.
+   if (!(flags & kOfflineXuidOnly) && rex::kernel::xam::net::LiveEmulationOn()) {
+-    info->xuid = rex::kernel::xam::net::EmulatedOnlineXuid(0);
++    info->xuid = rex::kernel::xam::net::EmulatedOnlineXuidFor(uint32_t(user_index));  // patch 146 (#523): per player
+   }
+   static uint32_t cogbox_si_calls = 0;
+   if (cogbox_si_calls < 16) {

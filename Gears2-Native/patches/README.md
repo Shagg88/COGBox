@@ -438,3 +438,10 @@ Gears 3 and Judgment use the same runtime.
   every 60 s ("audio health: ..."), warns as soon as the game stops sending or the output stops asking for 3 s, and
   tries one SDL resume of the output when it stopped asking. The stream is destroyed under a lock the health thread
   also holds. Apply in the SDK root (`git apply`) after 144.
+- `sdk-patch146-local-player-online-xuid.diff` (0.7.2, GitHub #523; runtime 087): under LIVE emulation every local
+  player got player 1's online XUID (XamUserGetXUID / XamUserGetSigninInfo), so Gears 3 kept player 2's medals and
+  stats under player 1's identity. Players 2-4 now get their own (`LocalPlayerOnlineXuid`: player 1's with bits 40-47
+  set to the slot - the same every run). At start-up, their Gears 3 saves signed with a key COGBox can name (0, player 1's
+  online XUID, their own) are converted to this run's key with a check (first copy `.pre-p146`), the rest adopted as
+  in patch 106; player 1's key history is untouched. Apply in the SDK root (`git apply`) after 145. The Linux SDK
+  setup (`linux/setup-sdk.sh`) applies it after `linux/sdk/rexglue-sdk.diff`.

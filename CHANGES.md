@@ -47,6 +47,9 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   game after the game had already changed those bytes itself, the older result replaced them. Such pages now keep the
   game's bytes (the same fix as Xenia Edge; `--gow2_renderer_export_keep_cpu_newer=false` restores the old copy). The
   renderer summary counts them.
+- **Gears 3 split screen keeps player 2's progress (#523)**: with online play on, every local player was given player
+  1's online ID, so player 2's medals and stats went under player 1. Each player now has an ID of their own, and player
+  2-4's existing saves are re-signed for it at start-up (a copy kept first) instead of being reset (runtime 087).
 - **Native Linux build** (from deadlynch's COGBox-linux, now part of COGBox): its launcher's releases link, GitHub
   button and problem reports point to COGBox's own GitHub page. Pull requests for it are welcome there.
 - README: save import and DLC are where the launcher has them, the requirements read the same in both READMEs, and
