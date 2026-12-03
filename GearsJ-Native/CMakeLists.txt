@@ -135,6 +135,7 @@ set(GOWJ_SOURCES
     src/layer3_gowj/game_patches.cpp
     src/layer3_gowj/mouse_look.cpp
     src/layer3_gowj/main_menu_exit.cpp
+    src/layer3_gowj/four_players.cpp  # GitHub #403: 3 / 4 local players (--ue3_four_local_players)
     src/layer3_gowj/profile_log.cpp
     src/layer3_gowj/freeze_watchdog.cpp
     src/layer3_gowj/cheats.cpp  # GitHub #264: --gowj_cheats
