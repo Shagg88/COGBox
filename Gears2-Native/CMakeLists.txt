@@ -205,6 +205,7 @@ set(GOW2_SOURCES
     src/layer3_gow2/main_menu_exit.cpp
     src/layer3_gow2/unlocks.cpp
     src/layer3_gow2/cheats.cpp
+    src/layer3_gow2/four_players.cpp  # GitHub #403: 3 / 4 local players (--ue3_four_local_players)
     src/layer3_gow2/adaptive_triggers.cpp  # GitHub #245: DualSense trigger effects per weapon (--pad_adaptive_triggers)
     src/layer3_gow2/first_person.cpp  # --gow2_first_person (experimental first-person camera)
 )

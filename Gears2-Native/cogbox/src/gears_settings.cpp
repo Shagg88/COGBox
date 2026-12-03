@@ -3075,6 +3075,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         notes.push_back("launcher: Players " + std::to_string(s.i("Players") + 1) + " - this game allows " +
                         std::to_string(players + 1) + " local players - started with " + std::to_string(players + 1));
     if (avail("Players") && players > 0) a.push_back("--local_players=" + std::to_string(players + 1));
+    // 0.7.2 (#403): 3 or 4 players - the exe lifts the front end's two-player limit (played_players already capped
+    // the count at what this exe allows)
+    if (avail("Players") && players >= 2 && cap_exe(env, "ue3_four_local_players")) a.push_back("--ue3_four_local_players=true");
     if (avail("Players") && players > 0) {   // GitHub #420: the device of each player (the later pick of a device wins)
         const int count = players + 1;
         std::vector<std::string> chosen;
