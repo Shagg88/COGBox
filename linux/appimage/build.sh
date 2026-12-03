@@ -35,6 +35,7 @@ cp -a "$W/libsdl/." "$A/usr/lib/"
 podman run --rm -v "$A/usr/lib:/out:z" --userns=keep-id cogbox-void-build cp -L /usr/lib/libdecor-0.so.0 /out/
 echo "$VER" > "$P/VERSION"
 cp "$HERE/AppRun" "$A/AppRun"
+cp "$REPO/Gears2-Native/cogbox/recomplauncher.json" "$A/recomplauncher.json"   # 0.7.2: RecompLauncher reads it from the image's root
 cp "$HERE/cogbox-linux.desktop" "$A/"
 cp "$REPO/Gears2-Native/cogbox/art/cogbox-256.png" "$A/cogbox-linux.png"
 ln -sf cogbox-linux.png "$A/.DirIcon"

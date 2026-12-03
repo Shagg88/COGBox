@@ -154,12 +154,18 @@ static void upd_check_thread()
     g_updDone = 1;
 }
 int update_check_only(const std::string &, const std::wstring &) { return 0; }
-bool update_managed_elsewhere() { return false; }
+// RecompLauncher installs and updates the game itself (its DEVELOPERS.md: every self-update off with RECOMPLAUNCHER=1)
+bool update_managed_elsewhere() { const char *v = getenv("RECOMPLAUNCHER"); return v && strcmp(v, "1") == 0; }
 bool update_managed_by_folder() { return false; }
 void update_check_start(const std::string &current)
 {
     if (g_updStarted.exchange(1)) return;
     g_updCurrent = current;
+    if (update_managed_elsewhere()) {   // no request; About says RecompLauncher keeps it up to date
+        ulog_linux("RecompLauncher keeps COGBox up to date (RECOMPLAUNCHER=1) - no update check");
+        g_updDone = 1;
+        return;
+    }
     curl_global_init(CURL_GLOBAL_DEFAULT);
     std::thread(upd_check_thread).detach();
 }

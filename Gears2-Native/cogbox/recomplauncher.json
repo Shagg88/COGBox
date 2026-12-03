@@ -5,7 +5,8 @@
   "repo": "Shagg88/COGBox",
   "start": {
     "program": [
-      "CogBox.exe"
+      "CogBox.exe",
+      "AppRun"
     ]
   },
   "games": [

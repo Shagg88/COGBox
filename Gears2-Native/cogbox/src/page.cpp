@@ -1989,7 +1989,8 @@ static void about_tab(App &a, int g)
         }
 #ifdef COGBOX_WIN32_SHIM   // 0.7.2 (Shagg): the native Linux build updates its AppImage itself (linux_stubs.cpp)
     } else if (true) {
-        if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates is off.");
+        if (update_managed_elsewhere()) lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - RecompLauncher keeps it up to date.");
+        else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates is off.");
         else if (!update_checked()) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates...");
         else if (update_unreached()) lamp_line(2, "COGBox " COGBOX_VERSION " (native Linux) - couldn't check for updates (GitHub didn't answer).");
         else lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - the latest version.");

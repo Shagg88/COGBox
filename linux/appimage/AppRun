@@ -12,6 +12,10 @@ SRC="$HERE/usr/share/cogbox"
 # it: the player's existing install, games and saves); else ~/.local/share/COGBox-linux
 BESIDE="$(dirname "$(readlink -f "${APPIMAGE:-$0}")")"
 if [ -n "${COGBOX_HOME:-}" ]; then DATA="$COGBOX_HOME"
+# 0.7.2: unpacked (RecompLauncher unpacks every AppImage and starts its AppRun with APPIMAGE unset, or
+# --appimage-extract): the folder itself is writable and is the game's folder - keep everything in it, so the
+# launcher's {install}/<Game>/user save paths and its updates find the files (RecompLauncher DEVELOPERS.md, AppImages)
+elif [ -z "${APPIMAGE:-}" ]; then DATA="$HERE"
 elif [ -f "$BESIDE/CogBox.ini" ] || [ -f "$BESIDE/CogBox.exe" ]; then DATA="$BESIDE"
 else DATA="${XDG_DATA_HOME:-$HOME/.local/share}/COGBox-linux"; fi
 VER="$(cat "$SRC/VERSION")"
