@@ -43,6 +43,11 @@ def flag_names(value, table):
     return "|".join(n for b, n in table.items() if value & b) or "0"
 
 
+def wide_script(p):
+    """COGBox: Gears 3 (828) and Judgment (846) cook their script with 8-byte object references in memory."""
+    return getattr(p, "licensee", 0) >= 800 or getattr(p, "file_version", 0) >= 800
+
+
 class Func:
     pass
 
@@ -76,6 +81,17 @@ class World:
         f = Func()
         f.pkg, f.index, f.path = p, index, p.obj_path(index)
         pos = off + 4 + 8  # NetIndex, None
+        if wide_script(p):
+            # COGBox: Gears 3 / Judgment (UE3 828 / 846): Next, Super, Children, then the bytecode's size in memory and
+            # its size in the file (object references are 4 bytes in the file, 8 in memory); after the code iNative,
+            # OperPrecedence and FunctionFlags (+ RepOffset for a net function), no FriendlyName.
+            f.next, f.super_field, f.children, f.script_size, storage = struct.unpack_from(">5i", b, pos)
+            f.script_text = f.cpp_text = f.line = f.text_pos = 0
+            f.code_start = pos + 20
+            f.code_end = f.code_start + storage
+            f.inative, f.precedence, f.flags = struct.unpack_from(">HBI", b, f.code_end)
+            f.friendly = p.exports[index - 1]["name"]
+            return f
         f.super_field, f.next, f.script_text, f.children, f.cpp_text, f.line, f.text_pos, f.script_size = \
             struct.unpack_from(">8i", b, pos)
         pos += 32
@@ -100,6 +116,8 @@ class Decoder:
         self.b = func.pkg.b
         self.pos = func.code_start
         self.base = func.code_start
+        self.wide = wide_script(func.pkg)
+        self.memextra = 0  # COGBox: memory offset - file offset (jump targets are memory offsets)
 
     # --- primitive reads
     def u8(self):
@@ -124,6 +142,8 @@ class Decoder:
 
     def obj(self):
         idx = self.i32()
+        if self.wide:
+            self.memextra += 4
         return self.p.obj_name(idx) if idx else "None", idx
 
     def name(self):
@@ -191,6 +211,10 @@ def h_return(d):
 
 
 def h_switch(d):
+    if d.wide:  # COGBox: the property (an object reference) and its size
+        d.obj()
+        d.u8()
+        return f"switch ({d.expr()})"
     d.pos += SWITCH_EXTRA
     return f"switch ({d.expr()})"
 
@@ -271,7 +295,11 @@ CONTEXT_EXTRA = 2  # bytes between the u16 skip and the context expression
 def h_context(d):
     o = d.expr()
     d.u16()  # skip
-    d.pos += CONTEXT_EXTRA
+    if d.wide:  # COGBox: the field (an object reference) and its size
+        d.obj()
+        d.u8()
+    else:
+        d.pos += CONTEXT_EXTRA
     c = d.expr()
     return f"{o}.{c}"
 
@@ -655,7 +683,7 @@ def decompile(world, f):
     d = Decoder(world, f)
     lines = []
     while d.pos < f.code_end:
-        at = d.pos - d.base
+        at = d.pos - d.base + d.memextra
         s = d.expr()
         lines.append(f"  {at:04X}: {s}")
         if s == "<EndOfScript>":
