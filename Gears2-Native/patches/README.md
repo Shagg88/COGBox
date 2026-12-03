@@ -432,3 +432,9 @@ Gears 3 and Judgment use the same runtime.
   game registers, searches and counts players in it; `--net_region` help text and the protocol test name it. An older
   runtime still reads `samerica` as Any. The master server counts it in `/api/v1/population/regions`. Apply in the SDK
   root (`git apply`) after 143.
+- `sdk-patch145-audio-health.diff` (after 144; the runtime, 0.7.2): GitHub #554 / #542 / #550 - sound stopping after 10-15
+  minutes on Proton left nothing in the log. The SDL audio driver counts the frames the game sends, the output's
+  callbacks, callbacks that found no frame (silence), failed puts and the queue depth; a health thread logs a summary
+  every 60 s ("audio health: ..."), warns as soon as the game stops sending or the output stops asking for 3 s, and
+  tries one SDL resume of the output when it stopped asking. The stream is destroyed under a lock the health thread
+  also holds. Apply in the SDK root (`git apply`) after 144.

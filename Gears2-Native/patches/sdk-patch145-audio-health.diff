@@ -1,0 +1,178 @@
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
+Subject: [PATCH] patch145 (GitHub #554 / #542 / #550): audio health log - frames from the game, output callbacks, silence fills, failed puts, a warning when either side stops for 3 s, one SDL resume try
+
+diff --git a/include/rex/audio/sdl/sdl_audio_driver.h b/include/rex/audio/sdl/sdl_audio_driver.h
+index 0b4225c..31801d2 100644
+--- a/include/rex/audio/sdl/sdl_audio_driver.h
++++ b/include/rex/audio/sdl/sdl_audio_driver.h
+@@ -79,6 +79,17 @@ class SDLAudioDriver : public AudioDriver {
+   static const uint32_t channel_samples_ = 256;
+   static const uint32_t frame_samples_ = frame_channels_ * channel_samples_;
+   static const uint32_t frame_size_ = sizeof(float) * frame_samples_;
++  // COGBox SDK patch 145 (GitHub #554 / #542 / #550, sound gone after 10-15 min on Proton with nothing in the log):
++  // counters the health thread logs - frames the game submitted, SDL callbacks, callbacks that found no frame (silence
++  // filled), failed SDL puts - and when the last submit / callback was (steady-clock ms). One summary line every 60 s,
++  // a warning as soon as either side stops for 3 s while a stream plays, and one SDL resume try when SDL stopped asking.
++  void HealthLoop();
++  std::thread health_thread_;
++  std::atomic<bool> health_stop_{false};
++  std::atomic<uint64_t> health_submits_{0}, health_callbacks_{0}, health_silence_{0}, health_put_failed_{0};
++  std::atomic<int64_t> health_last_submit_ms_{0}, health_last_callback_ms_{0};
++  std::atomic<uint32_t> health_queue_max_{0};
++  std::mutex health_stream_mutex_;   // held while the health thread uses the stream and while CloseSdlOutput destroys it
+   std::queue<float*> frames_queued_ = {};
+   std::stack<float*> frames_unused_ = {};
+   std::mutex frames_mutex_ = {};
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+index 689ba1e..21f9cc0 100644
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -148,6 +148,8 @@ SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* s
+     : AudioDriver(memory), semaphore_(semaphore) {}
+ 
+ SDLAudioDriver::~SDLAudioDriver() {
++  health_stop_ = true;   // patch 145
++  if (health_thread_.joinable()) health_thread_.join();
+   silent_stop_ = true;
+   if (silent_thread_.joinable()) silent_thread_.join();
+   assert_true(frames_queued_.empty());
+@@ -310,7 +312,10 @@ void SDLAudioDriver::CheckNamedDevice() {
+ }
+ 
+ void SDLAudioDriver::CloseSdlOutput() {
+-  if (SDL_AudioStream* stream = sdl_stream_.exchange(nullptr)) SDL_DestroyAudioStream(stream);
++  {
++    std::lock_guard<std::mutex> lock(health_stream_mutex_);   // patch 145: the health thread may be using the stream
++    if (SDL_AudioStream* stream = sdl_stream_.exchange(nullptr)) SDL_DestroyAudioStream(stream);
++  }
+   if (sdl_initialized_) {
+     SDL_QuitSubSystem(SDL_INIT_AUDIO);
+     sdl_initialized_ = false;
+@@ -390,7 +395,77 @@ void SDLAudioDriver::SilentSinkLoop(bool allow_retry) {
+   }
+ }
+ 
++namespace {
++int64_t HealthNowMs() {
++  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
++      .count();
++}
++}  // namespace
++
++// Patch 145: the audio health thread (see the header). Light: wakes once a second, reads atomics, logs rarely.
++void SDLAudioDriver::HealthLoop() {
++  const int64_t start = HealthNowMs();
++  int64_t last_summary = start;
++  uint64_t s0 = 0, c0 = 0, z0 = 0, f0 = 0;
++  bool submits_stopped = false, callbacks_stopped = false, resumed = false;
++  while (!health_stop_.load()) {
++    std::this_thread::sleep_for(std::chrono::seconds(1));
++    if (health_stop_.load()) break;
++    const int64_t now = HealthNowMs();
++    std::lock_guard<std::mutex> stream_lock(health_stream_mutex_);   // the stream stays alive while it is used here
++    SDL_AudioStream* const stream = sdl_stream_.load();
++    size_t queued = 0;
++    {
++      std::lock_guard<std::mutex> frames_lock(frames_mutex_);
++      queued = queued;
++    }
++    const int64_t ls = health_last_submit_ms_.load(), lc = health_last_callback_ms_.load();
++    // the game side: frames stop coming (its audio thread waits on the semaphore the callback releases, or stalled)
++    const bool s_stop = ls && now - ls > 3000;
++    if (s_stop != submits_stopped) {
++      submits_stopped = s_stop;
++      if (s_stop)
++        REXAPU_WARN("audio health: the game has sent no audio for {:.1f} s (last at {:.1f} s into the run); SDL callbacks "
++                    "{} in that time, queue {} frames, stream {}",
++                    (now - ls) / 1000.0, (ls - start) / 1000.0, health_callbacks_.load() - c0, queued,
++                    stream ? "open" : "none (silent sink)");
++      else
++        REXAPU_INFO("audio health: the game sends audio again");
++    }
++    // the output side: SDL stops asking (device lost / suspended under PulseAudio or PipeWire)
++    const bool c_stop = stream && lc && now - lc > 3000;
++    if (c_stop != callbacks_stopped) {
++      callbacks_stopped = c_stop;
++      if (c_stop) {
++        const SDL_AudioDeviceID dev = SDL_GetAudioStreamDevice(stream);
++        const char* name = dev ? SDL_GetAudioDeviceName(dev) : nullptr;
++        REXAPU_WARN("audio health: the sound output ('{}') has asked for no audio for {:.1f} s (last at {:.1f} s into "
++                    "the run); the game's frames wait ({} queued){}",
++                    name ? name : "?", (now - lc) / 1000.0, (lc - start) / 1000.0, queued,
++                    resumed ? "" : " - trying to resume the output once");
++        if (!resumed && dev) {
++          resumed = true;
++          const bool ok = SDL_ResumeAudioStreamDevice(stream);
++          REXAPU_WARN("audio health: resume of the output {}{}", ok ? "asked" : "failed: ", ok ? "" : SDL_GetError());
++        }
++      } else {
++        REXAPU_INFO("audio health: the sound output asks for audio again");
++      }
++    }
++    if (now - last_summary >= 60000) {
++      const uint64_t s = health_submits_.load(), c = health_callbacks_.load(), z = health_silence_.load(),
++                     f = health_put_failed_.load();
++      REXAPU_INFO("audio health: last {:.0f} s: {} frames from the game, {} output callbacks ({} with no frame - "
++                  "silence), {} failed puts, queue at most {} frames; stream {}",
++                  (now - last_summary) / 1000.0, s - s0, c - c0, z - z0, f - f0, health_queue_max_.exchange(0),
++                  stream ? "open" : "none (silent sink)");
++      s0 = s; c0 = c; z0 = z; f0 = f; last_summary = now;
++    }
++  }
++}
++
+ bool SDLAudioDriver::Initialize() {
++  if (!health_thread_.joinable()) health_thread_ = std::thread([this] { HealthLoop(); });   // patch 145
+   if (REXCVAR_GET(audio_force_silent)) {
+     StartSilentSink(false);
+     return true;
+@@ -463,10 +538,16 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+     std::unique_lock<std::mutex> guard(frames_mutex_);
+     frames_queued_.push(output_frame);
+     PROFILE_BUFFER_QUEUE_DEPTH(static_cast<int64_t>(frames_queued_.size()));
++    const uint32_t depth = static_cast<uint32_t>(frames_queued_.size());   // patch 145
++    if (depth > health_queue_max_.load(std::memory_order_relaxed)) health_queue_max_.store(depth, std::memory_order_relaxed);
+   }
++  health_submits_.fetch_add(1, std::memory_order_relaxed);   // patch 145
++  health_last_submit_ms_.store(HealthNowMs(), std::memory_order_relaxed);
+ }
+ 
+ void SDLAudioDriver::Shutdown() {
++  health_stop_ = true;   // patch 145
++  if (health_thread_.joinable()) health_thread_.join();
+   // The silent sink first (it may be in the middle of opening SDL), then the SDL stream.
+   silent_stop_ = true;
+   if (silent_thread_.joinable()) silent_thread_.join();
+@@ -490,6 +571,8 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+     return;
+   }
+   const auto driver = static_cast<SDLAudioDriver*>(userdata);
++  driver->health_callbacks_.fetch_add(1, std::memory_order_relaxed);   // patch 145
++  driver->health_last_callback_ms_.store(HealthNowMs(), std::memory_order_relaxed);
+   const int sample_count =
+       static_cast<int>(channel_samples_ * std::max<uint8_t>(driver->sdl_device_channels_, 1));
+   const int len = static_cast<int>(sizeof(float) * sample_count);
+@@ -510,6 +593,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+     static uint32_t sdl_callback_count = 0;
+     std::unique_lock<std::mutex> guard(driver->frames_mutex_);
+     if (driver->frames_queued_.empty()) {
++      driver->health_silence_.fetch_add(1, std::memory_order_relaxed);   // patch 145
+       if (sdl_callback_count < 10) {
+         REXAPU_DEBUG("SDLCallback: no frames queued (silence)");
+         sdl_callback_count++;
+@@ -517,6 +601,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+       std::memset(data, 0, len);
+       if (!SDL_PutAudioStreamData(stream, data, len)) {
+         REXAPU_ERROR("SDL_PutAudioStreamData() failed while filling silence: {}", SDL_GetError());
++        driver->health_put_failed_.fetch_add(1, std::memory_order_relaxed);   // patch 145
+         break;
+       }
+       additional_amount -= len;
+@@ -552,6 +637,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+       }
+       if (!SDL_PutAudioStreamData(stream, data, len)) {
+         REXAPU_ERROR("SDL_PutAudioStreamData() failed: {}", SDL_GetError());
++        driver->health_put_failed_.fetch_add(1, std::memory_order_relaxed);   // patch 145
+         driver->frames_unused_.push(buffer);
+         break;
+       }
