@@ -825,6 +825,7 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
   // b2397c (gn_tests): the texture-load budget is per frame - a Bind of a new frame starts it again even when EndFrame
   // was not called in between (the tests never call it, so one big load held back every later new texture)
   if (frame != budget_frame_) { frame_load_ms_ = 0.0; frame_pack_ms_ = 0.0; budget_frame_ = frame; }
+  frame_now_ = std::max(frame_now_, frame);
   const uint64_t epoch = watch_.Epoch();
   if (epoch != last_bind_epoch_) {  // patch 0137
     ++stats_.epoch_changes;
@@ -1366,12 +1367,31 @@ TextureCache::Entry* TextureCache::LookupScaled(const uint32_t* tf) {
     e->format = hf.format;
     e->gpu_storage = true;
     e->host_bytes = uint64_t(td.width) * td.height * hf.host_bytes;
+    e->base_start = base & 0x1FFFFFFFu;
+    e->base_length = std::max(layout.base.level_data_extent_bytes, 1u);
+    e->width = w;
+    e->height = h;
+    e->through_ok = tiled;
+    e->through_base = base;
+    e->through_pitch = (pitch + 31u) & ~31u;
+    e->through_bpb_log2 = bpb_log2;
+    e->through_code = code;
+    e->through_endian = endian;
     ++stats_.scaled_textures;
     stats_.scaled_bytes += e->host_bytes;
     it = scaled_entries_.emplace(key, std::move(e)).first;
   }
   Entry& e = *it->second;
   if (e.scaled_gen != src.gen || e.scaled_words != src.words) {
+    const uint32_t bucket = e.through_bpb_log2 == 3u ? 1u : 0u;
+    if (AnyPageBit(direct_only_pages_[bucket], e.base_start, e.base_length)) {
+      MarkPageRange(chunk_needed_pages_[bucket], e.base_start, e.base_length);
+      if (s5_poison_logs_ < 8) {
+        ++s5_poison_logs_;
+        REXLOG_INFO("gow2_renderer: S5.1 chunk_needed marked for {:08X} ({}x{}, bpl {})",
+                    e.base_start, e.width, e.height, e.through_bpb_log2);
+      }
+    }
     gpu::ComputeBindings b;
     b.constants[0] = base;
     b.constants[1] = pitch;
@@ -1395,6 +1415,113 @@ TextureCache::Entry* TextureCache::LookupScaled(const uint32_t* tf) {
     ++stats_.scaled_loads;
   }
   return &e;
+}
+
+void TextureCache::InvalidateScaledChunk(gpu::TextureHandle words) {
+  if (!words) return;
+  for (auto& [key, e] : scaled_entries_) {
+    if (e->scaled_words == words) {
+      e->scaled_words = 0;
+      e->scaled_gen = ~0ull;
+    }
+  }
+}
+
+void TextureCache::RetargetScaledChunk(gpu::TextureHandle old_words, gpu::TextureHandle new_words) {
+  if (!old_words) return;
+  for (auto& [key, e] : scaled_entries_) {
+    if (e->scaled_words == old_words) {
+      if (new_words) {
+        e->scaled_words = new_words;
+      } else {
+        e->scaled_words = 0;
+        e->scaled_gen = ~0ull;
+      }
+    }
+  }
+}
+
+void TextureCache::NoteScaledChunkWritten(uint32_t extent_start, uint32_t extent_length, uint32_t bpb_log2) {
+  const uint32_t bucket = bpb_log2 == 3u ? 1u : 0u;
+  ClearPageRange(direct_only_pages_[bucket], extent_start, extent_length);
+}
+
+bool TextureCache::FindScaledResolveThrough(uint32_t base, uint32_t pitch, uint32_t bpb_log2, uint32_t dx, uint32_t dy,
+                                            uint32_t w, uint32_t h, gpu::TextureHandle chunk_texture,
+                                            ScaledResolveThrough& out, bool smart_direct) {
+  if (!scaled_lookup_ || !scaled_load_ || !chunk_texture) return false;
+  const uint32_t pitch_aligned = (pitch + 31u) & ~31u;
+  Entry* best = nullptr;
+  uint64_t best_used = 0;
+  uint64_t best_ver = 0;
+  bool best_covers = false;
+  for (auto& [key, ep] : scaled_entries_) {
+    Entry& e = *ep;
+    if (!e.through_ok || !e.texture || e.through_base != base || e.through_pitch != pitch_aligned ||
+        e.through_bpb_log2 != bpb_log2 || e.width > 4096 || e.height > 4096 || e.through_code == 0 ||
+        e.through_code > 15 || e.through_endian > 3) {
+      continue;
+    }
+    const bool covers = dx == 0 && dy == 0 && w >= e.width && h >= e.height;
+    const uint64_t v = watch_.Version(e.base_start, e.base_length);
+    if (!covers && (e.scaled_gen != v || e.scaled_words != chunk_texture)) continue;
+    if (!best || e.last_used >= best_used) {
+      best = &e;
+      best_used = e.last_used;
+      best_ver = v;
+      best_covers = covers;
+    }
+  }
+  if (!best) return false;
+  out.texture = best->texture;
+  out.chunk_texture = chunk_texture;
+  out.code = best->through_code;
+  out.endian = best->through_endian;
+  out.width = best->width;
+  out.height = best->height;
+  out.entry = best;
+  out.version_before = best_ver;
+  out.covers = best_covers;
+  const uint64_t b0 = best->base_start, b1 = b0 + best->base_length;
+  uint32_t overlaps = 0;
+  for (const auto& [k, ep] : scaled_entries_) {
+    const uint64_t e0 = ep->base_start, e1 = e0 + ep->base_length;
+    if (e0 >= b1 || b0 >= e1) continue;
+    if (smart_direct && ep.get() != best &&
+        (ep->through_bpb_log2 != bpb_log2 || ep->last_used + 8 < frame_now_)) {
+      continue;
+    }
+    ++overlaps;
+  }
+  out.overlap_count = overlaps;
+  out.sole_entry = best_covers && overlaps == 1 && best->through_ok;
+  const uint32_t bucket = bpb_log2 == 3u ? 1u : 0u;
+  out.direct_ok = out.sole_entry && !AnyPageBit(chunk_needed_pages_[bucket], best->base_start, best->base_length);
+  out.guest_lean_ok = out.sole_entry && !AnyPageBit(guest_mirror_pages_[bucket], best->base_start, best->base_length);
+  return true;
+}
+
+void TextureCache::ScaledResolveThroughWritten(const ScaledResolveThrough& t, uint32_t extent_start,
+                                               uint32_t extent_length, bool direct_only) {
+  if (!t.entry || !t.texture || !t.chunk_texture) return;
+  Entry& e = *static_cast<Entry*>(t.entry);
+  const uint32_t bucket = e.through_bpb_log2 == 3u ? 1u : 0u;
+  if (direct_only)
+    MarkPageRange(direct_only_pages_[bucket], extent_start, extent_length);
+  else
+    ClearPageRange(direct_only_pages_[bucket], extent_start, extent_length);
+  constexpr uint32_t kShift = GuestWatch::kPageShift;
+  extent_start &= 0x1FFFFFFFu;
+  const uint64_t s0 = std::max<uint64_t>(extent_start, e.base_start);
+  const uint64_t s1 = std::min<uint64_t>(uint64_t(extent_start) + extent_length, uint64_t(e.base_start) + e.base_length);
+  if (s1 <= s0) return;
+  const uint32_t first = uint32_t(s0 >> kShift), last = uint32_t((s1 - 1) >> kShift);
+  if (!watch_.ScaledCurrent(first)) return;
+  const uint64_t v = watch_.Version(e.base_start, e.base_length);
+  if (!t.covers && v != t.version_before + (last - first + 1)) return;
+  e.scaled_gen = v;
+  e.scaled_words = t.chunk_texture;
+  ++stats_.scaled_through_writes;
 }
 
 bool TextureCache::PagesChanged(Entry& e, bool from_check) {
@@ -2150,6 +2277,14 @@ void TextureCache::Load(Entry& e, const uint32_t* tf, uint32_t host_kind) {
           }
           if (gpu_page && bc_cpu) ++guest_pages;  // #315: guest bytes go over the mirror's for this page
           if (gpu_page && !bc_cpu) {  // T2: our resolve wrote this page into the mirror; the CPU bytes are older
+            if (bpb_log2 == 3u) {
+              MarkPageBit(guest_mirror_pages_[1], p);
+            } else if (bpb_log2 == 2u) {
+              MarkPageBit(guest_mirror_pages_[0], p);
+            } else {
+              MarkPageBit(guest_mirror_pages_[0], p);
+              MarkPageBit(guest_mirror_pages_[1], p);
+            }
             flush(p);
             ++stats_.gpu_pages_kept;
             continue;
@@ -2302,6 +2437,11 @@ void TextureCache::Load(Entry& e, const uint32_t* tf, uint32_t host_kind) {
         if (lengths[r]) before_cpu_load_(starts[r], lengths[r]);
     }
     if (any) {
+      for (uint32_t r = 0; r < 2; ++r)
+        if (lengths[r]) {
+          MarkPageRange(guest_mirror_pages_[0], starts[r], lengths[r]);
+          MarkPageRange(guest_mirror_pages_[1], starts[r], lengths[r]);
+        }
       ++stats_.cpu_loads_of_gpu_pages;
       // Gears 3 job 019: one of these per frame (Gears 2: 0). Name the first few, to see which texture and why it
       // is not on the GPU path.

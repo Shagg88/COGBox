@@ -674,6 +674,12 @@ std::vector<Option> make_options(Game g) {
         "skiplogos");
     // Xe-GearUI.ini [Engine.UIScreenObject] AnimationDebugMultiplier=8.0 - the engine's UI animation
     // time multiplier, so the menus' animations play 8 times faster and every screen feels snappier
+    // 0.7.2 (GitHub #551, fremanhl21): the scaled-resolve / EDRAM transfer shortcuts measured on Gears 2 at 4K (GTX 1660
+    // Ti, D3D12: about 48 -> 98 fps with #536). Opt-in until tested in all four games and on Vulkan.
+    add(make("FastResolves", "Faster high-resolution rendering", Tab::Graphics, Kind::Bool, PG, 0,
+             "Experimental (GitHub #551): shortcuts for copying the picture between the game's video memory and ours at "
+             "render scales above 1x - much faster at 4K in Gears 2 on DirectX 12. Not yet tested in every game and on "
+             "Vulkan; turn it off if the picture shows wrong or missing parts. Off: as before.", 0), "fastresolves");
     add(make("UiAnimSpeed", "Fast menu animations", Tab::Gameplay, Kind::Bool, PG, 0,
              "Menu animations play 8 times faster (the game's own UI animation multiplier), so screens, lists and "
              "pop-ups feel snappier. Original: the game as it shipped.", 0), "uianimspeed");
@@ -1173,6 +1179,8 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "skiplogos" || f == "trilinear") {
         if (g == Game::Gears2 && !env.g2_disc_ini_edits) return no(not_yet(0, "needs the next Gears 2 build"));
         if (g == Game::Gears1 && !cap_exe(env, f == "skiplogos" ? "gow1_skip_logos" : "gow1_trilinear")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "fastresolves") {
+        if (!cap_exe(env, "gow2_renderer_word_transfer_fast_same_layout")) return no("Needs a COGBox 0.7.2 game build.");
     } else if (f == "uianimspeed") {
         if (g != Game::Gears2) return no("Gears 2 only.");
     } else if (f == "originalunlocks") {   // insane050: the exe must have the unlock (else the game's own rule applies anyway)
@@ -2649,6 +2657,17 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             else if (isG3) ini.push_back(ei + "|FullScreenMovie|-StartupMovies=Open_Logos");
             else if (isG1) a.push_back("--gow1_skip_logos=true");
             else a.push_back("--gowj_skip_logos=true");
+        }
+        if (avail("FastResolves") && on("FastResolves")) {   // 0.7.2: GitHub #551, every switch of the patch on
+            for (const char* sw : { "--gow2_renderer_fused_scaled_resolve=true", "--gow2_renderer_scaled_window_align_mb=32",
+                                    "--gow2_renderer_scaled_window_retire=true", "--gow2_renderer_scaled_resolve_through=true",
+                                    "--gow2_renderer_direct_raw_resolve=true", "--gow2_renderer_colour_fill_transfer_skip=true",
+                                    "--gow2_renderer_scene_restore_shortcut=true", "--gow2_renderer_deferred_scene_save=true",
+                                    "--gow2_renderer_scaled_through_direct=true", "--gow2_renderer_scaled_guest_lean=true",
+                                    "--gow2_renderer_scaled_direct_smart=true", "--gow2_renderer_front_direct_present=true",
+                                    "--gow2_renderer_clear_word_transfer_fast=true", "--gow2_renderer_depth_clear_fast=true",
+                                    "--gow2_renderer_word_transfer_fast_same_layout=true" })
+                a.push_back(sw);
         }
         if (g == Game::Gears2 && on("UiAnimSpeed"))   // the menus' animations 8x faster
             ini.push_back("Xe-GearUI.ini|Engine.UIScreenObject|AnimationDebugMultiplier=8.0");

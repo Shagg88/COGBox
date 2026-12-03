@@ -384,7 +384,12 @@ struct FrameStats {
            unclipped_depth_draws = 0, mrt_duplicates = 0, colour_drawn = 0, colour_transferred_tiles = 0,
            colour_unknown_tiles = 0, resolve_view_targets = 0, msaa_colour_resolves = 0, learned_clears = 0, msaa2x_colour_draws = 0, msaa2x_resolve_clears = 0, msaa2x_twin_clears = 0, msaa_twin_clears = 0, msaa_up_transfers = 0, colour_resolves_compared = 0, fixed16_multiplicative_blends = 0,
            colour_word_transferred_tiles = 0, colour_clears_resolve = 0, repeat_resolves = 0, repeat_resolves_skipped = 0,
-           dead_resolves = 0, dead_resolves_skipped = 0, dead_resolves_wrong = 0;
+           dead_resolves = 0, dead_resolves_skipped = 0, dead_resolves_wrong = 0,
+           direct_raw_resolves = 0, colour_fill_transfers_skipped = 0, scene_restore_shortcuts = 0,
+           deferred_scene_saves = 0, deferred_scene_saves_cancelled = 0, deferred_scene_saves_flushed = 0,
+           scaled_direct_resolves = 0, scaled_guest_lean_skips = 0,
+           front_direct_presents = 0, colour_clear_fast_transfers = 0, depth_clear_fast = 0,
+           word_transfer_fast_same = 0;
   uint64_t colour_not_modelled[16] = {};  // per colour storage class: draws into it we don't render yet
   double cpu_ms = 0.0;
   std::map<std::string, uint64_t> skipped;
@@ -1050,6 +1055,16 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
         cache_->GetBuiltin("depth_resolve_cs", std::string(rr::builtin::kHlslScaledChunk) + rr::builtin::kDepthResolveCs,
                            gpu::ShaderStage::kCompute);
     depth_resolve_ = resolve_cs ? backend_->CreateComputePipeline(resolve_cs) : 0;
+    const gpu::ShaderHandle resolve_tcs = cache_->GetBuiltin(
+        "depth_resolve_through_cs",
+        std::string(rr::builtin::kHlslScaledChunk) + "#define XE_SCALED_THROUGH 1\n" + rr::builtin::kDepthResolveCs,
+        gpu::ShaderStage::kCompute);
+    depth_resolve_through_ = resolve_tcs ? backend_->CreateComputePipeline(resolve_tcs) : 0;
+    const gpu::ShaderHandle resolve_dcs = cache_->GetBuiltin(
+        "depth_resolve_direct_cs",
+        std::string(rr::builtin::kHlslScaledChunk) + "#define XE_SCALED_DIRECT 1\n" + rr::builtin::kDepthResolveCs,
+        gpu::ShaderStage::kCompute);
+    depth_resolve_direct_ = resolve_dcs ? backend_->CreateComputePipeline(resolve_dcs) : 0;
     if (REXCVAR_GET(gow2_renderer_msaa_depth_resolves)) {  // MSAA depth sources (a 2x scene depth resolved per tile and restored for lighting).
       // Same shader reading one sample (c1.w = host sample index) of Texture2DMS planes.
       std::string ms = rr::builtin::kDepthResolveCs;
@@ -1080,6 +1095,18 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
                                                     ColourShaderSource(rr::builtin::kColourResolveCs),
                            gpu::ShaderStage::kCompute);
     colour_resolve_ = colour_resolve_cs ? backend_->CreateComputePipeline(colour_resolve_cs) : 0;
+    const gpu::ShaderHandle colour_resolve_tcs = cache_->GetBuiltin(
+        "colour_resolve_through_cs",
+        std::string(rr::builtin::kHlslScaledChunk) + "#define XE_SCALED_THROUGH 1\n" +
+            ColourShaderSource(rr::builtin::kColourResolveCs),
+        gpu::ShaderStage::kCompute);
+    colour_resolve_through_ = colour_resolve_tcs ? backend_->CreateComputePipeline(colour_resolve_tcs) : 0;
+    const gpu::ShaderHandle colour_resolve_dcs = cache_->GetBuiltin(
+        "colour_resolve_direct_cs",
+        std::string(rr::builtin::kHlslScaledChunk) + "#define XE_SCALED_DIRECT 1\n" +
+            ColourShaderSource(rr::builtin::kColourResolveCs),
+        gpu::ShaderStage::kCompute);
+    colour_resolve_direct_ = colour_resolve_dcs ? backend_->CreateComputePipeline(colour_resolve_dcs) : 0;
     if (resolve_draws_) {  // patch 0119: the same step as a draw into the R32_UINT destination
       const gpu::ShaderHandle vs = cache_->GetBuiltin("transfer_vs", rr::builtin::kTransferVs, gpu::ShaderStage::kVertex);
       const gpu::ShaderHandle ps = cache_->GetBuiltin("colour_resolve_ps", ColourShaderSource(rr::builtin::kColourResolvePs),
@@ -1227,18 +1254,22 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     scaled_partial_ = REXCVAR_GET(gow2_renderer_scaled_partial);
     if (res_scale_ > 1 && REXCVAR_GET(gow2_renderer_scaled_textures) && resolves_to_guest_) {
       // Stage 7 phase B (notes/53): scaled resolve copies, textures loaded from them at the scale.
-      const gpu::ShaderHandle sl =
-          cache_->GetBuiltin("scaled_load_cs", rr::builtin::kScaledLoadCs, gpu::ShaderStage::kCompute);
+      const gpu::ShaderHandle sl = cache_->GetBuiltin(
+          "scaled_load_cs", std::string(rr::builtin::kHlslScaledChunk) + rr::builtin::kScaledLoadCs,
+          gpu::ShaderStage::kCompute);
       const gpu::PipelineHandle slp = sl ? backend_->CreateComputePipeline(sl) : 0;
-      const gpu::ShaderHandle stm =
-          cache_->GetBuiltin("scaled_to_mem_cs", rr::builtin::kScaledWordsToMemCs, gpu::ShaderStage::kCompute);
+      const gpu::ShaderHandle stm = cache_->GetBuiltin(
+          "scaled_to_mem_cs", std::string(rr::builtin::kHlslScaledChunk) + rr::builtin::kScaledWordsToMemCs,
+          gpu::ShaderStage::kCompute);
       scaled_to_mem_ = stm ? backend_->CreateComputePipeline(stm) : 0;
-      const gpu::ShaderHandle scp =
-          cache_->GetBuiltin("scaled_copy_cs", rr::builtin::kScaledCopyWordsCs, gpu::ShaderStage::kCompute);
+      const gpu::ShaderHandle scp = cache_->GetBuiltin(
+          "scaled_copy_cs", std::string(rr::builtin::kHlslScaledChunk) + rr::builtin::kScaledCopyWordsCs,
+          gpu::ShaderStage::kCompute);
       scaled_copy_ = scp ? backend_->CreateComputePipeline(scp) : 0;
       if (fused_check_every_) {  // fuse049
-        const gpu::ShaderHandle scc =
-            cache_->GetBuiltin("scaled_compare_cs", rr::builtin::kScaledCompareCs, gpu::ShaderStage::kCompute);
+        const gpu::ShaderHandle scc = cache_->GetBuiltin(
+            "scaled_compare_cs", std::string(rr::builtin::kHlslScaledChunk) + rr::builtin::kScaledCompareCs,
+            gpu::ShaderStage::kCompute);
         scaled_compare_ = scc ? backend_->CreateComputePipeline(scc) : 0;
         REXLOG_INFO("gow2_renderer: fused scaled resolve check every {} frames {}", fused_check_every_,
                     scaled_compare_ ? "ON" : "- compare shader missing, OFF");
@@ -1320,6 +1351,10 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
         const gpu::ShaderHandle pg =
             cache_->GetBuiltin("present_gamma_cs", rr::builtin::kPresentGammaCs, gpu::ShaderStage::kCompute);
         present_gamma_ = pg ? backend_->CreateComputePipeline(pg) : 0;
+        const std::string pg_unorm_src = std::string("#define XE_SRC_UNORM 1\n") + rr::builtin::kPresentGammaCs;
+        const gpu::ShaderHandle pgu =
+            cache_->GetBuiltin("present_gamma_unorm_cs", pg_unorm_src, gpu::ShaderStage::kCompute);
+        present_gamma_unorm_ = pgu ? backend_->CreateComputePipeline(pgu) : 0;
         // 19 Nov (speed study, job 2116: the present chain is 0.93 ms of our GPU's 4.3 ms a frame at 1440p): with SMAA
         // the gamma pass's packed words were unpacked into SMAA's colour image by a second full-screen pass. This
         // variant writes that image too (u1, the same n / 1023 values), so the unpack pass is not needed.
@@ -1329,28 +1364,34 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
                          (backend_->GetShaderIL() == gpu::ShaderIL::kDxil || REXCVAR_GET(gow2_present_gamma_to_smaa_vulkan));
         gamma_to_smaa_from_ = uint64_t(std::max(REXCVAR_GET(gow2_present_gamma_to_smaa_from_swap), 0));
         if (gamma_to_smaa_) {
-          std::string src = rr::builtin::kPresentGammaCs;
-          const std::string out = "RWTexture2D<uint> xe_out : register(u0);";
-          const std::string last = "xe_out[id.xy] = orr | (og << 10u) | (ob << 20u) | (3u << 30u);";
-          const size_t a = src.find(out), b = src.find(last);
-          if (a != std::string::npos && b != std::string::npos) {
+          auto make_gamma_smaa = [&](const char* name, const std::string& base_src) -> gpu::PipelineHandle {
+            std::string src = base_src;
+            const std::string out = "RWTexture2D<uint> xe_out : register(u0);";
+            const std::string last = "xe_out[id.xy] = orr | (og << 10u) | (ob << 20u) | (3u << 30u);";
+            const size_t a = src.find(out), b = src.find(last);
+            if (a == std::string::npos || b == std::string::npos) return 0;
             src.insert(b + last.size(), "\n  xe_smaa[id.xy] = float4(float(orr), float(og), float(ob), 1023.0f) * (1.0f / 1023.0f);");
             src.insert(a + out.size(), "\nRWTexture2D<unorm float4> xe_smaa : register(u1);");
-            const gpu::ShaderHandle pgs = cache_->GetBuiltin("present_gamma_smaa_cs", src, gpu::ShaderStage::kCompute);
-            present_gamma_smaa_ = pgs ? backend_->CreateComputePipeline(pgs) : 0;
-          }
-          REXLOG_INFO("gow2_present: gamma pass writes SMAA's colour image directly: {}",
-                      present_gamma_smaa_ ? "on" : "SHADER MISSING (off)");
+            const gpu::ShaderHandle pgs = cache_->GetBuiltin(name, src, gpu::ShaderStage::kCompute);
+            return pgs ? backend_->CreateComputePipeline(pgs) : 0;
+          };
+          present_gamma_smaa_ = make_gamma_smaa("present_gamma_smaa_cs", rr::builtin::kPresentGammaCs);
+          present_gamma_unorm_smaa_ = make_gamma_smaa("present_gamma_unorm_smaa_cs", pg_unorm_src);
+          REXLOG_INFO("gow2_present: gamma pass writes SMAA's colour image directly: {} (unorm {})",
+                      present_gamma_smaa_ ? "on" : "SHADER MISSING (off)",
+                      present_gamma_unorm_smaa_ ? "on" : "off");
         }
         // O7: the last pass of the shown frame's chain also writes the presenter's image (D3D12; see FoldDispatch).
         present_fold_ = present_ours_ && REXCVAR_GET(gow2_present_fold_unpack) &&
                          backend_->GetShaderIL() == gpu::ShaderIL::kDxil;
         if (present_fold_) {
           present_gamma_fold_ = MakeFoldPipeline("present_gamma_fold_cs", rr::builtin::kPresentGammaCs);
+          present_gamma_unorm_fold_ = MakeFoldPipeline("present_gamma_unorm_fold_cs", pg_unorm_src.c_str());
           if (present_resample_) present_resample_fold_ = MakeFoldPipeline("present_resample_fold_cs", rr::builtin::kPresentResampleCs);
           if (present_sharpen_) present_sharpen_fold_ = MakeFoldPipeline("sharpen_fold_cs", rr::builtin::kSharpenCs);
-          REXLOG_INFO("gow2_present: last pass writes the presenter's image (no unpack pass): gamma {} resample {} sharpen {}",
-                      present_gamma_fold_ ? "on" : "off", present_resample_fold_ ? "on" : present_resample_ ? "SHADER MISSING" : "-",
+          REXLOG_INFO("gow2_present: last pass writes the presenter's image (no unpack pass): gamma {} (unorm {}) resample {} sharpen {}",
+                      present_gamma_fold_ ? "on" : "off", present_gamma_unorm_fold_ ? "on" : "off",
+                      present_resample_fold_ ? "on" : present_resample_ ? "SHADER MISSING" : "-",
                       present_sharpen_fold_ ? "on" : present_sharpen_ ? "SHADER MISSING" : "-");
         }
         gpu::TextureDesc rd;
@@ -1798,6 +1839,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                                           narrow_fb ? fb_width : 0u);
     }
     box_memo_.valid = false;  // O6
+    if (pending_scene_save_.valid) FlushPendingSceneSave();
+    scene_save_.valid = false;
+    pending_front_present_.valid = false;
     XENOS_SITE(1);
     if (!backend_) return;
     if (!thread_cpu_base_) thread_cpu_base_ = ThreadCpuTicks();
@@ -2143,12 +2187,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         }
         if (scaled_resolves_)
           REXLOG_INFO("gow2_renderer: scaled (Stage 7) frames {}-{}: scaled resolves {} (not into scaled memory {}), "
-                      "destinations {}, memory chunks {}, textures {} ({:.1f} MB), loads {}, slots bound {} (this range), "
+                      "destinations {}, memory chunks {}, textures {} ({:.1f} MB), loads {}, through {}, slots bound {} (this range), "
                       "partial views taken {}, window writes {} (fused {}) | session: dropped unused {}, failed creations retried {}",
                       frame_ + 1 - uint64_t(log_every_), frame_, scaled_resolve_count_, scaled_mem_skipped_,
                       scaled_dests_.size(),
                       scaled_chunks_.size(),
-                      ts.scaled_textures, double(ts.scaled_bytes) / 1048576.0, ts.scaled_loads, ts.scaled_bound,
+                      ts.scaled_textures, double(ts.scaled_bytes) / 1048576.0, ts.scaled_loads, ts.scaled_through_writes, ts.scaled_bound,
                       scaled_partial_hits_, scaled_window_writes_, scaled_fused_, textures_->ScaledDropped(), textures_->CreateRetries());
         scaled_partial_hits_ = 0;
         scaled_window_writes_ = 0;
@@ -2834,6 +2878,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     ::xenos::resolve::Info info{};
     uint32_t endian = 0;
     gpu::TextureHandle scaled = 0;  // Stage 7: the same copy at the resolution scale (rect x scale), if made
+    bool scaled_unorm = false;      // S5.2: scaled points directly at R8G8B8A8_UNORM render target
+    bool scaled_unorm_rb_swap = false;
     uint64_t native_hdr_generation = 0; // exact profiled target/resolve, not a size guess
   };
   struct DisplayPending {
@@ -2934,6 +2980,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     display_sources_.clear();
     hl_sources_.clear();  // patch 0148
+    pending_front_present_.valid = false;
     hl_present_has_ = false;
   }
 
@@ -3053,18 +3100,23 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     b.constants[3] = fetch_endian;
     b.constants[4] = swizzle;
     b.constants[5] = pwl ? 1u : 0u;
+    b.constants[6] = src.scaled_unorm_rb_swap ? 1u : 0u;
     b.constant_count = 8;
     b.srv[0] = src.texture;
     b.srv[1] = ramp_texture_;
     b.uav_texture = present_out_;
     gamma_fed_smaa_ = false;
-    if (gamma_feed_smaa_now_ && smaa_ && present_gamma_smaa_ && XenosSwapCount() >= gamma_to_smaa_from_ && EnsureSmaa(w, h)) {
+    const bool use_unorm = src.scaled_unorm && !pwl && present_gamma_unorm_ != 0;
+    gpu::PipelineHandle gamma_pipe = use_unorm ? present_gamma_unorm_ : present_gamma_;
+    gpu::PipelineHandle gamma_fold_pipe = use_unorm ? present_gamma_unorm_fold_ : present_gamma_fold_;
+    gpu::PipelineHandle gamma_smaa_pipe = use_unorm ? present_gamma_unorm_smaa_ : present_gamma_smaa_;
+    if (gamma_feed_smaa_now_ && smaa_ && gamma_smaa_pipe && XenosSwapCount() >= gamma_to_smaa_from_ && EnsureSmaa(w, h)) {
       b.uav2_texture = smaa_color_;
-      backend_->Dispatch(present_gamma_smaa_, b, (w + 7) / 8, (h + 7) / 8, 1);
+      backend_->Dispatch(gamma_smaa_pipe, b, (w + 7) / 8, (h + 7) / 8, 1);
       gamma_fed_smaa_ = true;
       return true;
     }
-    FoldDispatch(present_gamma_, present_gamma_fold_, b, (w + 7) / 8, (h + 7) / 8);
+    FoldDispatch(gamma_pipe, gamma_fold_pipe, b, (w + 7) / 8, (h + 7) / 8);
     return true;
   }
   void PresentShadow(const RegisterFile& regs, const DisplaySource& src, uint32_t fb_width, uint32_t fb_height) {
@@ -3368,6 +3420,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   bool present_ours_ = false;
   gpu::PipelineHandle present_unpack_ = 0;
   gpu::PipelineHandle present_gamma_smaa_ = 0;  // --gow2_present_gamma_to_smaa
+  gpu::PipelineHandle present_gamma_unorm_ = 0, present_gamma_unorm_smaa_ = 0, present_gamma_unorm_fold_ = 0;  // S5.2
   // O7 (--gow2_present_fold_unpack, D3D12): the shown frame's last chain pass (gamma, resample or sharpen, whichever
   // comes last) is held back until the presenter's refresh, where its variant also writes the presenter's
   // R10G10B10A2 image through u1 with the unpack pass's exact maths, so that pass is left out.
@@ -4404,6 +4457,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   struct ScaledChunkInfo {
     uint32_t base = 0;
     gpu::TextureHandle texture = 0;
+    uint32_t used_lo = UINT32_MAX, used_hi = 0;
   };
   std::vector<ScaledChunkInfo> scaled_chunks_;
   gpu::PipelineHandle scaled_to_mem_ = 0, scaled_copy_ = 0;
@@ -4456,20 +4510,42 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   const ScaledChunkInfo* ScaledChunkFor(uint32_t start, uint32_t length) {
     for (const ScaledChunkInfo& c : scaled_chunks_)
       if (start >= c.base && uint64_t(start) + length <= uint64_t(c.base) + kChunkBytes) return &c;
-    if (length > kChunkBytes || scaled_chunks_.size() >= 24) return nullptr;
+    if (length > kChunkBytes) return nullptr;
+    uint64_t u0 = start, u1 = uint64_t(start) + length;
+    const bool retire_on = REXCVAR_GET(gow2_renderer_scaled_window_retire);
+    if (retire_on) {
+      for (const ScaledChunkInfo& o : scaled_chunks_) {
+        if (o.used_hi <= o.used_lo) continue;
+        const uint64_t c0 = std::min<uint64_t>(u0, o.used_lo);
+        const uint64_t c1 = std::max<uint64_t>(u1, o.used_hi);
+        const uint32_t b_try = std::min<uint32_t>(uint32_t(c0) & ~((1u << 20) - 1), (512u << 20) - kChunkBytes);
+        if (c0 >= b_try && c1 <= uint64_t(b_try) + kChunkBytes) {
+          u0 = c0;
+          u1 = c1;
+        }
+      }
+    }
     ScaledChunkInfo c;
-    c.base = std::min<uint32_t>(start & ~((1u << 20) - 1), (512u << 20) - kChunkBytes);
+    c.base = std::min<uint32_t>(uint32_t(u0) & ~((1u << 20) - 1), (512u << 20) - kChunkBytes);
     // Job 235: 16 MB steps - any extent of up to 16 MB fits the window starting at its 16 MB boundary, and no address
     // is in more than two windows. Job 236: 32 tries a 32 MB boundary first (windows that do not overlap at all), then
     // 16, 8, ... - an in-between window only for an extent that crosses a 32 MB boundary. Otherwise the 1 MB rule.
     const uint32_t align_mb = uint32_t(std::clamp<int32_t>(REXCVAR_GET(gow2_renderer_scaled_window_align_mb), 1, 32));
-    for (uint32_t mb = align_mb; mb > 1; mb >>= 1) {
-      const uint32_t aligned = std::min<uint32_t>(start & ~((mb << 20) - 1), (512u << 20) - kChunkBytes);
-      if (uint64_t(start) + length <= uint64_t(aligned) + kChunkBytes && start >= aligned) {
+    for (uint32_t mb = align_mb; mb >= 1; mb >>= 1) {
+      const uint32_t aligned = std::min<uint32_t>(uint32_t(u0) & ~((mb << 20) - 1), (512u << 20) - kChunkBytes);
+      if (u1 <= uint64_t(aligned) + kChunkBytes && u0 >= aligned) {
         c.base = aligned;
         break;
       }
     }
+    auto covered_by_new = [&](const ScaledChunkInfo& o) {
+      return retire_on && (o.used_hi <= o.used_lo ||
+                           (o.used_lo >= c.base && uint64_t(o.used_hi) <= uint64_t(c.base) + kChunkBytes));
+    };
+    size_t retire_count = 0;
+    for (const ScaledChunkInfo& o : scaled_chunks_)
+      if (covered_by_new(o)) ++retire_count;
+    if (scaled_chunks_.size() >= 24 && retire_count == 0) return nullptr;
     gpu::TextureDesc td;
     td.width = kChunkWidth;
     td.height = uint32_t((uint64_t(kChunkBytes) * res_scale_ * res_scale_ / 4 + kChunkWidth - 1) / kChunkWidth);
@@ -4484,6 +4560,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     for (const ScaledChunkInfo& o : scaled_chunks_) {
       const uint32_t a = std::max(c.base, o.base);
       const uint64_t e = std::min(uint64_t(c.base) + kChunkBytes, uint64_t(o.base) + kChunkBytes);
+      if (covered_by_new(o) && o.used_hi > o.used_lo) {
+        c.used_lo = std::min(c.used_lo, o.used_lo);
+        c.used_hi = std::max(c.used_hi, o.used_hi);
+      }
       if (!scaled_copy_ || e <= a) continue;
       const uint64_t s2 = uint64_t(res_scale_) * res_scale_;
       const uint32_t count = uint32_t((e - a) * s2 / 4);
@@ -4499,6 +4579,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       b.uav_texture = c.texture;
       ResolveDispatch(scaled_copy_, b, 4096, rows, 1);
     }
+    if (retire_count) {
+      for (auto it = scaled_chunks_.begin(); it != scaled_chunks_.end();) {
+        if (covered_by_new(*it)) {
+          REXLOG_INFO("gow2_renderer: retiring covered scaled memory chunk {:08X}-{:08X} (used {:08X}-{:08X}) into {:08X}-{:08X}",
+                      it->base, it->base + kChunkBytes, it->used_lo, it->used_hi, c.base, c.base + kChunkBytes);
+          textures_->RetargetScaledChunk(it->texture, c.texture);
+          backend_->DestroyTexture(it->texture);
+          it = scaled_chunks_.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
     scaled_chunks_.push_back(c);
     return &scaled_chunks_.back();
   }
@@ -4513,8 +4606,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       return false;
     }
     const uint64_t s0 = info.dest_extent_start, s1 = s0 + info.dest_extent_length;
-    for (const ScaledChunkInfo& c : scaled_chunks_) {
+    for (ScaledChunkInfo& c : scaled_chunks_) {
       if (s1 <= c.base || s0 >= uint64_t(c.base) + kChunkBytes) continue;
+      c.used_lo = std::min(c.used_lo, uint32_t(std::max<uint64_t>(s0, c.base)));
+      c.used_hi = std::max(c.used_hi, uint32_t(std::min<uint64_t>(s1, uint64_t(c.base) + kChunkBytes)));
       gpu::ComputeBindings b;
       b.constants[0] = info.dest_base;
       b.constants[1] = d.pitch;
@@ -4538,26 +4633,89 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   }
   // Job 238: the fused scaled resolve - the resolve shader itself (b set up for its 1x pass) writes every host pixel of
   // the rectangle into each window touching the destination. False if no window could hold it.
-  bool FusedScaledResolve(gpu::PipelineHandle pipe, gpu::ComputeBindings b, const ::xenos::resolve::Info& info,
-                          uint32_t w, uint32_t h, uint32_t words, uint32_t endian, uint32_t src_scale = 0) {
+  bool FusedScaledResolve(gpu::PipelineHandle pipe, gpu::PipelineHandle pipe_through, gpu::PipelineHandle pipe_direct,
+                          gpu::ComputeBindings b, const ::xenos::resolve::Info& info, uint32_t dx, uint32_t dy,
+                          uint32_t w, uint32_t h, uint32_t words, uint32_t endian, uint32_t src_scale = 0,
+                          rr::TextureCache::ScaledResolveThrough* out_through = nullptr,
+                          bool allow_direct = false, const rr::TextureCache::ScaledResolveThrough* prefound = nullptr,
+                          bool* out_used_direct = nullptr) {
     static_assert(kChunkWidth == 16384 && kChunkBytes == (32u << 20), "builtin_shaders.h kHlslScaledChunk");
+    if (out_through) *out_through = {};
+    if (out_used_direct) *out_used_direct = false;
     ++scaled_resolve_count_;
     if (!scaled_to_mem_ || !info.dest_extent_length) return false;
-    if (!ScaledChunkFor(info.dest_extent_start, info.dest_extent_length)) {
+    ScaledChunkInfo* primary = nullptr;
+    const uint64_t ps0 = info.dest_extent_start, ps1 = ps0 + info.dest_extent_length;
+    for (ScaledChunkInfo& c : scaled_chunks_) {
+      if (ps1 <= c.base || ps0 >= uint64_t(c.base) + kChunkBytes) continue;
+      if (ps0 >= c.base && ps1 <= uint64_t(c.base) + kChunkBytes) {
+        primary = &c;
+        break;
+      }
+    }
+    if (!primary) {
       ++scaled_mem_skipped_;
       return false;
     }
     const uint32_t pitch = std::max<uint32_t>(info.dest_pitch_aligned_div_32 * 32, 32);
+    const uint32_t bpl = words == 2 ? 3u : 2u;
     const uint64_t s0 = info.dest_extent_start, s1 = s0 + info.dest_extent_length;
     b.constants[13] = 1u | (src_scale << 8);  // patch 0143: 0 = the source is at the destination's scale
     b.constants[10] = info.dest_base;
     b.constants[14] = (pitch & 0xFFFFu) | 0x80000000u;
-    b.constants[15] = (endian & 3u) | ((words == 2 ? 3u : 2u) << 4);
-    for (const ScaledChunkInfo& c : scaled_chunks_) {
+    b.constants[15] = (endian & 3u) | (bpl << 4);
+    bool through_on = false;
+    if (out_through && pipe_through && endian <= 3 && REXCVAR_GET(gow2_renderer_scaled_resolve_through)) {
+      if (prefound && prefound->texture && prefound->chunk_texture == primary->texture) {
+        *out_through = *prefound;
+        through_on = true;
+      } else {
+        through_on = textures_->FindScaledResolveThrough(info.dest_base, pitch, bpl, dx, dy, w, h,
+                                                         primary->texture, *out_through,
+                                                         REXCVAR_GET(gow2_renderer_scaled_direct_smart));
+      }
+    }
+    if (through_on && allow_direct && pipe_direct && out_through->direct_ok &&
+        REXCVAR_GET(gow2_renderer_scaled_through_direct)) {
+      primary->used_lo = std::min(primary->used_lo, uint32_t(std::max<uint64_t>(s0, primary->base)));
+      primary->used_hi = std::max(primary->used_hi, uint32_t(std::min<uint64_t>(s1, uint64_t(primary->base) + kChunkBytes)));
+      gpu::ComputeBindings bt = b;
+      bt.constants[11] = primary->base;
+      bt.constants[13] = (1u | (src_scale << 8)) | ((out_through->height & 0x1FFFu) << 16);
+      bt.constants[14] = (pitch & 0xFFFFu) | 0x80000000u | ((out_through->width & 0x1FFFu) << 16);
+      bt.constants[15] = (endian & 3u) | (bpl << 4) | ((out_through->code & 15u) << 8) | ((out_through->endian & 3u) << 12);
+      bt.uav_texture = out_through->texture;
+      bt.uav2_texture = 0;
+      ResolveDispatch(pipe_direct, bt, (w * res_scale_ + 7) / 8, (h * res_scale_ + 7) / 8, 1);
+      ++scaled_window_writes_;
+      ++scaled_fused_;
+      ++stats_.scaled_direct_resolves;
+      if (out_used_direct) *out_used_direct = true;
+      if (s4_log_count_ < 8) {
+        ++s4_log_count_;
+        REXLOG_INFO("gow2_renderer: S4.2 scaled_through_direct: dest {:08X} ({}x{}, bpl {}) -> u0 direct",
+                    info.dest_base, w, h, bpl);
+      }
+      return true;
+    }
+    for (ScaledChunkInfo& c : scaled_chunks_) {
       if (s1 <= c.base || s0 >= uint64_t(c.base) + kChunkBytes) continue;
-      b.constants[11] = c.base;
-      b.uav_texture = c.texture;
-      ResolveDispatch(pipe, b, (w * res_scale_ + 7) / 8, (h * res_scale_ + 7) / 8, 1);
+      c.used_lo = std::min(c.used_lo, uint32_t(std::max<uint64_t>(s0, c.base)));
+      c.used_hi = std::max(c.used_hi, uint32_t(std::min<uint64_t>(s1, uint64_t(c.base) + kChunkBytes)));
+      if (through_on && c.texture == primary->texture) {
+        gpu::ComputeBindings bt = b;
+        bt.constants[11] = c.base;
+        bt.constants[13] = (1u | (src_scale << 8)) | ((out_through->height & 0x1FFFu) << 16);
+        bt.constants[14] = (pitch & 0xFFFFu) | 0x80000000u | ((out_through->width & 0x1FFFu) << 16);
+        bt.constants[15] = (endian & 3u) | (bpl << 4) | ((out_through->code & 15u) << 8) | ((out_through->endian & 3u) << 12);
+        bt.uav_texture = c.texture;
+        bt.uav2_texture = out_through->texture;
+        ResolveDispatch(pipe_through, bt, (w * res_scale_ + 7) / 8, (h * res_scale_ + 7) / 8, 1);
+      } else {
+        b.constants[11] = c.base;
+        b.uav_texture = c.texture;
+        ResolveDispatch(pipe, b, (w * res_scale_ + 7) / 8, (h * res_scale_ + 7) / 8, 1);
+      }
       ++scaled_window_writes_;
       ++scaled_fused_;
     }
@@ -4918,6 +5076,13 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         ++i;
       }
     }
+  }
+
+  void MarkScaledGuestLean(const ::xenos::resolve::Info& info) {
+    if (REXCVAR_GET(gow2_renderer_watch_resolves) || prepare_mirror_)
+      watch_->Watch(info.dest_extent_start, info.dest_extent_length);
+    TagGpuPages(info.dest_extent_start, info.dest_extent_length, 0);
+    watch_->MarkGpuWritten(info.dest_extent_start, info.dest_extent_length, true);
   }
 
   // ---- takeover T2: our resolves into the GPU guest-memory mirror ----
@@ -9773,6 +9938,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     ++occ_stats_.proxies;
     ++occ_stats_.fast_boxes;
     fill_.valid = false;
+    fill_.const_z = false;
     fill_geom_.valid = false;
     xfer_draw_ = m.xfer;
     if (msaa_positions_mode_ == 1 && msaa_positions_ok_) {
@@ -10107,6 +10273,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // Job 185: the rect-list fill/clear shader's exact rectangle (job 184: 7-float vertices, x y z first, in pixels).
     // Job 188: its bounds also limit the draw's ownership rectangle (the tiles it really writes), when switched on.
     fill_.valid = false;
+    fill_.const_z = false;
     fill_geom_.valid = false;
     XENOS_SITE(1);
     // Gears 3 (job 032): the shadow-map fills draw 3 rectangles at once (9 vertices). With
@@ -10178,6 +10345,18 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           fill_.stencil = ds.stencil_enable && ds.single_write_mask == 0xFF && depth_always && always(ds.front) &&
                           always(ds.back);
           fill_.valid = fill_.rect.x1 > fill_.rect.x0 && fill_.rect.y1 > fill_.rect.y0 && (fill_.depth || fill_.stencil);
+          if (vs_hash == 0x1E6883FCCDE1F688ull && fill_.valid && ps.viewport.z_min <= ps.viewport.z_max) {
+            const float fz0 = f(0, 2), fz1 = f(1, 2), fz2 = f(2, 2);
+            if (std::isfinite(fz0) && std::isfinite(fz1) && std::isfinite(fz2) &&
+                std::fabs(fz1 - fz0) < 1e-6f && std::fabs(fz2 - fz0) < 1e-6f) {
+              const float z_ndc = fz0 * ps.viewport.ndc_scale[2] + ps.viewport.ndc_offset[2];
+              const float z_clamp = std::clamp(z_ndc, ps.viewport.z_min, ps.viewport.z_max);
+              if (std::isfinite(z_clamp)) {
+                fill_.const_z = true;
+                fill_.guest_z = z_clamp;
+              }
+            }
+          }
           if (fill_rects_logged_ < 12) {
             ++fill_rects_logged_;
             REXLOG_INFO("gow2_renderer: fill rect {}: host {},{}-{},{} (scissor-clipped {},{}-{},{}) is_clear {} depth {} "
@@ -10239,6 +10418,101 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       Skip("the game's AO passes (notes/81)");
       return;
     }
+    gpu::Rect quad_rect{};
+    bool quad_identity_uv = false;
+    const bool quad_valid = QuadFillRect(r, vs_hash, prim, index_count, ib, ps, quad_rect, &quad_identity_uv);
+    if (REXCVAR_GET(gow2_renderer_scene_restore_shortcut) && scene_save_.valid &&
+        ps_hash == 0x6E57A6E305D5D69Bull && vs_hash == 0xB4ED697CB92C1759ull &&
+        colour_count == 1 && !depth_bound && !occ_open_.open && !is_clear) {
+      const uint32_t c_slot = colour_slot[0];
+      const uint32_t ci = r[rr::reg::kColorInfo[c_slot]];
+      const uint32_t* tf = &r[kRegFetchConst];
+      const uint32_t swz = Bits(tf[3], 1, 12);
+      const uint32_t t_fmt = Bits(tf[1], 0, 6);
+      const bool fmt_match = t_fmt == scene_save_.dest_format ||
+                             ((t_fmt == 7u || t_fmt == 54u) &&
+                              (scene_save_.dest_format == 7u || scene_save_.dest_format == 54u));
+      const int32_t target_w = int32_t(scene_save_.width * scene_save_.scale);
+      const int32_t target_h = int32_t(scene_save_.height * scene_save_.scale);
+      const bool rect_ok = quad_valid && quad_identity_uv &&
+                           quad_rect.x0 == 0 && quad_rect.y0 == 0 &&
+                           quad_rect.x1 == target_w && quad_rect.y1 == target_h;
+      const bool blend_ok = ps.blend.rt[c_slot].write_mask == 0xF && !ps.blend.rt[c_slot].blend_enable &&
+                            ps.alpha_test.func == rr::CompareFunc::Always && !ps.alpha_test.alpha_to_mask_enable;
+      const bool key_ok = colour_keys[0].base_tiles == scene_save_.src_key.base_tiles &&
+                          colour_keys[0].pitch_pixels == scene_save_.src_key.pitch_pixels &&
+                          colour_keys[0].msaa == 0 &&
+                          (colour_keys[0].storage_class == 2u || colour_keys[0].storage_class == 10u) &&
+                          Bits(ci, 20, 6) == 0;
+      const bool tex_ok = Bits(tf[0], 0, 2) == 2u && Bits(tf[0], 31, 1) == 1u &&
+                          Bits(tf[0], 2, 8) == 0u &&
+                          std::max<uint32_t>(Bits(tf[0], 22, 9) * 32u, 32u) == scene_save_.dest_pitch &&
+                          (Bits(tf[1], 12, 20) << 12) == scene_save_.dest_base &&
+                          Bits(tf[1], 6, 2) == scene_save_.endian &&
+                          Bits(tf[1], 10, 1) == 0u && fmt_match &&
+                          Bits(tf[2], 0, 13) + 1u == scene_save_.width &&
+                          Bits(tf[2], 13, 13) + 1u == scene_save_.height &&
+                          Bits(tf[5], 9, 2) == 1u && swz == (0u | (1u << 3) | (2u << 6) | (3u << 9)) &&
+                          Bits(tf[3], 19, 2) != 1u && Bits(tf[3], 21, 2) != 1u;
+      rr::RenderTarget* saved = rts_->FindAny(scene_save_.src_key);
+      const bool saved_ok = saved && saved->id == scene_save_.src_id && saved->texture &&
+                            saved->write_gen == scene_save_.src_write_gen &&
+                            watch_->Version(scene_save_.dest_start, scene_save_.dest_len) == scene_save_.page_version;
+      if (rect_ok && blend_ok && key_ok && tex_ok && saved_ok) {
+        const Ownership cown =
+            OwnershipFor(ps, true, true, CanaryLimit(saved->key.base_tiles, bound_bases, bound_count));
+        for (uint32_t book = 0; book < 2; ++book)
+          if (cown.active[book])
+            rts_->MarkWritten(*saved, cown.rect[book], nullptr, nullptr, false, 0, rr::OwnerBook(book), true,
+                              cown.limit[book]);
+        ++stats_.scene_restore_shortcuts;
+        if (pending_scene_save_.valid) {
+          pending_scene_save_.valid = false;
+          scene_save_.valid = false;
+          ++stats_.deferred_scene_saves_cancelled;
+        }
+        if (s3_restore_log_count_ < 12) {
+          ++s3_restore_log_count_;
+          REXLOG_INFO("gow2_renderer: S3.3 scene_restore_shortcut: reclaimed {} ({}x{}) skipping PS 6E57",
+                      KeyText(saved), target_w, target_h);
+        }
+        return;
+      } else if (s3_restore_log_count_ < 12) {
+        ++s3_restore_log_count_;
+        REXLOG_INFO("gow2_renderer: S3.3 miss: rect_ok={} (qv={} id={} rect {},{}-{},{} exp {}x{}) blend_ok={} "
+                    "key_ok={} (cls={} ci_exp={}) tex_ok={} (pitch {}/{} fmt {}/{} swz {:X}) saved_ok={}",
+                    rect_ok ? 1 : 0, quad_valid ? 1 : 0, quad_identity_uv ? 1 : 0, quad_rect.x0, quad_rect.y0,
+                    quad_rect.x1, quad_rect.y1, target_w, target_h, blend_ok ? 1 : 0, key_ok ? 1 : 0,
+                    colour_keys[0].storage_class, Bits(ci, 20, 6), tex_ok ? 1 : 0, Bits(tf[0], 22, 9) * 32u,
+                    scene_save_.dest_pitch, t_fmt, scene_save_.dest_format, swz, saved_ok ? 1 : 0);
+      }
+    }
+    if (pending_scene_save_.valid) {
+      if (watch_->Version(pending_scene_save_.dest_start, pending_scene_save_.dest_len) != pending_scene_save_.page_version) {
+        pending_scene_save_.valid = false;
+        scene_save_.valid = false;
+      } else {
+        bool need_flush = false;
+        for (uint32_t k = 0; k < colour_count && !need_flush; ++k) {
+          if (colour_keys[k] == pending_scene_save_.src_key) need_flush = true;
+        }
+        uint32_t tmask = (psg ? psg->texture_slots : 0u) | vsg.texture_slots;
+        while (tmask && !need_flush) {
+          const uint32_t s = uint32_t(std::countr_zero(tmask));
+          tmask &= tmask - 1u;
+          const uint32_t* tf = &r[kRegFetchConst + 6u * s];
+          if ((tf[0] & 3u) == 2u) {
+            const uint32_t tb = (Bits(tf[1], 12, 20) << 12) & 0x1FFFFFFFu;
+            if (tb == pending_scene_save_.dest_base ||
+                (tb >= pending_scene_save_.dest_start &&
+                 tb < pending_scene_save_.dest_start + pending_scene_save_.dest_len)) {
+              need_flush = true;
+            }
+          }
+        }
+        if (need_flush) FlushPendingSceneSave();
+      }
+    }
     rr::RenderTarget* colour_rt[4] = {};  // per guest slot: the targets this draw renders into
     bool draw_colour = false;
     for (uint32_t k = 0; k < colour_count; ++k) {
@@ -10274,7 +10548,24 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         const Ownership cown =
             OwnershipFor(ps, true, true, CanaryLimit(colour_keys[k].base_tiles, bound_bases, bound_count));
         if (drawable && t->texture) {
-          PrepareColourTarget(*t, cown, known, bits);
+          const gpu::Rect* ov_rect = nullptr;
+          gpu::Rect s3_ov{};
+          if (REXCVAR_GET(gow2_renderer_colour_fill_transfer_skip) && !is_clear &&
+              ps.blend.rt[i].write_mask == 0xF && !ps.blend.rt[i].blend_enable &&
+              ps.alpha_test.func == rr::CompareFunc::Always && !ps.alpha_test.alpha_to_mask_enable &&
+              vsg.state == rr::ShaderState::kReady && psg && psg->state == rr::ShaderState::kReady && !psg->kills &&
+              (!depth_bound || ((!ds.depth_enable || ds.depth_func == rr::CompareFunc::Always) &&
+                                (!ds.stencil_enable || (ds.front.func == rr::CompareFunc::Always &&
+                                                        ds.back.func == rr::CompareFunc::Always))))) {
+            if (quad_valid) {
+              s3_ov = quad_rect;
+              ov_rect = &s3_ov;
+            } else if (fill_.valid) {
+              s3_ov = fill_.rect;
+              ov_rect = &s3_ov;
+            }
+          }
+          PrepareColourTarget(*t, cown, known, bits, false, ov_rect);
           colour_rt[i] = t;
           draw_colour = true;
         } else {
@@ -10361,6 +10652,16 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                   ps.scissor.x, ps.scissor.y, ps.scissor.width, ps.scissor.height, own.drawn.x0, own.drawn.y0,
                   own.drawn.x1, own.drawn.y1, vsg.vfetch_formats, fetches);
     }
+    const bool fast_depth_clear = REXCVAR_GET(gow2_renderer_depth_clear_fast) &&
+                                  vs_hash == 0x1E6883FCCDE1F688ull && colour_count == 0 && depth_bound &&
+                                  !occ_open_.open && !ib && prim == 0x08 && index_count == 3 && !tess_n &&
+                                  key.msaa == 0 && fill_.valid && fill_.const_z &&
+                                  (fill_.depth || fill_.stencil) && (!fill_.depth || ds.depth_enable) &&
+                                  (fill_.depth || !ds.depth_enable || !ds.depth_write) &&
+                                  (fill_.stencil || !stencil_writes) &&
+                                  (!ps_hash || (psg && psg->state == rr::ShaderState::kReady && !psg->kills &&
+                                                !psg->writes_depth && !psg->memexport)) &&
+                                  !trace_on_ && !log_vs_hash_ && !ProbeFrame();
     if (ps.viewport.clip_disabled && depth_writes) ++stats_.unclipped_depth_draws;  // ownership from the scissor alone
     rr::RenderTarget* target = nullptr;  // depth/stencil target, if the draw tests or writes depth/stencil
     if (depth_bound) {
@@ -10368,6 +10669,73 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (!target) {
         TraceDraw("skipped: no depth target");  // patch 0016
         ++stats_.other_failures;
+        return;
+      }
+      if (fast_depth_clear && target->texture) {
+        gpu::Rect clear_rect = fill_.rect;
+        clear_rect.x0 = std::clamp(clear_rect.x0, 0, int32_t(target->width));
+        clear_rect.y0 = std::clamp(clear_rect.y0, 0, int32_t(target->height));
+        clear_rect.x1 = std::clamp(clear_rect.x1, clear_rect.x0, int32_t(target->width));
+        clear_rect.y1 = std::clamp(clear_rect.y1, clear_rect.y0, int32_t(target->height));
+        const uint32_t tile_w = 80u * target->scale, tile_h = 16u * target->scale;
+        const bool tile_aligned = clear_rect.x1 > clear_rect.x0 && clear_rect.y1 > clear_rect.y0 &&
+                                  (uint32_t(clear_rect.x0) % tile_w) == 0 &&
+                                  (uint32_t(clear_rect.x1) % tile_w) == 0 &&
+                                  (uint32_t(clear_rect.y0) % tile_h) == 0 &&
+                                  (uint32_t(clear_rect.y1) % tile_h) == 0;
+        const bool full_both = REXCVAR_GET(gow2_renderer_clear_word_transfer_fast) &&
+                               fill_.depth && fill_.stencil && tile_aligned;
+        const uint32_t dbits = full_both ? DepthClearBits(target->key.storage_class, fill_.guest_z, ds.single_ref) : 0u;
+        PrepareDepthTarget(*target, own, false, is_clear, false, full_both, dbits);
+        if (clear_rect.x1 > clear_rect.x0 && clear_rect.y1 > clear_rect.y0) {
+          PartScope part(*this, kPartRecord);
+          GpuCat(0);
+          if (report_on_)
+            RepTag(false, fmt::format("S5.4 depth_clear_fast {} rect {},{}-{},{} z {:.4g} st {:02X}",
+                                      KeyText(target), clear_rect.x0, clear_rect.y0, clear_rect.x1, clear_rect.y1,
+                                      fill_.guest_z, ds.single_ref));
+          const float host_z = HostDepth(*target, fill_.guest_z);
+          backend_->ClearDepthStencil(target->texture, fill_.depth, host_z, fill_.stencil, ds.single_ref, &clear_rect, 1);
+          Wrote(*target);
+          if (fill_.stencil) stencil_ones_clears_ |= ds.single_ref;
+          ++target->draws;
+          if (is_clear) {
+            ++stats_.clears;
+            uint32_t c0, c1, r0, r1;
+            rr::RenderTargetCache::TileBounds(*target, own.drawn, c0, c1, r0, r1);
+            const uint32_t tiles = std::min<uint32_t>(r1 * target->pitch_tiles, ::xenos::edram::Tiles());
+            rts_->ForEachOverlap(target->key.base_tiles, tiles, target, [&](rr::RenderTarget& other) {
+              if (other.key.storage_class != target->key.storage_class || other.pitch_tiles != target->pitch_tiles ||
+                  other.key.msaa != 0 || !other.texture || other.format != target->format ||
+                  (other.key == target->key && other.scale != target->scale))
+                return;
+              const int32_t delta = int32_t(target->key.base_tiles) - int32_t(other.key.base_tiles);
+              if (delta % int32_t(target->pitch_tiles)) return;
+              const int32_t dy = delta / int32_t(target->pitch_tiles) * int32_t(::xenos::edram::kTileHeightSamples) *
+                                 int32_t(target->scale);
+              gpu::Rect orect{clear_rect.x0, clear_rect.y0 + dy, clear_rect.x1, clear_rect.y1 + dy};
+              orect.x0 = std::clamp(orect.x0, 0, int32_t(other.width));
+              orect.y0 = std::clamp(orect.y0, 0, int32_t(other.height));
+              orect.x1 = std::clamp(orect.x1, orect.x0, int32_t(other.width));
+              orect.y1 = std::clamp(orect.y1, orect.y0, int32_t(other.height));
+              if (orect.x1 > orect.x0 && orect.y1 > orect.y0) {
+                backend_->ClearDepthStencil(other.texture, fill_.depth, HostDepth(other, fill_.guest_z), fill_.stencil,
+                                            ds.single_ref, &orect, 1);
+                Wrote(other);
+              }
+              ++stats_.clear_copies;
+            });
+          }
+          ++stats_.drawn;
+          ++drawn_since_copy_;
+          ++stats_.depth_clear_fast;
+          if (s5_depth_log_count_ < 8) {
+            ++s5_depth_log_count_;
+            REXLOG_INFO("gow2_renderer: S5.4 depth_clear_fast: {} rect {},{}-{},{} z {:.4g} st {:02X} known {}",
+                        KeyText(target), clear_rect.x0, clear_rect.y0, clear_rect.x1, clear_rect.y1, fill_.guest_z,
+                        ds.single_ref, full_both ? 1 : 0);
+          }
+        }
         return;
       }
       if (depth_writes) {
@@ -11362,6 +11730,50 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
   }
 
+  static uint32_t DepthClearBits(uint32_t storage_class, float guest_z, uint8_t stencil) {
+    const float z = std::clamp(guest_z, 0.0f, 1.0f);
+    const uint32_t d24 = (storage_class & 1u)
+                             ? ::xenos::formats::Float32To20e4(z, true)
+                             : (uint32_t(std::lround(double(z) * 16777215.0)) & 0xFFFFFFu);
+    return (d24 << 8) | uint32_t(stencil);
+  }
+
+  static bool DecodeWordToColor(uint32_t storage_class, uint32_t bits, float rgba[4]) {
+    if (bits == 0u) {
+      switch (storage_class) {
+        case 0: case 1: case 2: case 3: case 6: case 10: case 12: case 14:
+          rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0f;
+          return true;
+        default:
+          return false;
+      }
+    }
+    switch (storage_class) {
+      case 0:
+        rgba[0] = float(bits & 0xFFu) / 255.0f;
+        rgba[1] = float((bits >> 8) & 0xFFu) / 255.0f;
+        rgba[2] = float((bits >> 16) & 0xFFu) / 255.0f;
+        rgba[3] = float((bits >> 24) & 0xFFu) / 255.0f;
+        return true;
+      case 2: case 10: {
+        const auto c = ::xenos::formats::UnpackR10G10B10A2UNorm(bits);
+        rgba[0] = c.r; rgba[1] = c.g; rgba[2] = c.b; rgba[3] = c.a;
+        return true;
+      }
+      case 3: {
+        const auto c = ::xenos::formats::UnpackR10G10B10A2Float(bits);
+        rgba[0] = c.r; rgba[1] = c.g; rgba[2] = c.b; rgba[3] = c.a;
+        return true;
+      }
+      case 14:
+        rgba[0] = std::bit_cast<float>(bits);
+        rgba[1] = rgba[2] = rgba[3] = 0.0f;
+        return true;
+      default:
+        return false;
+    }
+  }
+
   // EDRAM bits of a constant colour in a 32bpp colour format (for colour clears seen later through a depth target).
   static bool ColorClearBits(uint32_t format, const float c[4], uint32_t& bits) {
     auto unorm = [](float v, uint32_t max) { return uint32_t(std::lround(std::clamp(v, 0.0f, 1.0f) * float(max))); };
@@ -11585,7 +11997,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // Before a colour target is drawn: ownership (both rules), then tiles another colour target of the same storage
   // class wrote last are copied in (M2 build A). Other sources (depth, other colour formats) are build B: counted,
   // labelled "other unmodelled source" and tainted.
-  void PrepareColourTarget(rr::RenderTarget& t, const Ownership& own, bool known, uint32_t bits, bool read_only = false) {
+  void PrepareColourTarget(rr::RenderTarget& t, const Ownership& own, bool known, uint32_t bits, bool read_only = false,
+                           const gpu::Rect* overwrite_rect = nullptr) {
+    if (pending_scene_save_.valid && !read_only && t.key == pending_scene_save_.src_key) FlushPendingSceneSave();
+    if (pending_front_present_.valid && !read_only && t.key == pending_front_present_.src_key) FlushPendingFrontPresent();
     XENOS_SITE(1);
     PartScope part(*this, kPartOwnership);
     colour_sources_.clear();
@@ -11595,13 +12010,54 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (own.active[1] && !read_only)
       rts_->MarkWritten(t, own.rect[1], nullptr, nullptr, known, bits, rr::OwnerBook::kAlternate, true, own.limit[1]);
     if (!t.texture || colour_sources_.empty()) return;
-    const std::span<const Run> runs = BuildRuns(t, colour_sources_, false, own.drawn, colour_runs_);
+    rr::PixelRect ov_px{};
+    const bool ov_all = overwrite_rect && !read_only &&
+                        overwrite_rect->x1 > overwrite_rect->x0 && overwrite_rect->y1 > overwrite_rect->y0;
+    if (ov_all) {
+      ov_px = {uint32_t(std::max(overwrite_rect->x0, 0)), uint32_t(std::max(overwrite_rect->y0, 0)),
+               uint32_t(std::max(overwrite_rect->x1, 0)), uint32_t(std::max(overwrite_rect->y1, 0))};
+    }
+    const std::span<const Run> runs = BuildRuns(t, colour_sources_, ov_all, ov_px, colour_runs_);
+    if (ov_all) {
+      uint64_t kept_tiles = 0;
+      for (const Run& r : runs) kept_tiles += r.members.size();
+      if (colour_sources_.size() > kept_tiles) {
+        stats_.colour_fill_transfers_skipped += uint64_t(colour_sources_.size() - kept_tiles);
+        if (s3_log_count_ < 12) {
+          ++s3_log_count_;
+          REXLOG_INFO("gow2_renderer: S3.2 colour_fill_transfer_skip: {} -> {} tiles skipped (rect {},{}-{},{} vs {}x{})",
+                      KeyText(&t), colour_sources_.size() - kept_tiles, overwrite_rect->x0, overwrite_rect->y0,
+                      overwrite_rect->x1, overwrite_rect->y1, t.width, t.height);
+        }
+      }
+    }
     for (const Run& run : runs) {
       PartScope transfer_part(*this, kPartTransfer);
       const uint32_t tiles = uint32_t(run.members.size());
       const rr::RenderTarget* o = run.owner;
       const rr::PixelRect run_px{uint32_t(run.rect.x0), uint32_t(run.rect.y0), uint32_t(run.rect.x1),
                                  uint32_t(run.rect.y1)};
+      float clear_rgba[4]{};
+      if (REXCVAR_GET(gow2_renderer_clear_word_transfer_fast) && o && run.known && t.key.msaa == 0 &&
+          !rr::RenderTargetCache::Is64bpp(t) && !BitsClass(t.key.storage_class) &&
+          DecodeWordToColor(t.key.storage_class, run.bits, clear_rgba)) {
+        GpuCat(5);
+        if (report_on_)
+          RepTag(false, fmt::format("S5.3 clear_word_transfer_fast {} <- {} bits {:08X} rect {},{}-{},{}",
+                                    KeyText(&t), KeyText(o), run.bits, run.rect.x0, run.rect.y0, run.rect.x1, run.rect.y1));
+        backend_->ClearColor(t.texture, clear_rgba, &run.rect, 1);
+        Wrote(t);
+        stats_.colour_clear_fast_transfers += tiles;
+        if (s5_clear_log_count_ < 8) {
+          ++s5_clear_log_count_;
+          REXLOG_INFO("gow2_renderer: S5.3 clear_word_transfer_fast: {} <- {} bits {:08X} ({} tiles)",
+                      KeyText(&t), KeyText(o), run.bits, tiles);
+        }
+        if (!read_only)
+          for (const Member& m : run.members) rts_->SetTaint(t, m.offset, 0);
+        if (trace_on_) TraceEvent(t, run_px, "CLEARED (known source bits) from " + KeyText(o));
+        continue;
+      }
       // Gears 3 (job 030): 1x -> 4x of the same 32bpp format (the half-resolution 4x target on the scene's tiles).
       if (o && t.key.msaa == 2 && o->key.msaa == 0 && o->texture && t.texture && !rr::IsDepthClass(o->key.storage_class) &&
           o->key.storage_class == t.key.storage_class && !rr::RenderTargetCache::Is64bpp(t) &&
@@ -11698,12 +12154,20 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     backend_->SetRenderTargets(1, &rt, 0, dst_bits);
     backend_->SetViewport({0.0f, 0.0f, float(dst.width), float(dst.height), 0.0f, 1.0f});
     backend_->SetScissor(rect);
-    const uint32_t tile_w = rr::RenderTargetCache::Is64bpp(dst) ? 40u : 80u;
+    const bool dst64 = rr::RenderTargetCache::Is64bpp(dst);
+    const bool src64 = !from_depth && rr::RenderTargetCache::Is64bpp(src);
+    const bool same_layout = REXCVAR_GET(gow2_renderer_word_transfer_fast_same_layout) &&
+                             !from_depth && src64 == dst64 &&
+                             src.key.base_tiles == dst.key.base_tiles &&
+                             src.pitch_tiles == dst.pitch_tiles &&
+                             src.scale == dst.scale;
+    const uint32_t tile_w = dst64 ? 40u : 80u;
     uint32_t c[16] = {dst.key.base_tiles, dst.pitch_tiles, src.key.base_tiles, src.pitch_tiles,
                       tile_w, from_depth ? 1u : 0u, from_depth ? DepthFlags(src.key.storage_class) : src.key.storage_class,
                       dst.key.storage_class, src_bits ? 1u : 0u,
-                      (!from_depth && rr::RenderTargetCache::Is64bpp(src)) ? 1u : 0u,  // patch 0005: t2.y
-                      0u, 0u, dst.scale, src.scale};
+                      src64 ? 1u : 0u,  // patch 0005: t2.y
+                      same_layout ? 1u : 0u, 0u, dst.scale, src.scale};
+    if (same_layout) ++stats_.word_transfer_fast_same;
     backend_->SetPipeline(it->second);
     backend_->SetConstants(gpu::ShaderStage::kPixel, gpu::kCbSystem, c, sizeof(c));
     backend_->Draw(3);
@@ -11801,18 +12265,18 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // (on the hardware a resolve reads EDRAM; the owner keeps its tiles), but our texture still receives the data.
   // overwrites_all: the access replaces every bit (depth and stencil) of the tiles it covers completely.
   void PrepareDepthTarget(rr::RenderTarget& t, const Ownership& own, bool overwrites_all, bool is_clear = false,
-                          bool read_only = false) {
+                          bool read_only = false, bool known_clear = false, uint32_t clear_bits = 0) {
     XENOS_SITE(1);
     PartScope part(*this, kPartOwnership);
     tile_sources_.clear();
     alt_sources_.clear();
     aliases_.clear();
     if (own.active[0])
-      rts_->MarkWritten(t, own.rect[0], &aliases_, &tile_sources_, false, 0, rr::OwnerBook::kPrimary, !read_only,
-                        own.limit[0]);
+      rts_->MarkWritten(t, own.rect[0], &aliases_, &tile_sources_, !read_only && known_clear, clear_bits,
+                        rr::OwnerBook::kPrimary, !read_only, own.limit[0]);
     if (own.active[1])
-      rts_->MarkWritten(t, own.rect[1], nullptr, &alt_sources_, false, 0, rr::OwnerBook::kAlternate, !read_only,
-                        own.limit[1]);
+      rts_->MarkWritten(t, own.rect[1], nullptr, &alt_sources_, !read_only && known_clear, clear_bits,
+                        rr::OwnerBook::kAlternate, !read_only, own.limit[1]);
     if (!t.texture) return;
     if (!is_clear && !read_only) ReportAliases();  // reusing tiles before a clear is expected
     const std::span<const Run> runs = BuildRuns(t, tile_sources_, overwrites_all, own.drawn, depth_runs_);
@@ -14632,6 +15096,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     // The emulator writes the destination (to guest memory with --readback_resolve): textures and vertex ranges there
     // are stale for us from now on.
+    if (pending_scene_save_.valid && info.dest_extent_length &&
+        (info.dest_extent_start & 0x1FFFFFFFu) < pending_scene_save_.dest_start + pending_scene_save_.dest_len &&
+        pending_scene_save_.dest_start < (info.dest_extent_start & 0x1FFFFFFFu) + info.dest_extent_length) {
+      FlushPendingSceneSave();
+    }
     if (info.dest_extent_length) watch_->Bump(info.dest_extent_start, info.dest_extent_length);
     if (ProbeFrame() && probe_resolves_.size() < 64)
       probe_resolves_.push_back(std::format("resolve {} after draw {}: {} {}x{} colour fmt {} base {} -> dest {:08X} fmt {} "
@@ -14675,7 +15144,12 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const gpu::Rect rect = ToGpuRect(host);
       // The clear writes depth and stencil of the rectangle and takes those tiles (both rules); tiles it covers only
       // in part first get their old content, nothing is transferred under the cleared part (Canary ~5361-5381).
-      PrepareDepthTarget(*depth_rt, OwnershipForRect(host), true, true);
+      const uint32_t tile_w = 80u * depth_rt->scale, tile_h = 16u * depth_rt->scale;
+      const bool tile_aligned = rect.x1 > rect.x0 && rect.y1 > rect.y0 &&
+                                (uint32_t(rect.x0) % tile_w) == 0 && (uint32_t(rect.x1) % tile_w) == 0 &&
+                                (uint32_t(rect.y0) % tile_h) == 0 && (uint32_t(rect.y1) % tile_h) == 0;
+      const bool known = REXCVAR_GET(gow2_renderer_clear_word_transfer_fast) && tile_aligned;
+      PrepareDepthTarget(*depth_rt, OwnershipForRect(host), true, true, false, known, v);
       backend_->ClearDepthStencil(depth_rt->texture, true, depth, true, uint8_t(v & 0xFF), &rect, 1);
       Wrote(*depth_rt);
       stencil_ones_clears_ |= uint8_t(v & 0xFF);
@@ -14935,15 +15409,33 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     b.srv[1] = rt->texture;
     b.srv_plane[1] = 1;
     b.uav_texture = dest;
-    ResolveDispatch(depth_pipe, b, (w + 7) / 8, (h + 7) / 8, 1);
-    bool scaled = false;
-    // Per-target scale: a 1x target (below the threshold) writes only the 1x copy, so its pages stop being
-    // scaled-current and textures load them at 1x (the reference's 1x1 resolves do the same).
-    // Patch 0143 (upscaling modes): a scene-scale depth target above 1x also fills the output-scale copy (nearest).
     const uint32_t cross = up_scale_in_ > 1 && rt->scale == up_scale_in_ ? rt->scale : 0u;
+    const bool check_frame = fused_check_every_ && (frame_ + 1) % fused_check_every_ == 0;
+    const bool rb_this = !t2_measure_skip_ && resolve_readback_ &&
+                         (!resolve_readback_max_bytes_ || info.dest_extent_length <= resolve_readback_max_bytes_);
+    const bool fused_eligible = !ms_depth && scaled_resolves_ && (rt->scale == res_scale_ || cross) && fused_scaled_ &&
+                                (fused_kinds_ & 2u) && dest && resolves_to_guest_ && words_to_guest_;
+    rr::TextureCache::ScaledResolveThrough scaled_through;
+    if (fused_eligible && endian <= 3 && REXCVAR_GET(gow2_renderer_scaled_resolve_through)) {
+      if (const ScaledChunkInfo* primary = ScaledChunkFor(info.dest_extent_start, info.dest_extent_length)) {
+        const uint32_t pitch = std::max<uint32_t>(info.dest_pitch_aligned_div_32 * 32, 32);
+        textures_->FindScaledResolveThrough(info.dest_base, pitch, 2u, dx, dy, w, h, primary->texture, scaled_through,
+                                            REXCVAR_GET(gow2_renderer_scaled_direct_smart));
+      }
+    }
+    const uint32_t seen = fused_eligible ? ++scaled_resolve_seen_[info.dest_base & 0x1FFFFFFFu] : 0u;
+    const bool guest_lean = REXCVAR_GET(gow2_renderer_scaled_guest_lean) && fused_eligible &&
+                            scaled_through.texture && scaled_through.guest_lean_ok && seen >= 2 &&
+                            !check_frame && !rb_this && !t2_measure_skip_ && endian <= 3;
+    if (!guest_lean) ResolveDispatch(depth_pipe, b, (w + 7) / 8, (h + 7) / 8, 1);
+    bool scaled = false;
+    bool used_direct = false;
     if (cross) b.constants[12] = res_scale_;
     if (!ms_depth && scaled_resolves_ && (rt->scale == res_scale_ || cross) && fused_scaled_ && (fused_kinds_ & 2u)) {  // job 238: straight into the windows (depth is never presented)
-      scaled = FusedScaledResolve(depth_resolve_, b, info, w, h, 1, endian, cross);
+      scaled = FusedScaledResolve(depth_resolve_, depth_resolve_through_, depth_resolve_direct_, b, info, dx, dy, w, h,
+                                  1, endian, cross,
+                                  (dest && resolves_to_guest_ && words_to_guest_) ? &scaled_through : nullptr,
+                                  seen >= 2 && !check_frame, &scaled_through, &used_direct);
       if (scaled) CheckFused("depth", depth_resolve_, b, info, dx, dy, w, h, 1, endian, cross);  // fuse049
     } else if (scaled_resolves_ && (rt->scale == res_scale_ || cross)) {  // Stage 7 phase B: every host pixel into the scaled copy
       if (ScaledDest* sd = ScaledDestination(info, 1)) {
@@ -14953,7 +15445,23 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         scaled = ScaledToMemory(*sd, info, dx, dy, w, h, endian);
       }
     }
-    WriteResolveToGuest(dest, info, endian, 1, dx, dy, w, h, scaled);
+    if (guest_lean && scaled) {
+      MarkScaledGuestLean(info);
+      ++stats_.scaled_guest_lean_skips;
+    } else {
+      WriteResolveToGuest(dest, info, endian, 1, dx, dy, w, h, scaled);
+    }
+    if (scaled) {
+      if (scaled_through.texture)
+        textures_->ScaledResolveThroughWritten(scaled_through, info.dest_extent_start, info.dest_extent_length, used_direct);
+      else
+        textures_->NoteScaledChunkWritten(info.dest_extent_start, info.dest_extent_length, 2u);
+    }
+    if (scene_save_.valid &&
+        info.dest_extent_start < scene_save_.dest_start + scene_save_.dest_len &&
+        scene_save_.dest_start < info.dest_extent_start + info.dest_extent_length) {
+      scene_save_.valid = false;
+    }
     if (trace_on_)
       TraceEvent(*rt, {uint32_t(std::max(info.x0, 0)), uint32_t(std::max(info.y0, 0)), uint32_t(std::max(info.x1, 0)),
                        uint32_t(std::max(info.y1, 0))},
@@ -15007,10 +15515,46 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (trace_on_) TraceEvent(*rt, pr, "resolve clear (colour)");
   }
 
+  void FlushPendingSceneSave() {
+    if (!pending_scene_save_.valid) return;
+    const PendingSceneSave p = pending_scene_save_;
+    pending_scene_save_.valid = false;
+    if (watch_->Version(p.dest_start, p.dest_len) != p.page_version) {
+      scene_save_.valid = false;
+      return;
+    }
+    rr::RenderTarget* src = rts_->FindAny(p.src_key);
+    if (!src || src->id != p.src_id || src->write_gen != p.src_write_gen || !src->texture) {
+      scene_save_.valid = false;
+      return;
+    }
+    flushing_scene_save_ = true;
+    ResolveColour(p.info, p.rg, p.copy, p.first_draw, p.last_draw, p.drawn, p.dinfo, src);
+    flushing_scene_save_ = false;
+    ++stats_.deferred_scene_saves_flushed;
+  }
+
+  void FlushPendingFrontPresent() {
+    if (!pending_front_present_.valid) return;
+    PendingFrontPresent p = pending_front_present_;
+    pending_front_present_.valid = false;
+    auto it = display_sources_.find(p.dest_base);
+    if (it == display_sources_.end() || !it->second.scaled_unorm) return;
+    ScaledDest* sd = ScaledDestination(p.info, p.words);
+    if (!sd) return;
+    p.b_main.constants[13] = 1u;
+    p.b_main.uav_texture = sd->texture;
+    ResolveDispatch(p.resolve_pipe, p.b_main, (p.w * p.scale + 7) / 8, (p.h * p.scale + 7) / 8, 1);
+    it->second.scaled = sd->texture;
+    it->second.scaled_unorm = false;
+    it->second.scaled_unorm_rb_swap = false;
+  }
+
   // Colour resolve (M2 build A): 1x colour target -> destination words by the reference's order, then compared with
   // the emulator's bytes like the depth resolves.
   void ResolveColour(const ::xenos::resolve::Info& info, const ::xenos::resolve::Regs& rg, uint32_t copy,
-                     uint32_t first_draw, uint32_t last_draw, uint32_t drawn, uint32_t dinfo) {
+                     uint32_t first_draw, uint32_t last_draw, uint32_t drawn, uint32_t dinfo,
+                     const rr::RenderTarget* forced_direct_src = nullptr) {
     const uint32_t w = info.width_div_8 * 8, h = info.height_div_8 * 8;
     const uint32_t cls = rr::ColorStorageClass(rg.color_format);
     const int32_t exp_bias = SignExtend(Bits(dinfo, 16, 6), 6);
@@ -15068,8 +15612,56 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
     const bool narrow_or_wide = (dest_bytes != 4 && dest_bytes != 8) || endian > 3;  // the patch 0030 cases
     const uint32_t words = dest_bytes == 16 ? 4u : dest_bytes == 8 ? 2u : 1u;
+    const bool canary_rules = REXCVAR_GET(gow2_renderer_resolve_rules) == "canary";  // patch 0023
+    const bool is_raw = !ms_src && !narrow_or_wide && words == 1 && !swap &&
+                        ::xenos::colour::ColourResolveIsRaw(::xenos::colour::ColorFormat(rg.color_format), dinfo,
+                                                            true,
+                                                            canary_rules ? ::xenos::colour::Reference::kCanary
+                                                                         : ::xenos::colour::Reference::kSdk);
+    const rr::RenderTarget* direct_src = forced_direct_src;
+    const rr::PixelRect res_hrect = HostRect(*rt, info.x0, info.y0, info.x1, info.y1);
+    if (!direct_src && REXCVAR_GET(gow2_renderer_direct_raw_resolve) && is_raw && rt->key.msaa == 0 &&
+        !rr::RenderTargetCache::Is64bpp(*rt) && !up_cap_left_ && !vel_seen_ &&
+        (ao_mode_ != rr::ao::Mode::kGtao || !(rt->key == ao_chain_key_)) && !IsSceneColourResolve(info, *rt)) {
+      uint32_t c0 = 0, c1 = 0, r0 = 0, r1 = 0;
+      rr::RenderTargetCache::TileBounds(*rt, res_hrect, c0, c1, r0, r1);
+      const size_t expected_tiles = (c1 > c0 && r1 > r0) ? size_t(c1 - c0) * (r1 - r0) : 0;
+      if (expected_tiles > 0) {
+        colour_sources_.clear();
+        rts_->MarkWritten(*rt, res_hrect, nullptr, &colour_sources_, false, 0, rr::OwnerBook::kPrimary, false);
+        if (colour_sources_.size() == expected_tiles) {
+          const rr::RenderTarget* owner = colour_sources_[0].owner;
+          bool same_owner = owner && owner != rt && owner->texture &&
+                            !rr::IsDepthClass(owner->key.storage_class) &&
+                            !BitsClass(owner->key.storage_class) &&
+                            (owner->key.storage_class == 0u || owner->key.storage_class == 2u ||
+                             owner->key.storage_class == 3u) &&
+                            owner->key.msaa == 0 && !rr::RenderTargetCache::Is64bpp(*owner) &&
+                            owner->key.base_tiles == rt->key.base_tiles &&
+                            owner->key.pitch_pixels == rt->key.pitch_pixels &&
+                            owner->scale == rt->scale && owner->width == rt->width && owner->height == rt->height;
+          if (same_owner) {
+            for (size_t ti = 1; ti < colour_sources_.size(); ++ti) {
+              if (colour_sources_[ti].owner != owner) {
+                same_owner = false;
+                break;
+              }
+            }
+          }
+          if (same_owner) {
+            direct_src = owner;
+            ++stats_.direct_raw_resolves;
+            if (s3_log_count_ < 12) {
+              ++s3_log_count_;
+              REXLOG_INFO("gow2_renderer: S3.1 direct_raw_resolve: {} -> {} ({}x{}, {} tiles)",
+                          KeyText(direct_src), KeyText(rt), w, h, expected_tiles);
+            }
+          }
+        }
+      }
+    }
     // Tiles the resolve reads that another target wrote last: their data comes in, ownership stays (a read).
-    PrepareColourTarget(*rt, OwnershipForRect(HostRect(*rt, info.x0, info.y0, info.x1, info.y1)), false, 0, true);
+    if (!direct_src) PrepareColourTarget(*rt, OwnershipForRect(res_hrect), false, 0, true);
     if (ao_mode_ == rr::ao::Mode::kGtao) {  // notes/80 s.4
       const bool skip = (ao_skip_game_ & 2u) && rt->key == ao_chain_key_ && info.dest_base == ao_chain_pp_dest_ &&
                         AoSkipping();  // decided before the final resolve is recognised
@@ -15113,9 +15705,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     }
     // Upscalers (notes/64): the frame's scene colour goes through DLSS / FSR, and the resolve reads their output.
-    gpu::TextureHandle resolve_source = ssil_tex ? ssil_tex : rt->texture;
+    gpu::TextureHandle resolve_source = ssil_tex ? ssil_tex : (direct_src ? direct_src->texture : rt->texture);
     up_colour_in_ = ssil_tex;
-    uint32_t source_scale = rt->scale;  // patch 0141: the upscaler's output is at the output scale
+    uint32_t source_scale = direct_src ? direct_src->scale : rt->scale;  // patch 0141: the upscaler's output is at the output scale
     // Every scene copy is counted, also after the one that was taken (notes/80 s.11).
     bool scene_taken = false;  // --gow2_ssil: this is the frame's scene copy
     const bool scene_candidate = up_active_ && up_camera_ && !ms_src && IsSceneColourResolve(info, *rt);
@@ -15175,6 +15767,57 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if ((dx + w) * words > std::max<uint32_t>(info.dest_pitch_aligned_div_32 * 32, 32) * words ||
         dy + h > std::max<uint32_t>(info.dest_height_aligned_div_32 * 32, 32))
       return log_not_compared("rectangle extends past the destination texture");
+    const uint32_t cross = up_scale_in_ > 1 && !ms_src && source_scale == up_scale_in_ ? source_scale : 0u;
+    const bool check_frame = fused_check_every_ && (frame_ + 1) % fused_check_every_ == 0;
+    const bool rb_this = !t2_measure_skip_ && resolve_readback_ &&
+                         (!resolve_readback_max_bytes_ || info.dest_extent_length <= resolve_readback_max_bytes_);
+    if (!flushing_scene_save_ && !forced_direct_src && !pending_scene_save_.valid &&
+        REXCVAR_GET(gow2_renderer_deferred_scene_save) && REXCVAR_GET(gow2_renderer_scene_restore_shortcut) &&
+        direct_src && direct_src->key.storage_class == 3u && resolve_source == direct_src->texture &&
+        !ms_src && !narrow_or_wide && words == 1 && !swap && is_raw && endian <= 3 &&
+        !front_bases_.count(info.dest_base) && !hl_taken_ && !check_frame && !rb_this && !t2_measure_skip_ &&
+        scaled_resolves_ && (source_scale == res_scale_ || cross) && fused_scaled_ && (fused_kinds_ & 1u) &&
+        info.dest_extent_length && info.x0 == 0 && info.y0 == 0 && dx == 0 && dy == 0 && w > 0 && h > 0 &&
+        w * source_scale == direct_src->width && h * source_scale <= direct_src->height &&
+        source_scale == direct_src->scale) {
+      pending_scene_save_.valid = true;
+      pending_scene_save_.info = info;
+      pending_scene_save_.rg = rg;
+      pending_scene_save_.src_key = direct_src->key;
+      pending_scene_save_.src_id = direct_src->id;
+      pending_scene_save_.src_write_gen = direct_src->write_gen;
+      pending_scene_save_.copy = copy;
+      pending_scene_save_.first_draw = first_draw;
+      pending_scene_save_.last_draw = last_draw;
+      pending_scene_save_.drawn = drawn;
+      pending_scene_save_.dinfo = dinfo;
+      pending_scene_save_.dest_base = info.dest_base & 0x1FFFFFFFu;
+      pending_scene_save_.dest_start = info.dest_extent_start & 0x1FFFFFFFu;
+      pending_scene_save_.dest_len = info.dest_extent_length;
+      pending_scene_save_.page_version = watch_->Version(info.dest_extent_start, info.dest_extent_length);
+
+      scene_save_.valid = true;
+      scene_save_.src_key = direct_src->key;
+      scene_save_.src_id = direct_src->id;
+      scene_save_.src_write_gen = direct_src->write_gen;
+      scene_save_.dest_base = info.dest_base;
+      scene_save_.dest_pitch = std::max<uint32_t>(info.dest_pitch_aligned_div_32 * 32, 32u);
+      scene_save_.dest_start = info.dest_extent_start;
+      scene_save_.dest_len = info.dest_extent_length;
+      scene_save_.width = w;
+      scene_save_.height = h;
+      scene_save_.scale = source_scale;
+      scene_save_.dest_format = info.dest_format;
+      scene_save_.endian = endian;
+      scene_save_.page_version = pending_scene_save_.page_version;
+      ++stats_.deferred_scene_saves;
+      if (s4_log_count_ < 8) {
+        ++s4_log_count_;
+        REXLOG_INFO("gow2_renderer: S4.1 deferred_scene_save: {} -> dest {:08X} ({}x{})",
+                    KeyText(direct_src), info.dest_base, w, h);
+      }
+      return;
+    }
     gpu::ComputeBindings b;
     b.constants[0] = uint32_t(info.x0);
     b.constants[1] = uint32_t(info.y0);
@@ -15182,7 +15825,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     b.constants[3] = h;
     b.constants[4] = dx;
     b.constants[5] = dy;
-    b.constants[6] = rg.color_format;
+    b.constants[6] = direct_src ? direct_src->key.storage_class : rg.color_format;
     b.constants[7] = dinfo & ~7u;  // endian is applied by the comparison
     // MSAA (Gears 3): the guest samples the sanitised select names, as host sample indices. Our draws rasterise at
     // D3D12's standard positions (no SetSamplePositions), so each Xenos sample reads the nearest host sample: 4x Xenos
@@ -15209,7 +15852,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       ++stats_.msaa_colour_resolves;
     }
     const bool single_sample = ms_count == 1;
-    const bool canary_rules = REXCVAR_GET(gow2_renderer_resolve_rules) == "canary";  // patch 0023
     b.constants[8] = ::xenos::colour::ColourResolveIsRaw(::xenos::colour::ColorFormat(rg.color_format), dinfo,
                                                          single_sample,
                                                          canary_rules ? ::xenos::colour::Reference::kCanary
@@ -15228,27 +15870,111 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const gpu::PipelineHandle resolve_pipe = ms_src ? colour_resolve_ms_ : colour_resolve_;
     // Patch 0119: 32 bpp, single-sample source -> the same step as a draw (the destination is a render target then).
     const bool as_draw = colour_resolve_draw_ && !ms_src && !narrow_or_wide && words == 1;
-    if (as_draw)
-      ResolveDraw(b, dx, dy, dx + w, dy + h);
-    else
-      ResolveDispatch(resolve_pipe, b, (w + 7) / 8, (h + 7) / 8, 1);
-    ++stats_.colour_resolves_compared;
+    const bool front_lean_pre = front_copy_lean_ && present_ours_ && !present_shadow_ &&
+                                front_bases_.count(info.dest_base) != 0 && !narrow_or_wide &&
+                                scaled_resolves_ && (source_scale == res_scale_ || cross) &&
+                                !check_frame && !rb_this && !t2_measure_skip_ && !hl_taken_;
+    const rr::RenderTarget* front_rt = direct_src ? direct_src : rt;
+    const bool front_direct_ok = REXCVAR_GET(gow2_renderer_front_direct_present) && front_lean_pre &&
+                                 !cross && !ms_src && source_scale == res_scale_ && present_gamma_unorm_ &&
+                                 front_rt && resolve_source == front_rt->texture &&
+                                 front_rt->format == gpu::Format::kR8G8B8A8Unorm &&
+                                 (front_rt->key.storage_class == 0u || front_rt->key.storage_class == 1u) &&
+                                 (rg.color_format == 0u || rg.color_format == 1u) &&
+                                 info.dest_format == 6u && Bits(dinfo, 13, 3) == 0u && exp_bias == 0 &&
+                                 b.constants[8] != 0u && info.x0 == 0 && info.y0 == 0 && dx == 0 && dy == 0 &&
+                                 w * source_scale <= front_rt->width && h * source_scale <= front_rt->height;
+    if (front_direct_ok) {
+      if (pending_front_present_.valid && pending_front_present_.dest_base == info.dest_base) {
+        pending_front_present_.valid = false;
+      }
+      if (display_ours_ && dest_bytes == 4) {
+        DisplaySource& d = display_sources_[info.dest_base];
+        d.texture = dest;
+        d.rect = gpu::Rect{int32_t(dx), int32_t(dy), int32_t(dx + w), int32_t(dy + h)};
+        d.info = info;
+        d.endian = endian;
+        d.scaled = front_rt->texture;
+        d.scaled_unorm = true;
+        d.scaled_unorm_rb_swap = swap;
+        d.native_hdr_generation = 0;
+        if (native_hdr_valid_ && rt->key == native_hdr_key_ && resolve_source == rt->texture &&
+            !ms_src && !dx && !dy && w * source_scale == native_hdr_w_ && h * source_scale == native_hdr_h_)
+          d.native_hdr_generation = native_hdr_generation_;
+      }
+      pending_front_present_.valid = true;
+      pending_front_present_.src_key = front_rt->key;
+      pending_front_present_.dest_base = info.dest_base;
+      pending_front_present_.info = info;
+      pending_front_present_.words = words;
+      pending_front_present_.w = w;
+      pending_front_present_.h = h;
+      pending_front_present_.scale = res_scale_;
+      pending_front_present_.resolve_pipe = resolve_pipe;
+      pending_front_present_.b_main = b_main;
+      ++stats_.colour_resolves_compared;
+      ++front_lean_skips_;
+      ++stats_.front_direct_presents;
+      if (s5_front_log_count_ < 8) {
+        ++s5_front_log_count_;
+        REXLOG_INFO("gow2_renderer: S5.2 front_direct_present: {} -> {:08X} ({}x{}, swap={})",
+                    KeyText(front_rt), info.dest_base, w * source_scale, h * source_scale, swap ? 1 : 0);
+      }
+      if (!rg.copy_dest_array) RecordHdrEffectResolve(info, *rt, resolve_source, source_scale, exp_bias, swap, endian);
+      return;
+    }
+    const bool fused_eligible = !narrow_or_wide && scaled_resolves_ && (source_scale == res_scale_ || cross) &&
+                                fused_scaled_ && (fused_kinds_ & 1u) && !ms_src &&
+                                !front_bases_.count(info.dest_base) && !hl_taken_ && dest &&
+                                resolves_to_guest_ && words_to_guest_;
+    rr::TextureCache::ScaledResolveThrough scaled_through;
+    if (fused_eligible && endian <= 3 && REXCVAR_GET(gow2_renderer_scaled_resolve_through)) {
+      if (const ScaledChunkInfo* primary = ScaledChunkFor(info.dest_extent_start, info.dest_extent_length)) {
+        const uint32_t pitch = std::max<uint32_t>(info.dest_pitch_aligned_div_32 * 32, 32);
+        const uint32_t bpl = words == 2 ? 3u : 2u;
+        const bool found = textures_->FindScaledResolveThrough(
+            info.dest_base, pitch, bpl, dx, dy, w, h, primary->texture, scaled_through,
+            REXCVAR_GET(gow2_renderer_scaled_direct_smart));
+        if (found && s5_through_logged_.size() < 8 && s5_through_logged_.insert(info.dest_base).second) {
+          REXLOG_INFO("gow2_renderer: S5.1 scaled_through dest {:08X} ({}x{}, bpl {}): overlaps={} sole={} direct={} lean={}",
+                      info.dest_base, w, h, bpl, scaled_through.overlap_count,
+                      scaled_through.sole_entry ? 1 : 0, scaled_through.direct_ok ? 1 : 0,
+                      scaled_through.guest_lean_ok ? 1 : 0);
+        }
+      }
+    }
+    const uint32_t seen = fused_eligible ? ++scaled_resolve_seen_[info.dest_base & 0x1FFFFFFFu] : 0u;
+    const bool guest_lean = REXCVAR_GET(gow2_renderer_scaled_guest_lean) && fused_eligible &&
+                            scaled_through.texture && scaled_through.guest_lean_ok && seen >= 2 &&
+                            !check_frame && !rb_this && !t2_measure_skip_ && endian <= 3;
     ScaledDest* sd = nullptr;
+    if (front_lean_pre) sd = ScaledDestination(info, words);
+    if (!guest_lean && !(front_lean_pre && sd)) {
+      if (as_draw)
+        ResolveDraw(b, dx, dy, dx + w, dy + h);
+      else
+        ResolveDispatch(resolve_pipe, b, (w + 7) / 8, (h + 7) / 8, 1);
+    }
+    ++stats_.colour_resolves_compared;
     bool scaled_mem = false;
     bool front_lean = false;
+    bool used_direct = false;
     // Patch 0143 (upscaling modes): a scene-scale source above 1x (not MSAA) also fills the output-scale copy (nearest);
     // the passes below then run at the output scale with the source's scale in c3.y bits 8-15.
-    const uint32_t cross = up_scale_in_ > 1 && !ms_src && source_scale == up_scale_in_ ? source_scale : 0u;
     if (cross) b.constants[12] = res_scale_;
     // Job 238: fused unless the presenter has shown this destination (it reads the scaled destination texture). Not
     // for MSAA sources: their shader takes the sample count / map in c2.z / c2.w, which the fused pass uses itself.
     if (narrow_or_wide) {
       // Patch 0030: unscaled only (the scaled-memory paths are 32/64 bpp).
     } else if (scaled_resolves_ && (source_scale == res_scale_ || cross) && fused_scaled_ && (fused_kinds_ & 1u) && !ms_src && !front_bases_.count(info.dest_base)) {
-      scaled_mem = FusedScaledResolve(colour_resolve_, b, info, w, h, words, endian, cross);
+      scaled_mem = FusedScaledResolve(colour_resolve_, colour_resolve_through_, colour_resolve_direct_, b, info, dx, dy,
+                                      w, h, words, endian, cross,
+                                      (!front_lean && dest && resolves_to_guest_ && words_to_guest_) ? &scaled_through
+                                                                                                     : nullptr,
+                                      seen >= 2 && !check_frame && !hl_taken_, &scaled_through, &used_direct);
       if (scaled_mem) CheckFused("colour", colour_resolve_, b, info, dx, dy, w, h, words, endian, cross);  // fuse049
     } else if (scaled_resolves_ && (source_scale == res_scale_ || cross)) {  // Stage 7 phase B (per-target scale: scaled targets only)
-      sd = ScaledDestination(info, words);
+      if (!sd) sd = ScaledDestination(info, words);
       if (sd) {
         b.constants[13] = 1u | (cross << 8);  // patch 0143
         b.uav_texture = sd->texture;
@@ -15264,7 +15990,51 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         else scaled_mem = ScaledToMemory(*sd, info, dx, dy, w, h, endian);
       }
     }
-    if (!front_lean) WriteResolveToGuest(dest, info, endian, words, dx, dy, w, h, scaled_mem);
+    if (!front_lean) {
+      if (guest_lean && scaled_mem) {
+        MarkScaledGuestLean(info);
+        ++stats_.scaled_guest_lean_skips;
+      } else {
+        WriteResolveToGuest(dest, info, endian, words, dx, dy, w, h, scaled_mem);
+      }
+    }
+    if (!front_lean && scaled_mem) {
+      if (scaled_through.texture)
+        textures_->ScaledResolveThroughWritten(scaled_through, info.dest_extent_start, info.dest_extent_length,
+                                                used_direct);
+      else
+        textures_->NoteScaledChunkWritten(info.dest_extent_start, info.dest_extent_length, words == 2 ? 3u : 2u);
+    }
+    if (scene_save_.valid && !front_lean &&
+        info.dest_extent_start < scene_save_.dest_start + scene_save_.dest_len &&
+        scene_save_.dest_start < info.dest_extent_start + info.dest_extent_length) {
+      scene_save_.valid = false;
+    }
+    if (REXCVAR_GET(gow2_renderer_scene_restore_shortcut) && direct_src && direct_src->key.storage_class == 3u &&
+        resolve_source == direct_src->texture && !front_lean && (scaled_mem || resolves_to_guest_) &&
+        info.x0 == 0 && info.y0 == 0 && dx == 0 && dy == 0 && w > 0 && h > 0 &&
+        w * source_scale == direct_src->width && h * source_scale <= direct_src->height &&
+        source_scale == direct_src->scale) {
+      scene_save_.valid = true;
+      scene_save_.src_key = direct_src->key;
+      scene_save_.src_id = direct_src->id;
+      scene_save_.src_write_gen = direct_src->write_gen;
+      scene_save_.dest_base = info.dest_base;
+      scene_save_.dest_pitch = std::max<uint32_t>(info.dest_pitch_aligned_div_32 * 32, 32u);
+      scene_save_.dest_start = info.dest_extent_start;
+      scene_save_.dest_len = info.dest_extent_length;
+      scene_save_.width = w;
+      scene_save_.height = h;
+      scene_save_.scale = source_scale;
+      scene_save_.dest_format = info.dest_format;
+      scene_save_.endian = endian;
+      scene_save_.page_version = watch_->Version(info.dest_extent_start, info.dest_extent_length);
+      if (s3_restore_log_count_ < 12) {
+        ++s3_restore_log_count_;
+        REXLOG_INFO("gow2_renderer: S3.3 save: {} -> dest {:08X} pitch {} fmt {} {}x{} scale {}",
+                    KeyText(direct_src), info.dest_base, scene_save_.dest_pitch, info.dest_format, w, h, source_scale);
+      }
+    }
     if (hl_format_ && hl_taken_ && hl_snap_ && display_ours_ && dest_bytes == 4 && words == 1 && !ms_src &&
         !narrow_or_wide) {
       ++hl_st_.res_cands;
@@ -15799,14 +16569,19 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                   "format / from depth) unknown source {} | colour -> depth tiles {} | colour resolve-clears {} | 16-bit "
                   "fixed draws blending multiplicatively (1/32 scale wrong there) {} | colour resolves done {}, "
                   "compared {} matched {} (all time) | resolve-only view targets created {} | as draws (0119) {} | exact "
-                  "repeats (#257) {} skipped {} | dead copies {} skipped {} wrong {}",
+                  "repeats (#257) {} skipped {} | dead copies {} skipped {} wrong {} | direct raw resolves {} | colour fill skips {} | scene restore shortcuts {} | deferred saves {}/{} (flushed {}) | direct scaled {} | guest lean skips {} | front direct {} | clear xfers {} | depth clears {} | fast xfer same {}",
                   frame_ - uint64_t(log_every_) + 1, frame_, stats_.colour_drawn,
                   not_modelled.empty() ? std::string("none") : not_modelled, stats_.mrt_duplicates,
                   stats_.colour_transferred_tiles, stats_.colour_word_transferred_tiles, stats_.colour_unknown_tiles,
                   stats_.colour_to_depth_tiles, stats_.colour_clears_resolve, stats_.fixed16_multiplicative_blends,
                   stats_.colour_resolves_compared, colour_compared_, colour_matched_, stats_.resolve_view_targets,
                   stats_.resolve_draws, stats_.repeat_resolves, stats_.repeat_resolves_skipped, stats_.dead_resolves,
-                  stats_.dead_resolves_skipped, stats_.dead_resolves_wrong);
+                  stats_.dead_resolves_skipped, stats_.dead_resolves_wrong,
+                  stats_.direct_raw_resolves, stats_.colour_fill_transfers_skipped, stats_.scene_restore_shortcuts,
+                  stats_.deferred_scene_saves, stats_.deferred_scene_saves_cancelled, stats_.deferred_scene_saves_flushed,
+                  stats_.scaled_direct_resolves, stats_.scaled_guest_lean_skips,
+                  stats_.front_direct_presents, stats_.colour_clear_fast_transfers, stats_.depth_clear_fast,
+                  stats_.word_transfer_fast_same);
     }
     if (queries_mode_ != QueriesMode::kOff) {  // upl-s4c
       const OcclusionStats& o = occ_stats_;
@@ -15879,6 +16654,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint64_t pipeline_list_errors_logged_ = 0;  // PR #43: the appender's error count at the last warning
   std::unordered_set<uint64_t> recorded_;         // patch 0058: PipelineRecordKey of every record in the list
   gpu::PipelineHandle depth_resolve_ = 0, colour_resolve_ = 0, trace_colour_ = 0;
+  gpu::PipelineHandle depth_resolve_through_ = 0, colour_resolve_through_ = 0;
+  gpu::PipelineHandle depth_resolve_direct_ = 0, colour_resolve_direct_ = 0;
   gpu::PipelineHandle colour_resolve_ms_ = 0;  // Gears 3: MSAA colour sources (Texture2DMS)
   gpu::PipelineHandle depth_resolve_ms_ = 0;   // MSAA depth sources (Texture2DMS)
   bool msaa_depth_resolve_logged_ = false;
@@ -16341,7 +17118,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   uint64_t rt_write_gen_ = 0;  // job 182
   uint32_t fill_logged_ = 0;   // job 184
   struct FillRect {
-    bool valid = false, depth = false, stencil = false;
+    bool valid = false, depth = false, stencil = false, const_z = false;
+    float guest_z = 0.0f;
     gpu::Rect rect{};
   } fill_;                       // job 185: this draw's exact fill rectangle (host pixels) and what it overwrites
   uint32_t fill_rects_logged_ = 0;
@@ -16357,6 +17135,142 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   } fill_geom_;  // job 188: the fill shader's conservative bounds (host pixels, scissor-clipped)
   bool fill_ownership_ = false;
   bool fill_rect_lists_ = true;  // Gears 3 job 032
+  struct SceneSaveSnapshot {
+    bool valid = false;
+    rr::RenderTargetKey src_key{};
+    uint32_t src_id = 0;
+    uint64_t src_write_gen = 0;
+    uint32_t dest_base = 0, dest_pitch = 0, dest_start = 0, dest_len = 0;
+    uint32_t width = 0, height = 0, scale = 1, dest_format = 0, endian = 0;
+    uint64_t page_version = 0;
+  } scene_save_;
+  uint32_t s3_log_count_ = 0;
+  uint32_t s3_restore_log_count_ = 0;
+  struct PendingSceneSave {
+    bool valid = false;
+    ::xenos::resolve::Info info{};
+    ::xenos::resolve::Regs rg{};
+    rr::RenderTargetKey src_key{};
+    uint32_t src_id = 0;
+    uint64_t src_write_gen = 0;
+    uint32_t copy = 0, first_draw = 0, last_draw = 0, drawn = 0, dinfo = 0;
+    uint32_t dest_base = 0, dest_start = 0, dest_len = 0;
+    uint64_t page_version = 0;
+  } pending_scene_save_;
+  bool flushing_scene_save_ = false;
+  std::unordered_map<uint32_t, uint32_t> scaled_resolve_seen_;
+  uint32_t s4_log_count_ = 0;
+  struct PendingFrontPresent {
+    bool valid = false;
+    rr::RenderTargetKey src_key{};
+    uint32_t dest_base = 0;
+    ::xenos::resolve::Info info{};
+    uint32_t words = 1, w = 0, h = 0, scale = 1;
+    gpu::PipelineHandle resolve_pipe = 0;
+    gpu::ComputeBindings b_main{};
+  } pending_front_present_;
+  uint32_t s5_front_log_count_ = 0, s5_clear_log_count_ = 0, s5_depth_log_count_ = 0;
+  std::unordered_set<uint32_t> s5_through_logged_;
+  bool QuadFillRect(const uint32_t* r, uint64_t vs_hash, uint32_t prim, uint32_t index_count,
+                    const ObservedIndexBuffer* ib, const rr::PipelineState& ps, gpu::Rect& out_rect,
+                    bool* out_identity_uv = nullptr) {
+    if (out_identity_uv) *out_identity_uv = false;
+    uint32_t stride = 0;
+    bool has_w = false;
+    if (vs_hash == 0xB4ED697CB92C1759ull) {
+      stride = 16u;
+    } else if (vs_hash == 0xE3069249D7521BCBull) {
+      stride = 32u;
+      has_w = true;
+    } else {
+      return false;
+    }
+    if ((prim != 0x04u && prim != 0x05u && prim != 0x06u && prim != 0x0Du) ||
+        (index_count != 4u && index_count != 6u)) {
+      return false;
+    }
+    const uint32_t dw0 = r[kRegFetchConst + 190], dw1 = r[kRegFetchConst + 191];
+    if ((dw0 & 3u) != 3u) return false;
+    const uint32_t vaddr = dw0 & 0x1FFFFFFCu;
+    const uint32_t vsize = ((dw1 >> 2) & 0xFFFFFFu) * 4u;
+    if (!vsize || uint64_t(vaddr) + vsize > (512ull << 20)) return false;
+    uint32_t idx[6] = {0, 1, 2, 3, 4, 5};
+    if (ib) {
+      const bool is32 = ib->format == gx::IndexFormat::kInt32;
+      const uint64_t ibytes = uint64_t(index_count) * (is32 ? 4u : 2u);
+      const uint32_t iaddr = ib->guest_base & 0x1FFFFFFCu;
+      if (uint64_t(iaddr) + ibytes + 4u > (512ull << 20)) return false;
+      const uint8_t* isrc = memory_->TranslatePhysical<const uint8_t*>(iaddr);
+      ConvertIndices(isrc, is32, uint32_t(ib->endianness), index_count, false, ~0u, idx);
+    }
+    const uint8_t* vb = memory_->TranslatePhysical<const uint8_t*>(vaddr);
+    const uint32_t indx_off = r[kRegVgtIndxOffset];
+    const uint32_t min_v = r[kRegVgtMinVtxIndx] & 0xFFFFFFu;
+    uint32_t max_v = r[kRegVgtMaxVtxIndx] & 0xFFFFFFu;
+    if (!max_v) max_v = 0xFFFFFFu;
+    const auto& vp = ps.viewport;
+    if (vp.width <= 0.0f || vp.height <= 0.0f) return false;
+    auto rf = [](const uint8_t* p) {
+      uint32_t w;
+      std::memcpy(&w, p, 4);
+      return std::bit_cast<float>(std::byteswap(w));
+    };
+    float sx[6]{}, sy[6]{}, su[6]{}, sv[6]{};
+    float min_x = 1e30f, min_y = 1e30f, max_x = -1e30f, max_y = -1e30f;
+    for (uint32_t k = 0; k < index_count; ++k) {
+      const uint32_t vi = std::min(std::max((idx[k] + indx_off) & 0xFFFFFFu, min_v), max_v);
+      if (uint64_t(vi) * stride + stride > vsize) return false;
+      const uint8_t* vp_mem = vb + size_t(vi) * stride;
+      const float x = rf(vp_mem + 0), y = rf(vp_mem + 4);
+      const float w = has_w ? rf(vp_mem + 12) : 1.0f;
+      const float u = has_w ? rf(vp_mem + 16) : rf(vp_mem + 8);
+      const float v = has_w ? rf(vp_mem + 20) : rf(vp_mem + 12);
+      const float inv_w = vp.w_not_reciprocal ? w : (w != 0.0f ? 1.0f / w : 0.0f);
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(u) || !std::isfinite(v) ||
+          inv_w == 0.0f || !std::isfinite(inv_w)) {
+        return false;
+      }
+      const float cx = (vp.xy_divided_by_w ? x * inv_w : x) * vp.ndc_scale[0] + vp.ndc_offset[0] * inv_w;
+      const float cy = (vp.xy_divided_by_w ? y * inv_w : y) * vp.ndc_scale[1] + vp.ndc_offset[1] * inv_w;
+      const float nx = cx / inv_w, ny = cy / inv_w;
+      sx[k] = (nx * 0.5f + 0.5f) * vp.width + vp.x;
+      sy[k] = (ny * 0.5f + 0.5f) * vp.height + vp.y;
+      su[k] = u;
+      sv[k] = v;
+      if (!std::isfinite(sx[k]) || !std::isfinite(sy[k])) return false;
+      min_x = std::min(min_x, sx[k]);
+      max_x = std::max(max_x, sx[k]);
+      min_y = std::min(min_y, sy[k]);
+      max_y = std::max(max_y, sy[k]);
+    }
+    const float qw = max_x - min_x, qh = max_y - min_y;
+    if (qw <= 0.1f || qh <= 0.1f) return false;
+    uint32_t corner_mask = 0;
+    bool id_uv = std::fabs(min_x) < 0.05f && std::fabs(min_y) < 0.05f;
+    for (uint32_t k = 0; k < index_count; ++k) {
+      const bool x_lo = std::fabs(sx[k] - min_x) < 0.05f, x_hi = std::fabs(sx[k] - max_x) < 0.05f;
+      const bool y_lo = std::fabs(sy[k] - min_y) < 0.05f, y_hi = std::fabs(sy[k] - max_y) < 0.05f;
+      if ((!x_lo && !x_hi) || (!y_lo && !y_hi)) return false;
+      corner_mask |= 1u << ((x_hi ? 1u : 0u) | (y_hi ? 2u : 0u));
+      if (out_identity_uv && id_uv) {
+        const float eu = (sx[k] - min_x) / qw, ev = (sy[k] - min_y) / qh;
+        if (std::fabs(su[k] - eu) >= 0.002f || std::fabs(sv[k] - ev) >= 0.002f) id_uv = false;
+      }
+    }
+    if (corner_mask != 0xFu) return false;
+    if (out_identity_uv) *out_identity_uv = id_uv;
+    const int32_t rx0 = int32_t(std::ceil(min_x - 0.02f));
+    const int32_t ry0 = int32_t(std::ceil(min_y - 0.02f));
+    const int32_t rx1 = int32_t(std::floor(max_x + 0.02f));
+    const int32_t ry1 = int32_t(std::floor(max_y + 0.02f));
+    out_rect = {
+        std::max(rx0, int32_t(ps.scissor.x)),
+        std::max(ry0, int32_t(ps.scissor.y)),
+        std::min(rx1, int32_t(ps.scissor.x + ps.scissor.width)),
+        std::min(ry1, int32_t(ps.scissor.y + ps.scissor.height)),
+    };
+    return out_rect.x1 > out_rect.x0 && out_rect.y1 > out_rect.y0;
+  }
   void Wrote(rr::RenderTarget& t) { t.write_gen = ++rt_write_gen_; }
   struct ReadOnlyMemo {
     uint64_t t_gen = 0, s_gen = 0;

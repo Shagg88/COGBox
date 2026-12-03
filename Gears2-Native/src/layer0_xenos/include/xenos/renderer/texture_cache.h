@@ -15,6 +15,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -90,7 +91,7 @@ struct TextureCacheStats {
   // kept the mirror instead because a memexport read-back over them failed (r80 L6).
   uint64_t bc_guest_loads = 0, bc_guest_pages = 0, bc_guest_failed_loads = 0;
   // Stage 7: textures loaded at the resolution scale from our scaled resolves (live entries, loads, bound slots).
-  uint64_t scaled_textures = 0, scaled_loads = 0, scaled_bound = 0, scaled_bytes = 0;
+  uint64_t scaled_textures = 0, scaled_loads = 0, scaled_bound = 0, scaled_bytes = 0, scaled_through_writes = 0;
   std::map<std::string, uint64_t> stand_in_reasons;  // why a slot got the white stand-in
   // Job 047 resolve-through: resolves that wrote a cached texture directly (its reload skipped); resolves that matched
   // a texture whose content was already out of date (normal reload); writes whose version moved meanwhile.
@@ -229,12 +230,37 @@ class TextureCache {
   struct ResolveThrough {
     gpu::TextureHandle texture = 0;
     uint32_t code = 0, endian = 0, width = 0, height = 0;
+    uint32_t offset_x = 0, offset_y = 0, base = 0;
     void* entry = nullptr;
     uint64_t version_before = 0;
     bool covers = false;
+    bool direct_ok = false;
   };
   bool FindResolveThrough(uint32_t base, uint32_t pitch, uint32_t bpb_log2, uint32_t dx, uint32_t dy, uint32_t w,
                           uint32_t h, ResolveThrough& out);
+  // Stage 7: invalidate scaled cache entries pointing to a retired chunk texture handle.
+  void InvalidateScaledChunk(gpu::TextureHandle words);
+  void RetargetScaledChunk(gpu::TextureHandle old_words, gpu::TextureHandle new_words);
+  void NoteScaledChunkWritten(uint32_t extent_start, uint32_t extent_length, uint32_t bpb_log2);
+  void NoteMirror1xWritten(uint32_t extent_start, uint32_t extent_length, uint32_t bpb_log2);
+  struct ScaledResolveThrough {
+    gpu::TextureHandle texture = 0;
+    gpu::TextureHandle chunk_texture = 0;
+    uint32_t code = 0, endian = 0, width = 0, height = 0;
+    uint32_t offset_x = 0, offset_y = 0, base = 0;
+    void* entry = nullptr;
+    uint64_t version_before = 0;
+    uint32_t overlap_count = 0;
+    bool covers = false;
+    bool sole_entry = false;
+    bool direct_ok = false;
+    bool guest_lean_ok = false;
+  };
+  bool FindScaledResolveThrough(uint32_t base, uint32_t pitch, uint32_t bpb_log2, uint32_t dx, uint32_t dy,
+                                uint32_t w, uint32_t h, gpu::TextureHandle chunk_texture, ScaledResolveThrough& out,
+                                bool smart_direct = false);
+  void ScaledResolveThroughWritten(const ScaledResolveThrough& t, uint32_t extent_start, uint32_t extent_length,
+                                   bool direct_only = false);
   // After the resolve's dispatch and its GuestWatch::MarkGpuWritten(extent_start, extent_length).
   void ResolveThroughWritten(const ResolveThrough& t, uint32_t extent_start, uint32_t extent_length);
   // Job 047 check: a new texture holding what the GPU untile loads from the same memory now (in queue order), to
@@ -487,6 +513,45 @@ class TextureCache {
   bool Probed(const uint32_t* tf, uint64_t frame) const;
   uint64_t GuestHash(const Entry& e) const;
   void Probe(const Entry& e, const uint32_t* tf, uint64_t frame, const char* what);
+  static constexpr size_t kPageWords = (512u << 20) >> (GuestWatch::kPageShift + 6);
+  std::array<uint64_t, kPageWords> direct_only_pages_[2]{};
+  std::array<uint64_t, kPageWords> chunk_needed_pages_[2]{};
+  std::array<uint64_t, kPageWords> guest_mirror_pages_[2]{};
+  std::array<uint64_t, kPageWords> direct_1x_pages_[2]{};
+  std::array<uint64_t, kPageWords> mirror_1x_needed_pages_[2]{};
+  uint32_t s5_poison_logs_ = 0;
+  uint32_t s6_poison_logs_ = 0;
+  static void MarkPageBit(std::array<uint64_t, kPageWords>& bits, uint32_t page) {
+    if ((page >> 6) < kPageWords) bits[page >> 6] |= 1ull << (page & 63);
+  }
+  static void MarkPageRange(std::array<uint64_t, kPageWords>& bits, uint32_t start, uint32_t len) {
+    start &= 0x1FFFFFFFu;
+    if (!len) return;
+    const uint32_t p0 = start >> GuestWatch::kPageShift;
+    const uint32_t p1 = std::min<uint32_t>((start + len - 1) >> GuestWatch::kPageShift, uint32_t(kPageWords * 64 - 1));
+    for (uint32_t p = p0; p <= p1; ++p) bits[p >> 6] |= 1ull << (p & 63);
+  }
+  static void ClearPageRange(std::array<uint64_t, kPageWords>& bits, uint32_t start, uint32_t len) {
+    start &= 0x1FFFFFFFu;
+    if (!len) return;
+    const uint32_t p0 = start >> GuestWatch::kPageShift;
+    const uint32_t p1 = std::min<uint32_t>((start + len - 1) >> GuestWatch::kPageShift, uint32_t(kPageWords * 64 - 1));
+    for (uint32_t p = p0; p <= p1; ++p) bits[p >> 6] &= ~(1ull << (p & 63));
+  }
+  static bool AnyPageBit(const std::array<uint64_t, kPageWords>& bits, uint32_t start, uint32_t len) {
+    start &= 0x1FFFFFFFu;
+    if (!len) return false;
+    const uint32_t p0 = start >> GuestWatch::kPageShift;
+    const uint32_t p1 = std::min<uint32_t>((start + len - 1) >> GuestWatch::kPageShift, uint32_t(kPageWords * 64 - 1));
+    const uint32_t w0 = p0 >> 6, w1 = p1 >> 6;
+    for (uint32_t w = w0; w <= w1; ++w) {
+      uint64_t mask = ~0ull;
+      if (w == w0) mask &= ~0ull << (p0 & 63);
+      if (w == w1 && (p1 & 63) < 63) mask &= (1ull << ((p1 & 63) + 1)) - 1;
+      if (bits[w] & mask) return true;
+    }
+    return false;
+  }
 };
 
 }  // namespace xenos::renderer

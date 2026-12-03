@@ -1321,6 +1321,9 @@ REXCVAR_DEFINE_INT32(gow2_renderer_scaled_window_align_mb, 16, "Gears2",
                      "resolve first needs one); 16 = windows only at 16 MB steps, so an address sits in at most 2 windows "
                      "and each scaled resolve is written at most twice (ch18 at 4K: 4 windows, resolves 9.4 ms); 32 = a 32 MB "
                      "step first (no overlap), then 16, 8, ... for an extent crossing a 32 MB boundary");
+REXCVAR_DEFINE_BOOL(gow2_renderer_scaled_window_retire, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Grow a new scaled-memory window over overlapping predecessors whose live extent fits inside 32 MB, "
+                    "copy their words and retire them so each resolve writes one chunk instead of two");
 REXCVAR_DEFINE_INT32(gow2_renderer_fused_scaled_kinds, 3, "Gears2",
                      "Job 239 diagnostic: which resolves the fused scaled resolve takes - 1 colour, 2 depth, 3 both "
                      "(ch05 at 4K differed slightly everywhere with both, job 238)");
@@ -1331,6 +1334,35 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_fused_scaled_resolve, false, "Gears2",
                     "Job 238: the resolve shaders' scaled pass writes straight into the scaled-memory windows (one pass "
                     "per window), skipping the scaled destination texture and the copy from it. Front-buffer copies keep "
                     "the old path (the presenter reads the scaled destination)");
+REXCVAR_DEFINE_BOOL(gow2_renderer_scaled_resolve_through, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Fused scaled resolve writes the matching cached scaled texture directly on u1 so LookupScaled skips kScaledLoadCs");
+REXCVAR_DEFINE_BOOL(gow2_renderer_direct_raw_resolve, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 3 S3.1: resolve a single-owner 32bpp colour RT directly on raw no-swap colour resolves instead of running WordTransfer into a resolve-view target first");
+REXCVAR_DEFINE_BOOL(gow2_renderer_colour_fill_transfer_skip, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 3 S3.2: skip EDRAM transfers in PrepareColourTarget for tiles completely covered by an unconditional full-write colour quad");
+REXCVAR_DEFINE_BOOL(gow2_renderer_scene_restore_shortcut, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 3 S3.3: reclaim EDRAM tile ownership directly for an untouched 7e3 scene target when PS 6E57A6E305D5D69B performs a verified identity restore");
+REXCVAR_DEFINE_BOOL(gow2_renderer_deferred_scene_save, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 4 (S4.1): defer 7e3 raw scene-save resolves until read or overwritten; cancel when S3.3 scene restore skips PS 6E57");
+REXCVAR_DEFINE_BOOL(gow2_renderer_scaled_through_direct, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 4 (S4.2): write sole-consumer scaled resolves directly to the destination texture (u0) without writing the scaled-memory window");
+REXCVAR_DEFINE_BOOL(gow2_renderer_scaled_guest_lean, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 4 (S4.3): skip 1x resolve and guest-mirror write for sole-consumer GPU-only scaled resolves");
+REXCVAR_DEFINE_BOOL(gow2_renderer_scaled_direct_smart, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 5 (S5.1): allow scaled-through direct and guest-lean when overlapping scaled texture "
+                    "entries are stale or different bit-width views, relying on chunk-needed tracking for fallback");
+REXCVAR_DEFINE_BOOL(gow2_renderer_front_direct_present, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 5 (S5.2): read RGBA8_UNORM front-buffer render targets directly in the gamma pass when "
+                    "our presenter is active, deferring the scaled resolve copy unless overwritten before swap");
+REXCVAR_DEFINE_BOOL(gow2_renderer_clear_word_transfer_fast, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 5 (S5.3): propagate known depth/stencil clear values across EDRAM ownership so colour-word "
+                    "transfers from known-cleared depth/colour runs can use native ClearColor");
+REXCVAR_DEFINE_BOOL(gow2_renderer_depth_clear_fast, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 5 (S5.4): replace fullscreen/rect constant-Z depth/stencil clear draws (VS 1E6883FC) on "
+                    "1x targets with native ClearDepthStencil calls");
+REXCVAR_DEFINE_BOOL(gow2_renderer_word_transfer_fast_same_layout, false,  /* 0.7.2: #551, opt-in (Experimental) */ "Gears2",
+                    "Session 6 (S6.3): fast 1:1 Load() path in EDRAM WordTransfer when colour source and destination "
+                    "share base, pitch, scale, and bpp (32->32 or 64->64)");
 REXCVAR_DEFINE_INT32(gow2_renderer_fused_scaled_check, 0, "Gears2",
                      "fuse049 diagnostic (with --gow2_renderer_fused_scaled_resolve): every Nth frame, each fused scaled "
                      "resolve also runs the old path into a scaled destination and the GPU compares its words with the "

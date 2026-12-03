@@ -57,37 +57,82 @@ void main(triangle XeVsOut v[3], inout TriangleStream<XeVsOut> stream) {
 constexpr const char* kHlslScaledChunk = R"(
 #define XE_CHUNK_WIDTH 16384u
 #define XE_CHUNK_BYTES 0x2000000u
-int XeChunkTiledCombine(int oib, uint bank, uint pipe, uint ylsb) {
-  return int((ylsb << 4u) | (pipe << 6u) | (bank << 11u)) | (oib & 0xF) | (((oib >> 4) & 1) << 5) |
-         (((oib >> 5) & 7) << 8) | ((oib >> 8) << 12);
-}
-int XeChunkTiledOffset2D(int x, int y, uint pitch, uint bpb_log2) {
-  pitch = (pitch + 31u) & ~31u;
-  int outer = ((y >> 5) * int(pitch >> 5) + (x >> 5)) << 6;
-  int inner = (((y >> 1) & 7) << 3) | (x & 7);
-  int oib = (outer | inner) << int(bpb_log2);
-  uint bank = uint(y >> 4) & 1u;
-  uint pipe = (uint(x >> 3) & 3u) ^ ((uint(y >> 3) & 1u) << 1u);
-  return XeChunkTiledCombine(oib, bank, pipe, uint(y) & 1u);
-}
 uint XeChunkSwapWord(uint v, uint e) {
   if (e == 1u || e == 2u) v = ((v & 0x00FF00FFu) << 8u) | ((v & 0xFF00FF00u) >> 8u);
   if (e == 2u || e == 3u) v = (v << 16u) | (v >> 16u);
   return v;
 }
-// Flat word index in the window of word 0 of scaled host pixel id (rs = scale, origin = destination origin in guest
-// texels), or 0xFFFFFFFF when that texel's address is outside the window.
-uint XeChunkIndex(uint2 id, uint rs, uint2 origin, uint dest_base, uint window_base, uint pitch, uint bpl) {
-  int gx = int(origin.x + id.x / rs), gy = int(origin.y + id.y / rs);
-  uint sub = (id.y % rs) * rs + (id.x % rs);
-  int off = XeChunkTiledOffset2D(gx, gy, pitch, bpl);
-  if (off < 0) return 0xFFFFFFFFu;
-  uint a = dest_base + uint(off);
-  if (a < window_base || a - window_base >= XE_CHUNK_BYTES) return 0xFFFFFFFFu;
-  uint words = bpl == 3u ? 2u : 1u;
-  return ((a - window_base) * rs * rs + sub * 4u * words) >> 2u;
+uint2 XeChunkDiv(uint2 v, uint rs) { return uint2((float2(v) + 0.5) / float(rs)); }
+uint2 XeChunkBlock(uint page, uint2 p, uint rs) {
+  uint b = 32u * rs;
+  uint cols = rs == 3u ? 170u : rs == 2u ? 256u : rs == 4u ? 128u : (XE_CHUNK_WIDTH / b);
+  uint normal = cols * 16u * rs;
+  uint q = uint((float(page) + 0.5) / float(cols));
+  if (page < normal) return uint2((page - q * cols) * b, q * b) + p;
+  uint r = (page - normal) * b * b + p.y * b + p.x;
+  uint w = max(XE_CHUNK_WIDTH - cols * b, 1u);
+  return uint2(cols * b + r % w, r / w);
 }
-uint2 XeChunkCoord(uint i) { return uint2(i % XE_CHUNK_WIDTH, i / XE_CHUNK_WIDTH); }
+uint2 XeChunkCoordTiled(uint2 g, uint2 sb, uint rs, uint base, uint window, uint pitch, uint bpl) {
+  pitch = (pitch + 31u) & ~31u;
+  uint tile = (g.y >> 5u) * (pitch >> 5u) + (g.x >> 5u);
+  uint abs_page = (base >> 12u) + (bpl == 3u ? (tile * 2u + ((g.y >> 3u) & 1u)) : tile);
+  uint win_page = window >> 12u;
+  if (abs_page < win_page || abs_page - win_page >= 8192u) return uint2(0xFFFFFFFFu, 0u);
+  uint page = abs_page - win_page;
+  uint2 p;
+  if (bpl == 3u) {
+    p = uint2(((g.x & 15u) * rs + sb.x) * 2u,
+              ((g.y & 7u) | ((g.y >> 1u) & 8u) | (g.x & 16u)) * rs + sb.y);
+  } else {
+    p = (g & 31u) * rs + sb;
+  }
+  return XeChunkBlock(page, p, rs);
+}
+uint2 XeChunkCoordLinear(uint addr, uint2 sb, uint rs, uint window, uint bpl) {
+  if (addr < window || addr - window >= XE_CHUNK_BYTES) return uint2(0xFFFFFFFFu, 0u);
+  uint rel = addr - window;
+  uint page = rel >> 12u;
+  uint2 p;
+  if (bpl == 3u) {
+    uint x4 = ((rel >> 7u) ^ (rel >> 12u)) & 1u;
+    uint x = ((rel >> 3u) & 1u) | ((rel >> 4u) & 2u) | ((rel >> 6u) & 4u) | ((rel >> 3u) & 8u);
+    uint y = ((rel >> 4u) & 1u) | ((rel >> 8u) & 6u) | ((rel >> 8u) & 8u);
+    p = uint2((x * rs + sb.x) * 2u, (y | (x4 << 4u)) * rs + sb.y);
+  } else {
+    uint x = ((rel >> 2u) & 3u) | ((rel >> 3u) & 4u) | ((rel >> 3u) & 8u) |
+             ((((rel >> 7u) ^ (rel >> 10u)) & 1u) << 4u);
+    uint y = ((rel >> 4u) & 1u) | ((rel >> 7u) & 0x1Eu);
+    p = uint2(x, y) * rs + sb;
+  }
+  return XeChunkBlock(page, p, rs);
+}
+float XeScaledUn(uint v, uint bits) { return float(v & ((1u << bits) - 1u)) / float((1u << bits) - 1u); }
+float4 XeScaledDecode(uint4 w, uint code) {
+  float4 o = float4(0.0, 0.0, 0.0, 1.0);
+  switch (code) {
+    case 1u: o.x = XeScaledUn(w.x, 8u); break;
+    case 2u: o.xy = float2(XeScaledUn(w.x, 8u), XeScaledUn(w.x >> 8u, 8u)); break;
+    case 3u: o = float4(XeScaledUn(w.x, 8u), XeScaledUn(w.x >> 8u, 8u), XeScaledUn(w.x >> 16u, 8u), XeScaledUn(w.x >> 24u, 8u)); break;
+    case 4u: o.x = XeScaledUn(w.x, 16u); break;
+    case 5u: o.xy = float2(XeScaledUn(w.x, 16u), XeScaledUn(w.x >> 16u, 16u)); break;
+    case 6u: o = float4(XeScaledUn(w.x, 16u), XeScaledUn(w.x >> 16u, 16u), XeScaledUn(w.y, 16u), XeScaledUn(w.y >> 16u, 16u)); break;
+    case 7u: o.x = f16tof32(w.x); break;
+    case 8u: o.xy = float2(f16tof32(w.x), f16tof32(w.x >> 16u)); break;
+    case 9u: o = float4(f16tof32(w.x), f16tof32(w.x >> 16u), f16tof32(w.y), f16tof32(w.y >> 16u)); break;
+    case 10u: o.x = asfloat(w.x); break;
+    case 11u: o.xy = asfloat(w.xy); break;
+    case 14u: o.x = float(w.x >> 8u) / 16777215.0; break;
+    case 15u: {
+      uint f24 = w.x >> 8u, m = f24 & 0xFFFFFu, e = f24 >> 20u;
+      o.x = e == 0u ? float(m) * asfloat(0x2E800000u) : asfloat(((e + 112u) << 23u) | (m << 3u));  // 2^-34
+      break;
+    }
+    case 13u: o = float4(XeScaledUn(w.x, 10u), XeScaledUn(w.x >> 10u, 10u), XeScaledUn(w.x >> 20u, 10u), XeScaledUn(w.x >> 30u, 2u)); break;
+    default: break;
+  }
+  return o;
+}
 )";
 
 // Depth resolve, region to region: our depth target (D32_FLOAT + S8, or D24_UNORM + S8 for D24S8: the depth SRV then
@@ -115,7 +160,14 @@ uint XeUnorm24(float d) {
 
 Texture2D<float> xe_depth : register(t0);
 Texture2D<uint2> xe_stencil : register(t1);
+#ifdef XE_SCALED_DIRECT
+RWTexture2D<float4> xe_through : register(u0);
+#else
 RWTexture2D<uint> xe_dest : register(u0);
+#ifdef XE_SCALED_THROUGH
+RWTexture2D<float4> xe_through : register(u1);
+#endif
+#endif
 cbuffer XeResolveConstants : register(b0) { uint4 c0; uint4 c1; uint4 c2; uint4 c3; };
 
 uint XeFloat32To20e4(uint f32u32, bool round_to_nearest_even) {
@@ -179,12 +231,39 @@ void main(uint3 id : SV_DispatchThreadID) {
     precise float scaled = saturate(d) * 16777215.0;
     d24 = XeUnorm24(d);
   }
+#ifdef XE_SCALED_DIRECT
+  if (full && (c3.z & 0x80000000u) != 0u) {
+    uint2 tp = c1.xy * rs + id.xy;
+    uint tw = ((c3.z >> 16u) & 0x1FFFu) * rs;
+    uint th = ((c3.y >> 16u) & 0x1FFFu) * rs;
+    if (tp.x < tw && tp.y < th) {
+      uint w0 = XeChunkSwapWord((d24 << 8u) | s, c3.w & 3u);
+      uint te = (c3.w >> 12u) & 3u;
+      uint code = (c3.w >> 8u) & 15u;
+      xe_through[tp] = XeScaledDecode(uint4(XeChunkSwapWord(w0, te), 0u, 0u, 0u), code);
+    }
+    return;
+  }
+#else
   if (full && (c3.z & 0x80000000u) != 0u) {  // job 238: fused - straight into the scaled-memory window
-    uint i = XeChunkIndex(id.xy, rs, c1.xy, c2.z, c2.w, c3.z & 0xFFFFu, (c3.w >> 4u) & 7u);
-    if (i != 0xFFFFFFFFu) xe_dest[XeChunkCoord(i)] = XeChunkSwapWord((d24 << 8u) | s, c3.w & 3u);
+    uint2 q = XeChunkDiv(id.xy, rs);
+    uint2 nc = XeChunkCoordTiled(c1.xy + q, id.xy - q * rs, rs, c2.z, c2.w, c3.z & 0xFFFFu, 2u);
+    uint w0 = XeChunkSwapWord((d24 << 8u) | s, c3.w & 3u);
+    if (nc.x != 0xFFFFFFFFu) xe_dest[nc] = w0;
+#ifdef XE_SCALED_THROUGH
+    uint2 tp = c1.xy * rs + id.xy;
+    uint tw = ((c3.z >> 16u) & 0x1FFFu) * rs;
+    uint th = ((c3.y >> 16u) & 0x1FFFu) * rs;
+    if (tp.x < tw && tp.y < th) {
+      uint te = (c3.w >> 12u) & 3u;
+      uint code = (c3.w >> 8u) & 15u;
+      xe_through[tp] = XeScaledDecode(uint4(XeChunkSwapWord(w0, te), 0u, 0u, 0u), code);
+    }
+#endif
     return;
   }
   xe_dest[(full ? c1.xy * rs : c1.xy) + id.xy] = (d24 << 8u) | s;
+#endif
 }
 )";
 
@@ -431,7 +510,14 @@ uint4 XeGuestWordsToBits(uint2 w, uint fmt) {
 //   c1.w RB_COPY_DEST_INFO with the endian bits cleared; c2.x 1 = raw copy, c2.y 1 = reference Canary (D23 runs)
 constexpr const char* kColourResolveCs = R"(
 Texture2D<float4> xe_src : register(t0);
+#ifdef XE_SCALED_DIRECT
+RWTexture2D<float4> xe_through : register(u0);
+#else
 RWTexture2D<uint> xe_dest : register(u0);
+#ifdef XE_SCALED_THROUGH
+RWTexture2D<float4> xe_through : register(u1);
+#endif
+#endif
 cbuffer XeResolveConstants : register(b0) { uint4 c0; uint4 c1; uint4 c2; uint4 c3; };
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -459,12 +545,46 @@ void main(uint3 id : SV_DispatchThreadID) {
       o = (o & ~0xFFFFu) | (o.yx & 0xFFFFu);
     }
   }
+#ifdef XE_SCALED_DIRECT
+  if (full && (c3.z & 0x80000000u) != 0u) {
+    uint bpl = (c3.w >> 4u) & 7u;
+    uint de = c3.w & 3u;
+    uint2 tp = c1.xy * rs + id.xy;
+    uint tw = ((c3.z >> 16u) & 0x1FFFu) * rs;
+    uint th = ((c3.y >> 16u) & 0x1FFFu) * rs;
+    if (tp.x < tw && tp.y < th) {
+      uint w0 = XeChunkSwapWord(o.x, de);
+      uint w1 = bpl == 3u ? XeChunkSwapWord(o.y, de) : 0u;
+      uint te = (c3.w >> 12u) & 3u;
+      uint code = (c3.w >> 8u) & 15u;
+      uint4 dw = uint4(XeChunkSwapWord(w0, te), bpl == 3u ? XeChunkSwapWord(w1, te) : 0u, 0u, 0u);
+      xe_through[tp] = XeScaledDecode(dw, code);
+    }
+    return;
+  }
+#else
   if (full && (c3.z & 0x80000000u) != 0u) {  // job 238: fused - straight into the scaled-memory window
     uint bpl = (c3.w >> 4u) & 7u;
-    uint i = XeChunkIndex(id.xy, rs, c1.xy, c2.z, c2.w, c3.z & 0xFFFFu, bpl);
-    if (i == 0xFFFFFFFFu) return;
-    xe_dest[XeChunkCoord(i)] = XeChunkSwapWord(o.x, c3.w & 3u);
-    if (bpl == 3u) xe_dest[XeChunkCoord(i + 1u)] = XeChunkSwapWord(o.y, c3.w & 3u);
+    uint2 q = XeChunkDiv(id.xy, rs);
+    uint2 nc = XeChunkCoordTiled(c1.xy + q, id.xy - q * rs, rs, c2.z, c2.w, c3.z & 0xFFFFu, bpl);
+    uint de = c3.w & 3u;
+    uint w0 = XeChunkSwapWord(o.x, de);
+    uint w1 = bpl == 3u ? XeChunkSwapWord(o.y, de) : 0u;
+    if (nc.x != 0xFFFFFFFFu) {
+      xe_dest[nc] = w0;
+      if (bpl == 3u) xe_dest[nc + uint2(1u, 0u)] = w1;
+    }
+#ifdef XE_SCALED_THROUGH
+    uint2 tp = c1.xy * rs + id.xy;
+    uint tw = ((c3.z >> 16u) & 0x1FFFu) * rs;
+    uint th = ((c3.y >> 16u) & 0x1FFFu) * rs;
+    if (tp.x < tw && tp.y < th) {
+      uint te = (c3.w >> 12u) & 3u;
+      uint code = (c3.w >> 8u) & 15u;
+      uint4 dw = uint4(XeChunkSwapWord(w0, te), bpl == 3u ? XeChunkSwapWord(w1, te) : 0u, 0u, 0u);
+      xe_through[tp] = XeScaledDecode(dw, code);
+    }
+#endif
     return;
   }
   uint2 p = (full ? c1.xy * rs : c1.xy) + id.xy;
@@ -486,6 +606,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   } else {
     xe_dest[p] = o.x;
   }
+#endif
 }
 )";
 
@@ -571,40 +692,47 @@ uint4 main(float4 pos : SV_Position) : SV_Target0 {
 #else
 float4 main(float4 pos : SV_Position) : SV_Target0 {
 #endif
-  uint rs = max(t3.x, 1u);  // t3.x: resolution scale (Stage 7; 0 = 1)
-  uint2 hp = uint2(pos.xy);
-  uint2 p = hp / rs, sub = hp % rs;
-  // t3.y: the SOURCE target's scale (per-target scale threshold; 0 = same as the destination): source host pixel =
-  // guest pixel x source scale + this sub-pixel mapped onto it (2x -> 1x takes the top-left sample, 1x -> 2x repeats).
-  uint rss = t3.y != 0u ? t3.y : rs;
-  uint2 ssub = (sub * rss) / rs;
-  uint tw = max(t1.x, 1u);
-  uint sx = p.x % tw, sy = p.y % 16u;
-  uint tile = (t0.x + (p.y / 16u) * t0.y + p.x / tw) % XE_EDRAM_TILES;
-  uint rel = (tile + XE_EDRAM_TILES - t0.z) % XE_EDRAM_TILES;
-  bool dst64 = tw == 40u;
-  bool src64 = t1.y == 0u && t2.y != 0u;
-  uint src_tw = src64 ? 40u : 80u;
-  // The destination pixel's dword column(s) in the tile row; each dword -> its source pixel (and half).
-  uint words[2] = {0u, 0u};
-  [unroll] for (uint k = 0u; k < 2u; ++k) {
-    if (k == 1u && !dst64) break;
-    uint col = dst64 ? sx * 2u + k : sx;  // 0..79
-    // Colour <-> depth: the source sample at this EDRAM position is in the other half of the tile (40 samples).
-    if (t1.y != 0u) col = col >= 40u ? col - 40u : col + 40u;
-    uint qx = src64 ? (col >> 1u) : col;
-    int3 q = int3(int(((rel % t0.w) * src_tw + qx) * rss + ssub.x), int(((rel / t0.w) * 16u + sy) * rss + ssub.y), 0);
-    uint2 sw;
-    if (t1.y != 0u) {
-      sw = uint2((XeD24FromHost(xe_src_depth.Load(q), t1.z) << 8u) | (xe_src_stencil.Load(q).y & 0xFFu), 0u);
-    } else if (t2.x != 0u) {
-      sw = XeBitsToGuestWords(xe_src_colour_bits.Load(q), t1.z);
-    } else {
-      sw = XeHostToGuestWords(xe_src_colour.Load(q), t1.z);
+  uint2 w;
+  if (t2.z != 0u) {
+    int3 q = int3(int2(pos.xy), 0);
+    w = t2.x != 0u ? XeBitsToGuestWords(xe_src_colour_bits.Load(q), t1.z)
+                   : XeHostToGuestWords(xe_src_colour.Load(q), t1.z);
+  } else {
+    uint rs = max(t3.x, 1u);  // t3.x: resolution scale (Stage 7; 0 = 1)
+    uint2 hp = uint2(pos.xy);
+    uint2 p = hp / rs, sub = hp % rs;
+    // t3.y: the SOURCE target's scale (per-target scale threshold; 0 = same as the destination): source host pixel =
+    // guest pixel x source scale + this sub-pixel mapped onto it (2x -> 1x takes the top-left sample, 1x -> 2x repeats).
+    uint rss = t3.y != 0u ? t3.y : rs;
+    uint2 ssub = (sub * rss) / rs;
+    uint tw = max(t1.x, 1u);
+    uint sx = p.x % tw, sy = p.y % 16u;
+    uint tile = (t0.x + (p.y / 16u) * t0.y + p.x / tw) % XE_EDRAM_TILES;
+    uint rel = (tile + XE_EDRAM_TILES - t0.z) % XE_EDRAM_TILES;
+    bool dst64 = tw == 40u;
+    bool src64 = t1.y == 0u && t2.y != 0u;
+    uint src_tw = src64 ? 40u : 80u;
+    // The destination pixel's dword column(s) in the tile row; each dword -> its source pixel (and half).
+    uint words[2] = {0u, 0u};
+    [unroll] for (uint k = 0u; k < 2u; ++k) {
+      if (k == 1u && !dst64) break;
+      uint col = dst64 ? sx * 2u + k : sx;  // 0..79
+      // Colour <-> depth: the source sample at this EDRAM position is in the other half of the tile (40 samples).
+      if (t1.y != 0u) col = col >= 40u ? col - 40u : col + 40u;
+      uint qx = src64 ? (col >> 1u) : col;
+      int3 q = int3(int(((rel % t0.w) * src_tw + qx) * rss + ssub.x), int(((rel / t0.w) * 16u + sy) * rss + ssub.y), 0);
+      uint2 sw;
+      if (t1.y != 0u) {
+        sw = uint2((XeD24FromHost(xe_src_depth.Load(q), t1.z) << 8u) | (xe_src_stencil.Load(q).y & 0xFFu), 0u);
+      } else if (t2.x != 0u) {
+        sw = XeBitsToGuestWords(xe_src_colour_bits.Load(q), t1.z);
+      } else {
+        sw = XeHostToGuestWords(xe_src_colour.Load(q), t1.z);
+      }
+      words[k] = (src64 && (col & 1u) != 0u) ? sw.y : sw.x;
     }
-    words[k] = (src64 && (col & 1u) != 0u) ? sw.y : sw.x;
+    w = uint2(words[0], words[1]);
   }
-  uint2 w = uint2(words[0], words[1]);
 #ifdef XE_BITS_OUT
   return XeGuestWordsToBits(w, t1.w);
 #else
@@ -803,7 +931,11 @@ void main(uint3 id : SV_DispatchThreadID) {
 //   c0.xy size, c0.z destination endian (RB_COPY_DEST_INFO), c0.w fetch endian; c1.x fetch swizzle (12 bits),
 //   c1.y 1 = PWL (2_10_10_10 front buffer), 0 = 256-entry table (8_8_8_8)
 constexpr const char* kPresentGammaCs = R"(
+#ifdef XE_SRC_UNORM
+Texture2D<float4> xe_src : register(t0);
+#else
 Texture2D<uint> xe_src : register(t0);
+#endif
 Texture2D<uint> xe_ramp : register(t1);
 RWTexture2D<uint> xe_out : register(u0);
 cbuffer XePresentConstants : register(b0) { uint4 c0; uint4 c1; uint4 c2; uint4 c3; };
@@ -827,7 +959,15 @@ uint XePwl(uint input_value, uint entry) {
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (id.x >= c0.x || id.y >= c0.y) return;
+#ifdef XE_SRC_UNORM
+  float4 sf = saturate(xe_src.Load(int3(int(id.x), int(id.y), 0)));
+  uint4 sc = uint4(sf * 255.0f + 0.5f);
+  uint raw = (c1.z != 0u) ? (sc.b | (sc.g << 8u) | (sc.r << 16u) | (sc.a << 24u))
+                          : (sc.r | (sc.g << 8u) | (sc.b << 16u) | (sc.a << 24u));
+  uint v = XeSwapWord(XeSwapWord(raw, c0.z), c0.w);
+#else
   uint v = XeSwapWord(XeSwapWord(xe_src.Load(int3(int(id.x), int(id.y), 0)), c0.z), c0.w);
+#endif
   uint pwl = c1.y;
   uint r = XeComponent(v, c1.x & 7u, pwl), g = XeComponent(v, (c1.x >> 3u) & 7u, pwl),
        b = XeComponent(v, (c1.x >> 6u) & 7u, pwl);
@@ -1420,41 +1560,18 @@ constexpr const char* kScaledWordsToMemCs = R"(
 Texture2D<uint> xe_words : register(t0);
 RWTexture2D<uint> xe_chunk : register(u0);
 cbuffer XeScaledConstants : register(b0) { uint4 c0; uint4 c1; uint4 c2; uint4 c3; };
-int XeTiledCombine(int oib, uint bank, uint pipe, uint ylsb) {
-  return int((ylsb << 4u) | (pipe << 6u) | (bank << 11u)) | (oib & 0xF) | (((oib >> 4) & 1) << 5) |
-         (((oib >> 5) & 7) << 8) | ((oib >> 8) << 12);
-}
-int XeTiledOffset2D(int x, int y, uint pitch, uint bpb_log2) {
-  pitch = (pitch + 31u) & ~31u;
-  int outer = ((y >> 5) * int(pitch >> 5) + (x >> 5)) << 6;
-  int inner = (((y >> 1) & 7) << 3) | (x & 7);
-  int oib = (outer | inner) << int(bpb_log2);
-  uint bank = uint(y >> 4) & 1u;
-  uint pipe = (uint(x >> 3) & 3u) ^ ((uint(y >> 3) & 1u) << 1u);
-  return XeTiledCombine(oib, bank, pipe, uint(y) & 1u);
-}
-uint XeSwapWord(uint v, uint e) {
-  if (e == 1u || e == 2u) v = ((v & 0x00FF00FFu) << 8u) | ((v & 0xFF00FF00u) >> 8u);
-  if (e == 2u || e == 3u) v = (v << 16u) | (v >> 16u);
-  return v;
-}
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   uint s = max(c2.x, 1u);
   if (id.x >= c1.x * s || id.y >= c1.y * s) return;
-  int gx = int(c0.z + id.x / s), gy = int(c0.w + id.y / s);
-  uint sub = (id.y % s) * s + (id.x % s);
-  int off = XeTiledOffset2D(gx, gy, c0.y, c1.z);
-  if (off < 0) return;
-  uint a = c0.x + uint(off);
-  if (a < c2.y || a - c2.y >= c2.w) return;
+  uint2 q = XeChunkDiv(id.xy, s);
   uint words = c1.z == 3u ? 2u : 1u;
-  uint idx = ((a - c2.y) * s * s + sub * 4u * words) >> 2u;
+  uint2 nc = XeChunkCoordTiled(c0.zw + q, id.xy - q * s, s, c0.x, c2.y, c0.y, c1.z);
+  if (nc.x == 0xFFFFFFFFu) return;
   uint2 hp = uint2(c0.z * s + id.x, c0.w * s + id.y);
   for (uint k = 0u; k < words; ++k) {
-    uint v = XeSwapWord(xe_words.Load(int3(int(hp.x * words + k), int(hp.y), 0)), c1.w);
-    uint i = idx + k;
-    xe_chunk[uint2(i % c2.z, i / c2.z)] = v;
+    uint v = XeChunkSwapWord(xe_words.Load(int3(int(hp.x * words + k), int(hp.y), 0)), c1.w);
+    xe_chunk[nc + uint2(k, 0u)] = v;
   }
 }
 )";
@@ -1468,24 +1585,6 @@ Texture2D<uint> xe_words : register(t0);
 Texture2D<uint> xe_chunk : register(t1);
 RWTexture2D<uint> xe_result : register(u0);
 cbuffer XeScaledConstants : register(b0) { uint4 c0; uint4 c1; uint4 c2; uint4 c3; };
-int XeTiledCombine(int oib, uint bank, uint pipe, uint ylsb) {
-  return int((ylsb << 4u) | (pipe << 6u) | (bank << 11u)) | (oib & 0xF) | (((oib >> 4) & 1) << 5) |
-         (((oib >> 5) & 7) << 8) | ((oib >> 8) << 12);
-}
-int XeTiledOffset2D(int x, int y, uint pitch, uint bpb_log2) {
-  pitch = (pitch + 31u) & ~31u;
-  int outer = ((y >> 5) * int(pitch >> 5) + (x >> 5)) << 6;
-  int inner = (((y >> 1) & 7) << 3) | (x & 7);
-  int oib = (outer | inner) << int(bpb_log2);
-  uint bank = uint(y >> 4) & 1u;
-  uint pipe = (uint(x >> 3) & 3u) ^ ((uint(y >> 3) & 1u) << 1u);
-  return XeTiledCombine(oib, bank, pipe, uint(y) & 1u);
-}
-uint XeSwapWord(uint v, uint e) {
-  if (e == 1u || e == 2u) v = ((v & 0x00FF00FFu) << 8u) | ((v & 0xFF00FF00u) >> 8u);
-  if (e == 2u || e == 3u) v = (v << 16u) | (v >> 16u);
-  return v;
-}
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (c3.x == 1u) {
@@ -1499,20 +1598,17 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   uint s = max(c2.x, 1u);
   if (id.x >= c1.x * s || id.y >= c1.y * s) return;
-  int gx = int(c0.z + id.x / s), gy = int(c0.w + id.y / s);
-  uint sub = (id.y % s) * s + (id.x % s);
-  int off = XeTiledOffset2D(gx, gy, c0.y, c1.z);
-  if (off < 0) return;
-  uint a = c0.x + uint(off);
-  if (a < c2.y || a - c2.y >= c2.w) return;
+  uint2 q = XeChunkDiv(id.xy, s);
   uint words = c1.z == 3u ? 2u : 1u;
-  uint idx = ((a - c2.y) * s * s + sub * 4u * words) >> 2u;
+  uint2 nc = XeChunkCoordTiled(c0.zw + q, id.xy - q * s, s, c0.x, c2.y, c0.y, c1.z);
+  if (nc.x == 0xFFFFFFFFu) return;
   uint2 hp = uint2(c0.z * s + id.x, c0.w * s + id.y);
   uint ignored;
   for (uint k = 0u; k < words; ++k) {
-    uint v = XeSwapWord(xe_words.Load(int3(int(hp.x * words + k), int(hp.y), 0)), c1.w);
-    uint i = idx + k;
-    uint f = xe_chunk.Load(int3(int(i % c2.z), int(i / c2.z), 0));
+    uint v = XeChunkSwapWord(xe_words.Load(int3(int(hp.x * words + k), int(hp.y), 0)), c1.w);
+    uint2 p = nc + uint2(k, 0u);
+    uint f = xe_chunk.Load(int3(p, 0));
+    uint i = p.y * XE_CHUNK_WIDTH + p.x;
     InterlockedAdd(xe_result[uint2(3, 0)], 1u, ignored);
     if (f != v) {
       InterlockedAdd(xe_result[uint2(0, 0)], 1u, ignored);
@@ -1534,7 +1630,15 @@ void main(uint3 id : SV_DispatchThreadID) {
   uint i = id.y * c1.x + id.x;
   if (i >= c0.z) return;
   uint si = c0.x + i, di = c0.y + i;
-  xe_dst[uint2(di % c0.w, di / c0.w)] = xe_src.Load(int3(int(si % c0.w), int(si / c0.w), 0));
+  uint tw, th;
+  xe_src.GetDimensions(tw, th);
+  uint ss2 = max(th / 512u, 1u);
+  uint rs = ss2 >= 25u ? 5u : ss2 >= 16u ? 4u : ss2 >= 9u ? 3u : ss2 >= 4u ? 2u : 1u;
+  uint pw = 1024u * rs * rs, b = 32u * rs;
+  uint sp = si / pw, sr = si - sp * pw;
+  uint dp = di / pw, dr = di - dp * pw;
+  xe_dst[XeChunkBlock(dp, uint2(dr % b, dr / b), rs)] =
+      xe_src.Load(int3(XeChunkBlock(sp, uint2(sr % b, sr / b), rs), 0));
 }
 )";
 
@@ -1546,64 +1650,20 @@ constexpr const char* kScaledLoadCs = R"(
 Texture2D<uint> xe_chunk : register(t0);
 RWTexture2D<float4> xe_dst : register(u0);
 cbuffer XeScaledConstants : register(b0) { uint4 c0; uint4 c1; uint4 c2; uint4 c3; };
-int XeTiledCombine(int oib, uint bank, uint pipe, uint ylsb) {
-  return int((ylsb << 4u) | (pipe << 6u) | (bank << 11u)) | (oib & 0xF) | (((oib >> 4) & 1) << 5) |
-         (((oib >> 5) & 7) << 8) | ((oib >> 8) << 12);
-}
-int XeTiledOffset2D(int x, int y, uint pitch, uint bpb_log2) {
-  pitch = (pitch + 31u) & ~31u;
-  int outer = ((y >> 5) * int(pitch >> 5) + (x >> 5)) << 6;
-  int inner = (((y >> 1) & 7) << 3) | (x & 7);
-  int oib = (outer | inner) << int(bpb_log2);
-  uint bank = uint(y >> 4) & 1u;
-  uint pipe = (uint(x >> 3) & 3u) ^ ((uint(y >> 3) & 1u) << 1u);
-  return XeTiledCombine(oib, bank, pipe, uint(y) & 1u);
-}
-uint XeSwapWord(uint v, uint e) {
-  if (e == 1u || e == 2u) v = ((v & 0x00FF00FFu) << 8u) | ((v & 0xFF00FF00u) >> 8u);
-  if (e == 2u || e == 3u) v = (v << 16u) | (v >> 16u);
-  return v;
-}
-float XeUn(uint v, uint bits) { return float(v & ((1u << bits) - 1u)) / float((1u << bits) - 1u); }
-uint XeChunkWord(uint i) { return xe_chunk.Load(int3(int(i % c3.x), int(i / c3.x), 0)); }
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (id.x >= c1.x || id.y >= c1.y) return;
   uint s = max(c2.z, 1u);
-  int gx = int(id.x / s), gy = int(id.y / s);
-  uint sub = (id.y % s) * s + (id.x % s);
+  uint2 q = XeChunkDiv(id.xy, s);
+  uint2 sb = id.xy - q * s;
   uint bpb_log2 = c1.z;
-  int off = c2.x != 0u ? XeTiledOffset2D(gx, gy, c0.y, bpb_log2) : (gy * int(c0.y) + gx) << int(bpb_log2);
-  if (off < 0) return;
-  uint a = c0.x + uint(off);
-  if (a < c2.w || a - c2.w >= c3.y) return;
+  uint2 nc = c2.x != 0u ? XeChunkCoordTiled(q, sb, s, c0.x, c2.w, c0.y, bpb_log2)
+                        : XeChunkCoordLinear(c0.x + ((q.y * c0.y + q.x) << bpb_log2), sb, s, c2.w, bpb_log2);
+  if (nc.x == 0xFFFFFFFFu) return;
   uint words = bpb_log2 == 3u ? 2u : 1u;
-  uint idx = ((a - c2.w) * s * s + sub * 4u * words) >> 2u;
-  uint4 w = uint4(XeSwapWord(XeChunkWord(idx), c1.w), 0u, 0u, 0u);
-  if (words == 2u) w.y = XeSwapWord(XeChunkWord(idx + 1u), c1.w);
-  float4 o = float4(0.0, 0.0, 0.0, 1.0);
-  switch (c2.y) {
-    case 1u: o.x = XeUn(w.x, 8u); break;
-    case 2u: o.xy = float2(XeUn(w.x, 8u), XeUn(w.x >> 8u, 8u)); break;
-    case 3u: o = float4(XeUn(w.x, 8u), XeUn(w.x >> 8u, 8u), XeUn(w.x >> 16u, 8u), XeUn(w.x >> 24u, 8u)); break;
-    case 4u: o.x = XeUn(w.x, 16u); break;
-    case 5u: o.xy = float2(XeUn(w.x, 16u), XeUn(w.x >> 16u, 16u)); break;
-    case 6u: o = float4(XeUn(w.x, 16u), XeUn(w.x >> 16u, 16u), XeUn(w.y, 16u), XeUn(w.y >> 16u, 16u)); break;
-    case 7u: o.x = f16tof32(w.x); break;
-    case 8u: o.xy = float2(f16tof32(w.x), f16tof32(w.x >> 16u)); break;
-    case 9u: o = float4(f16tof32(w.x), f16tof32(w.x >> 16u), f16tof32(w.y), f16tof32(w.y >> 16u)); break;
-    case 10u: o.x = asfloat(w.x); break;
-    case 11u: o.xy = asfloat(w.xy); break;
-    case 14u: o.x = float(w.x >> 8u) / 16777215.0; break;
-    case 15u: {
-      uint f24 = w.x >> 8u, m = f24 & 0xFFFFFu, e = f24 >> 20u;
-      o.x = e == 0u ? float(m) * asfloat(0x2E800000u) : asfloat(((e + 112u) << 23u) | (m << 3u));  // 2^-34
-      break;
-    }
-    case 13u: o = float4(XeUn(w.x, 10u), XeUn(w.x >> 10u, 10u), XeUn(w.x >> 20u, 10u), XeUn(w.x >> 30u, 2u)); break;
-    default: break;
-  }
-  xe_dst[id.xy] = o;
+  uint4 w = uint4(XeChunkSwapWord(xe_chunk.Load(int3(nc, 0)), c1.w), 0u, 0u, 0u);
+  if (words == 2u) w.y = XeChunkSwapWord(xe_chunk.Load(int3(nc + uint2(1u, 0u), 0)), c1.w);
+  xe_dst[id.xy] = XeScaledDecode(w, c2.y);
 }
 )";
 
