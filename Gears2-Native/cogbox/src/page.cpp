@@ -1987,10 +1987,13 @@ static void about_tab(App &a, int g)
             ImGui::SameLine();
             if (small_button("Release page")) shell_open(update_page());
         }
-#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: no self-update and no RecompLauncher - new versions are the fork's AppImages
+#ifdef COGBOX_WIN32_SHIM   // 0.7.2 (Shagg): the native Linux build updates its AppImage itself (linux_stubs.cpp)
     } else if (true) {
-        lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - new versions are on COGBox's releases page.");
-        if (small_button("Releases")) shell_open("https://github.com/Shagg88/COGBox/releases");   // 0.7.2 (Shagg)
+        if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates is off.");
+        else if (!update_checked()) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates...");
+        else if (update_unreached()) lamp_line(2, "COGBox " COGBOX_VERSION " (native Linux) - couldn't check for updates (GitHub didn't answer).");
+        else lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - the latest version.");
+        if (small_button("Releases")) shell_open(update_page());
         ImGui::SameLine();
 #endif
     } else if (update_managed_elsewhere()) {   // 0.7.0: RECOMPLAUNCHER=1 or a recompdata folder

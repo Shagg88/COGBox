@@ -52,6 +52,9 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   2-4's existing saves are re-signed for it at start-up (a copy kept first) instead of being reset (runtime 087).
 - **Native Linux build** (from deadlynch's COGBox-linux, now part of COGBox): its launcher's releases link, GitHub
   button and problem reports point to COGBox's own GitHub page. Pull requests for it are welcome there.
+- **The native Linux AppImage updates itself**: at start (Settings: Check for updates) it looks for a newer COGBox
+  release that has the Linux AppImage; Update on the About tab downloads it, checks its SHA-256 and replaces the AppImage
+  you started (same file name and path, the previous one kept as `.old`), then restarts it.
 - README: save import and DLC are where the launcher has them, the requirements read the same in both READMEs, and
   HDR10 is marked experimental.
 
