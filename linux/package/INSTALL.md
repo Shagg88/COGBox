@@ -7,7 +7,8 @@ Play, it starts the native Linux game directly, with no Wine or Proton in betwee
 > **This package is a stopgap.** It still needs the Windows COGBox launcher running under Proton. A self-contained
 > **AppImage** with a native Linux launcher (no Proton, no Wine) is planned and will replace it.
 
-Source, details and measurements: https://github.com/deadlynch/COGBox-linux
+Source and releases: https://github.com/Shagg88/COGBox (the native Linux build was started by deadlynch in
+https://github.com/deadlynch/COGBox-linux and is now part of COGBox; pull requests are welcome there).
 
 ## Requirements
 

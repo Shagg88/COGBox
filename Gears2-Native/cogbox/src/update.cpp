@@ -411,11 +411,11 @@ void update_check_start(const std::string &current)
     if (InterlockedExchange(&g_started, 1)) return;
     g_current = current;
     // COGBox-linux: an update from upstream would replace this launcher (and its native-build support) with the Windows
-    // one, so no check is made; this fork's releases are on GitHub (deadlynch/COGBox-linux).
+    // one, so no check is made; the native Linux build's releases are COGBox's own (github.com/Shagg88/COGBox).
     // 0.7.2 merge: only in the native Linux build - unguarded it turned the Windows launcher's own update check off too
 #ifdef COGBOX_WIN32_SHIM
     {
-        ulog("COGBox-linux: no update check - this fork's releases are at github.com/deadlynch/COGBox-linux");
+        ulog("native Linux build: no update check - new versions are at github.com/Shagg88/COGBox/releases");
         save_log();
         InterlockedExchange(&g_done, 1);
         return;

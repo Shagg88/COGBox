@@ -25,7 +25,7 @@ bool crash_dump_path_ok(const wchar_t *, const std::wstring &) { return false; }
 std::wstring crash_dump_folder(const std::string &logDir) { return cogbox_win_path(logDir); }
 
 // ---- updates --------------------------------------------------------------------------------------------------------
-static const char *kReleases = "https://github.com/deadlynch/COGBox-linux/releases";
+static const char *kReleases = "https://github.com/Shagg88/COGBox/releases";   // 0.7.2 (Shagg): COGBox's own releases
 int update_check_only(const std::string &, const std::wstring &) { return 0; }
 bool update_managed_elsewhere() { return true; }   // "kept up to date elsewhere": the launcher shows no update offer
 bool update_managed_by_folder() { return false; }

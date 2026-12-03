@@ -46,11 +46,8 @@ static const HelpTest k_helpTest[] = {
 
 // legal2-050: issues live in GitLab's tickets now, which can't be pre-filled from a link - the details go on the
 // clipboard and the new-ticket page opens; the player pastes them.
-#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: Linux problems go to the fork, not to Shagg's tickets
-static const char *const kTicketsUrl = "https://github.com/deadlynch/COGBox-linux/issues";
-#else
+// 0.7.2 (Shagg): the native Linux build ships from COGBox's own repository - its tickets go here too
 static const char *const kTicketsUrl = "https://github.com/Shagg88/COGBox/issues";   // 0.6.0: GitHub (GitLab is the backup)
-#endif
 static void open_ticket(const std::string &title, const std::string &body)
 {
     SDL_SetClipboardText((title + "\n\n" + body).c_str());
@@ -1992,8 +1989,8 @@ static void about_tab(App &a, int g)
         }
 #ifdef COGBOX_WIN32_SHIM   // COGBox-linux: no self-update and no RecompLauncher - new versions are the fork's AppImages
     } else if (true) {
-        lamp_line(1, "COGBox " COGBOX_VERSION " (COGBox-linux) - new versions are on the fork's releases page.");
-        if (small_button("Releases")) shell_open("https://github.com/deadlynch/COGBox-linux/releases");
+        lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - new versions are on COGBox's releases page.");
+        if (small_button("Releases")) shell_open("https://github.com/Shagg88/COGBox/releases");   // 0.7.2 (Shagg)
         ImGui::SameLine();
 #endif
     } else if (update_managed_elsewhere()) {   // 0.7.0: RECOMPLAUNCHER=1 or a recompdata folder
