@@ -72,10 +72,15 @@ struct SampleCounts {
   uint32_t ZPass() const { return zpass_a + zpass_b; }
   // The poll treats the report as unanswered only while both ZPass lanes still hold the marker. (The SDK, when it
   // tells end from begin, checks either lane, and ZFail as well.)
-  bool Pending() const { return zpass_a == kPendingMarkerLE && zpass_b == kPendingMarkerLE; }
+  // Gears 1 (an older XDK) marks the end report pending in its first half instead (Total and ZFail, ZPass left 0):
+  // without this the report never looked pending, strict queries never wrote an answer and the title screen froze.
+  bool Pending() const {
+    return (zpass_a == kPendingMarkerLE && zpass_b == kPendingMarkerLE) || HeadPending();
+  }
+  bool HeadPending() const { return total_a == kPendingMarkerLE && total_b == kPendingMarkerLE; }
   bool AnyMarker() const {
     return zpass_a == kPendingMarkerLE || zpass_b == kPendingMarkerLE || zfail_a == kPendingMarkerLE ||
-           zfail_b == kPendingMarkerLE;
+           zfail_b == kPendingMarkerLE || total_a == kPendingMarkerLE || total_b == kPendingMarkerLE;
   }
   bool AllZero() const {
     return !(total_a | total_b | zfail_a | zfail_b | zpass_a | zpass_b | sfail_a | sfail_b);
@@ -89,9 +94,16 @@ struct SampleCounts {
     const uint32_t n = zpass > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32_t(zpass);
     const uint32_t a = split_lanes ? n - (n >> 1) : n, b = split_lanes ? (n >> 1) : 0;
     const uint32_t head[4] = {a, b, 0, 0};  // Total_A/B, ZFail_A/B
-    std::memcpy(guest, head, sizeof(head));
     const uint32_t tail[4] = {a, b, 0, 0};  // ZPass_A/B, StencilFail_A/B
-    std::memcpy(guest + 16, tail, sizeof(tail));
+    // The half that holds the pending marker is what the game's poll wakes on: it is written last (Gears 1 marks the
+    // head, Gears 2 / 3 / Judgment the ZPass lanes).
+    if (Read(guest).HeadPending()) {
+      std::memcpy(guest + 16, tail, sizeof(tail));
+      std::memcpy(guest, head, sizeof(head));
+    } else {
+      std::memcpy(guest, head, sizeof(head));
+      std::memcpy(guest + 16, tail, sizeof(tail));
+    }
   }
 };
 static_assert(sizeof(SampleCounts) == kReportBytes, "report is 8 dwords");
