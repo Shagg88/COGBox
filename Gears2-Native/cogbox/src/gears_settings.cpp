@@ -631,9 +631,10 @@ std::vector<Option> make_options(Game g) {
                "TU4, Gears 1: TU5). Disc-only versions are no longer supported.", 324), "version");
     // cg050: no "Faster game code" option. 0.6.3 (Shagg 11-15): the faster build is the only one shipped - no -normal
     // exe, no crash fallback (CogBox.ini [FastCode] of 0.5.0-0.6.2 is ignored; upgrade_cleanup.cpp drops it)
-    // GitHub #443 / #403 (Shagg 24 Nov): the games allow two local players - with 3 or 4 they stop at "Only one / two
-    // signed-in gamer profiles" (co-optimus: Gears 3 and Judgment local split-screen = 2). 3 / 4 are no longer offered.
-    add(choice("Players", "Players", Tab::Gameplay, PG, { "1", "2 (split-screen)" }, 0,
+    // GitHub #443 / #403: the games themselves allow two local players ("Only two signed-in gamer profiles..."). 0.7.2
+    // (Shagg 3 Dec, #403): 3 and 4 come back where the game's exe lifts that limit (max_local_players: the exe has
+    // ue3_four_local_players); with an older exe they stay greyed.
+    add(choice("Players", "Players", Tab::Gameplay, PG, { "1", "2 (split-screen)", "3 (split-screen)", "4 (split-screen)" }, 0,
                "Local split-screen co-op, one controller each. In the game, choose Campaign > Play Split-Screen; player 2 is "
                "signed in automatically. If a controller shows up twice, turn off Steam Input or DS4Windows.", 325), "players");
     // GitHub #136 (ebercr): two-player split side by side, a --<game>_split_vertical cvar in all four games.
@@ -1595,8 +1596,8 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
         if (linesChoice && trueLines) { a.ok = false; a.why = "Not needed: this resolution is drawn by the game itself."; return a; }
     }
     else if (o.id.compare(0, 12, "PlayerDevice") == 0 && o.id.size() == 13)       // per-player devices, from 2 players (as played)
-        on = played_players(g, s) >= 1 && o.id[12] - '0' <= played_players(g, s) + 1;
-    else if (o.id == "SplitLayout") on = played_players(g, s) == 1;   // GitHub #136: 2 players only (#443: as played)
+        on = played_players(g, s, env) >= 1 && o.id[12] - '0' <= played_players(g, s, env) + 1;
+    else if (o.id == "SplitLayout") on = played_players(g, s, env) == 1;   // GitHub #136: 2 players only (#443: as played)
     else if (o.id == "PeerIps") on = s.b("SystemLink");                              // GitHub #229
     else if (o.id == "Monitor") on = env.screen_count >= 2;                           // PS1 335
     else if (o.id == "AspectRatio") on = !s.b("Ultrawide");                          // 0.4.9: 4:3 not with ultrawide
@@ -1626,23 +1627,23 @@ Availability choice_available(const Option& o, Game g, int index) {
     // PS1 267, 475; 23 Nov: Judgment's and Gears 1's are fps_own_choice_available (the exe decides)
     if (o.id == "Lang" && g == Game::Gears1 && !gears1_lang(index)) { a.ok = false; a.why = "Not in Gears 1 - it would show English."; }
     if (o.id == "AAMode" && index == 5 && g != Game::Gears2 && g != Game::Gears3) { a.ok = false; a.why = "Gears 2 and Gears 3 for now."; }   // notes/80 s.7
-    if (o.id == "Players" && index + 1 > max_local_players(g)) { a.ok = false; a.why = "The game allows two local players only."; }   // GitHub #443
     if (o.id == "DoF" && index == 2 && g != Game::Gears3 && g != Game::Judgment) { a.ok = false; a.why = "Gears 3 and Judgment only."; }   // TODO 24 Nov item 4
     // 0.7.1 (Shagg 30 Nov 09:39 / 10:26): Gears 2 offers all three again, Large (256 MB) the default in every game - the
     // 140 MB pool stutters (#519 / #522); a player hitting the Riftworm load crash (#507) can pick Game's own
     return a;
 }
 
-int max_local_players(Game g) {
+int max_local_players(Game g, const Environment& e) {
     // GitHub #443 (Steam Deck tester): with 3 or 4 the games refuse at their menus - Gears 1 and 2 "Only two signed-in
     // gamer profiles can play on one Xbox 360 console" (Coalesced TwoPlayersOnly_Message), Gears 3 "Only two active
     // players can play on one Xbox 360 console"; Judgment's Coalesced_INT has the same TwoPlayersOnly_Message.
+    // 0.7.2 (#403): an exe that lifts the limit (and lays out 3 / 4 views) carries the switch ue3_four_local_players.
     (void)g;
-    return 2;
+    return cap_exe(e, "ue3_four_local_players") ? 4 : 2;
 }
 
-int played_players(Game g, const Settings& s) {
-    return std::max(0, std::min(s.i("Players"), max_local_players(g) - 1));
+int played_players(Game g, const Settings& s, const Environment& e) {
+    return std::max(0, std::min(s.i("Players"), max_local_players(g, e) - 1));
 }
 
 bool native_hidden(const Option& o, const Environment& env) {
@@ -1756,6 +1757,11 @@ std::string wine_note(const Option& o, const Environment& env) {
 // proton049
 Availability wine_choice_available(const Option& o, int index, const Environment& env) {
     Availability a;
+    if (o.id == "Players" && index + 1 > max_local_players(Game::Gears2, env)) {   // GitHub #443 / 0.7.2 #403: the exe decides
+        a.ok = false;
+        a.why = "This game's build allows two local players - 3 and 4 need its 0.7.2 build or newer.";
+        return a;
+    }
 #ifdef COGBOX_WIN32_SHIM
     if (o.id == "AAMode" && index == 2 && env.native && !fsr_vulkan(env)) {   // COGBox-linux: FSR 3.1 for Linux
         a.ok = false;
@@ -2341,7 +2347,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // 0.7.0 (GitHub #510): Gears 1's top-and-bottom split screen draws only the top player at true 1080p (the bottom
     // half black with a strip of garbage; side by side is fine, and so was 0.6.5's upscaled 1080p) - there 2+ players
     // with the game's own split keep the upscaled 720p
-    const bool g1_split_rows = g == Game::Gears1 && lines > 0 && played_players(g, s) >= 1 &&   // (extra players: 1 = two)
+    const bool g1_split_rows = g == Game::Gears1 && lines > 0 && played_players(g, s, env) >= 1 &&   // (extra players: 1 = two)
                                !(avail("SplitLayout") && s.i("SplitLayout") == 1);
     if (g1_split_rows) notes.push_back("launcher: Gears 1 split screen top and bottom - " + std::to_string(lines) + "p upscaled (GitHub #510)");
     if (lines == 800 && !lines_ok) notes.push_back("launcher: 800p is for 16:10 screens (Steam Deck) - this 16:9 picture gets 720p upscaled");
@@ -3064,7 +3070,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // (Shagg 23 Nov: every fix for all four; Judgment's stats reset on relaunch, GitHub #416, may be the same loss).
     if (cap_rt(env, "xam_stats_store")) a.push_back("--xam_stats_store=true");
     // GitHub #443: a saved count above what the game allows (Gears 1-3: two) is played as that many, with a note
-    const int players = played_players(g, s);
+    const int players = played_players(g, s, env);
     if (avail("Players") && s.i("Players") > players)
         notes.push_back("launcher: Players " + std::to_string(s.i("Players") + 1) + " - this game allows " +
                         std::to_string(players + 1) + " local players - started with " + std::to_string(players + 1));

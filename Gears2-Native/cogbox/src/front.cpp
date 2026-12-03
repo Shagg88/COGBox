@@ -865,7 +865,7 @@ void front_draw(App &a, ImVec2 size)
         po.x += player_plate(a, dl, po, nav) + S(10);
         // 0.4.9 split-screen: one more plate per extra player of the game in front (its Players setting)
         // (GitHub #443: as played - a saved 4 in Gears 3 is 2 players, one extra plate)
-        const int extra = nLib > 0 && game_is_port(a.front) ? std::min(3, gs::played_players((gs::Game)a.front, a.cur[a.front])) : 0;
+        const int extra = nLib > 0 && game_is_port(a.front) ? std::min(3, gs::played_players((gs::Game)a.front, a.cur[a.front], a.env[a.front])) : 0;
         for (int p = 2; p <= extra + 1; p++) po.x += player_plate(a, dl, po, nav, p) + S(10);
     }
 

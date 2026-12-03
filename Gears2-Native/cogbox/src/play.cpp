@@ -278,7 +278,7 @@ static void write_menu_file(App &a, int g, gs::Version ver, const std::string &l
         if (gs::native_hidden(o, a.env[g])) continue;   // COGBox-linux: never usable by a native game
         gs::Availability av = gs::available(o, G, ver, a.cur[g], a.env[g]);
         double v = a.cur[g].has(o.id) ? a.cur[g].f(o.id) : o.def;
-        if (o.id == "Players") v = gs::played_players(G, a.cur[g]);   // GitHub #443: the count this play has (a saved 4 in Gears 3: 2)
+        if (o.id == "Players") v = gs::played_players(G, a.cur[g], a.env[g]);   // GitHub #443: the count this play has (a saved 4 in Gears 3: 2)
         std::vector<std::string> choices = o.id == "Monitor" ? monitor_choices() : o.choices;
         const char *kind = o.kind == gs::Kind::Bool ? "bool" : o.kind == gs::Kind::Choice ? "choice" : o.kind == gs::Kind::Int ? "int" : "float";
         char nums[160];
@@ -294,7 +294,7 @@ static void write_menu_file(App &a, int g, gs::Version ver, const std::string &l
                 if (o.id == "AO") return i <= 1;   // 0.6.7: Off is offered again (GitHub #406); 26 Nov: no XeGTAO (On)
                 if (o.id == "AAMode" || o.id == "Resolution") return i != 4;
                 if (o.id == "FrameGen") return (int)i != gs::k_fgDropped;   // review 20 Nov: the dropped frame generation too
-                if (o.id == "Players") return (int)i == (int)v || gs::choice_available(o, G, (int)i).ok;   // GitHub #443: not 3 / 4 where refused
+                if (o.id == "Players") return (int)i == (int)v || gs::wine_choice_available(o, (int)i, a.env[g]).ok;   // GitHub #443: not 3 / 4 where refused
                 if (o.id == "DoF") return gs::choice_available(o, G, (int)i).ok;   // TODO 24 Nov item 4: On - sharp in Gears 3 / Judgment only
                 return true;
             };

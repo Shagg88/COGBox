@@ -423,8 +423,8 @@ int summary() {
             std::cout << "FAIL languages not on the copy (" << (miss ? "missing" : "present") << ")\n"; ++fails;
         }
     }
-    {   // perf072: Real occlusion under Wine / Proton too (not a Mac), with the answers polled; never in Gears 1; an exe
-        // without the poll switch keeps it off under Wine
+    {   // perf072: Real occlusion under Wine / Proton too (not a Mac), with the answers polled; an exe without the poll
+        // switch keeps it off under Wine. 0.7.2 (PR #532): Gears 1 gets real occlusion queries like the other games.
         for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
             for (int wine = 0; wine <= 1; ++wine)
                 for (int mac = 0; mac <= wine; ++mac)
@@ -436,7 +436,7 @@ int summary() {
                         Store st; Settings s = st.view(g, e);
                         const std::vector<std::string> a = build_args(g, effective_version(g, s, e), s, e, nullptr);
                         auto has = [&](const std::string& v) { for (const std::string& x : a) if (x == v) return true; return false; };
-                        const bool want = g != Game::Gears1 && (!wine || (!mac && poll));
+                        const bool want = !wine || (!mac && poll);
                         const bool strict = has("--gow2_renderer_queries=strict");
                         const bool polled = has("--gow2_renderer_query_wake_event=false");
                         // how-audit: the completion event as on Windows; the poll only with COGBOX_WINE_OCCLUSION_POLL=1
@@ -1454,14 +1454,20 @@ int summary() {
             const Game game = static_cast<Game>(g);
             const Option* o = find_option(game, "Players");
             if (!o) { bad("no Players option in game " + std::to_string(g)); continue; }
-            const int max = 2;
-            if (max_local_players(game) != max) bad("max for game " + std::to_string(g));
-            for (int i = 0; i < 4; ++i) {
-                const Availability ca = choice_available(*o, game, i);
-                if (ca.ok != (i < max) || (!ca.ok && ca.why.empty())) bad("choice " + std::to_string(i) + " game " + std::to_string(g));
+            // 0.7.2 (#403): an exe without ue3_four_local_players keeps 2; one with it offers 4
+            for (const bool four : { false, true }) {
+                Environment e0; e0.update_ready = true;
+                e0.cap.exe_has = [four](const std::string& n) { return four || n != "ue3_four_local_players"; };
+                const int mx = four ? 4 : 2;
+                if (max_local_players(game, e0) != mx) bad("max for game " + std::to_string(g) + (four ? " (four)" : ""));
+                for (int i = 0; i < 4; ++i) {
+                    const Availability ca = wine_choice_available(*o, i, e0);
+                    if (ca.ok != (i < mx) || (!ca.ok && ca.why.empty())) bad("choice " + std::to_string(i) + " game " + std::to_string(g));
+                }
             }
+            const int max = 2;   // the rest: an exe without the switch (a saved 4 is played as 2, with a note)
             Environment e; e.update_ready = true;
-            e.cap.exe_has = [](const std::string&) { return true; };
+            e.cap.exe_has = [](const std::string& n) { return n != "ue3_four_local_players"; };
             e.cap.runtime_has = e.cap.exe_has; e.cap.file_next_to_exe = [](const std::string&) { return false; };
             e.gamertags[0] = "Two"; e.gamertags[1] = "Three"; e.gamertags[2] = "Four";
             Store st; Settings s = st.view(game, e);
@@ -1478,7 +1484,7 @@ int summary() {
             const Option* sl = find_option(game, "SplitLayout");
             if (sl && can(game, sl->feature, effective_version(game, s, e), e).ok &&
                 !available(*sl, game, effective_version(game, s, e), s, e).ok) bad("split layout with a saved 4, game " + std::to_string(g));
-            if (played_players(game, s) != 1) bad("played_players, game " + std::to_string(g));   // the front screen's plates, F8's value
+            if (played_players(game, s, e) != 1) bad("played_players, game " + std::to_string(g));   // the front screen's plates, F8's value
             s.set("Players", 1);
             const auto two = build_args(game, effective_version(game, s, e), s, e);
             if (std::find(two.begin(), two.end(), "--local_players=2") == two.end()) bad("2 players, game " + std::to_string(g));
