@@ -36,6 +36,8 @@ export interface ServerOptions {
   heartbeatIntervalMs?: number;
   sweepIntervalMs?: number;
   startupSweepMs?: number;
+  // 0.7.2: how long a dropped game connection's lobbies wait for it to reconnect (signaling.ts LOBBY_GRACE_MS)
+  lobbyGraceMs?: number;
 }
 
 export async function buildServer(opts: ServerOptions = {}): Promise<FastifyInstance> {
@@ -117,7 +119,7 @@ export async function buildServer(opts: ServerOptions = {}): Promise<FastifyInst
     searchRequiresSignIn: opts.lobbySearchRequiresSignIn ?? /^(1|true|yes|on)$/i.test(process.env.LOBBY_SEARCH_REQUIRES_SIGN_IN ?? '')
   });
   const heartbeat = new Heartbeat();
-  await server.register(signalingRoutes, { prefix: '/ws', db, registry, heartbeat });
+  await server.register(signalingRoutes, { prefix: '/ws', db, registry, heartbeat, lobbyGraceMs: opts.lobbyGraceMs });
   // Stale lobbies (lobby_cleanup.ts): dead connections are closed by the heartbeat; a lobby whose host has no game
   // connection goes after an hour without changes, and - once, after a restart - as soon as live games have had time to
   // reconnect. updated_at is written with Date.now(), so that is the clock here too. The after-restart sweep only

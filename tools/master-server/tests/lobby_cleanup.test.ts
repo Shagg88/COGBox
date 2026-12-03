@@ -88,7 +88,7 @@ describe('stale lobby cleanup with game connections', () => {
   const db = () => app.db as DatabaseInstance;
 
   it('closes a game that stops answering pings, and its lobby goes with it', async () => {
-    await start({ heartbeatIntervalMs: 100 });
+    await start({ heartbeatIntervalMs: 100, lobbyGraceMs: 200 });
     const quiet = await claim('Quiet');
     const live = await claim('Live');
     addLobby(db(), 'quiet-lobby', quiet.uuid, Date.now());
@@ -97,6 +97,19 @@ describe('stale lobby cleanup with game connections', () => {
     await game(live);           // answers, as WinHTTP does
     await wait(900);            // nine beats: three misses close it
     expect(ids(db())).toEqual(['live-lobby']);
+  });
+
+  it('0.7.2: keeps a dropped game\'s lobby while it reconnects within the grace time', async () => {
+    await start({ heartbeatIntervalMs: 100, lobbyGraceMs: 400 });
+    const host = await claim('Blip');
+    addLobby(db(), 'blip-lobby', host.uuid, Date.now());
+    const first = await game(host);
+    await new Promise((r) => { first.once('close', r); first.terminate(); });
+    await wait(150);
+    expect(ids(db())).toEqual(['blip-lobby']);   // still listed during the grace time
+    await game(host);                             // back in time
+    await wait(500);
+    expect(ids(db())).toEqual(['blip-lobby']);
   });
 
   it('keeps the lobby of a game that reconnected when its old socket is closed', async () => {

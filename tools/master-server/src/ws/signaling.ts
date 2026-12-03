@@ -39,9 +39,18 @@ function mayConnect(db: DatabaseInstance, registry: Registry, from: string, to: 
 // /ws/signal?uuid=<uuid>&token=<token>[&role=game|launcher][&title_id=<8 hex>]. No role = a game (older runtimes).
 // The server stamps every relayed message with the sender it authenticated,
 // so a client cannot speak for another uuid. It never carries gameplay.
-export const signalingRoutes: FastifyPluginAsync<SignalingPluginOptions> = async (fastify, opts) => {
+// 0.7.2 (review of 0.7.1): a game's signaling connection that drops (Wi-Fi blip, server restart of the proxy) took its
+// host's lobbies with it at once, though the game reconnects within seconds and is still hosting - the room vanished
+// from Find / Join and its invites failed. Now the lobbies wait LOBBY_GRACE_MS; a new game connection of the same
+// account in that time keeps them, otherwise they go as before.
+export const LOBBY_GRACE_MS = 45_000;
+
+export const signalingRoutes: FastifyPluginAsync<SignalingPluginOptions & { lobbyGraceMs?: number }> = async (fastify, opts) => {
   const { db } = opts;
   const registry = opts.registry ?? new Registry();
+  const graceMs = opts.lobbyGraceMs ?? LOBBY_GRACE_MS;
+  const pendingDrops = new Map<string, ReturnType<typeof setTimeout>>();
+  fastify.addHook('onClose', async () => { for (const t of pendingDrops.values()) clearTimeout(t); pendingDrops.clear(); });
 
   fastify.get<{ Querystring: { uuid?: string; token?: string; role?: string; title_id?: string; region?: string } }>(
     '/signal', { websocket: true }, (socket, req) => {
@@ -59,6 +68,10 @@ export const signalingRoutes: FastifyPluginAsync<SignalingPluginOptions> = async
     const titleId = role === 'game' && typeof req.query.title_id === 'string' && /^[0-9A-Fa-f]{8}$/.test(req.query.title_id)
       ? req.query.title_id.toUpperCase() : undefined;
     const region = role === 'game' && typeof req.query.region === 'string' && /^[a-z-]{1,16}$/.test(req.query.region) ? req.query.region : undefined;
+    if (role === 'game') {   // 0.7.2: the game is back in time - its lobbies stay
+      const t = pendingDrops.get(user.uuid);
+      if (t) { clearTimeout(t); pendingDrops.delete(user.uuid); }
+    }
     const previous = registry.add(user.uuid, role, socket, titleId, region);
     if (previous) {
       previous.close(4002, 'signed in elsewhere');
@@ -125,8 +138,16 @@ export const signalingRoutes: FastifyPluginAsync<SignalingPluginOptions> = async
       opts.heartbeat?.remove(socket);
       // A host whose game is gone has no lobby any more (the launcher closing changes nothing there).
       if (registry.remove(user.uuid, role, socket) && role === 'game') {
-        db.prepare('DELETE FROM lobbies WHERE host_uuid = ?').run(user.uuid);
         registry.forgetContacts(user.uuid);
+        const old = pendingDrops.get(user.uuid);
+        if (old) clearTimeout(old);
+        const gone = () => {
+          pendingDrops.delete(user.uuid);
+          if (registry.game(user.uuid)) return;   // reconnected in the meantime
+          db.prepare('DELETE FROM lobbies WHERE host_uuid = ?').run(user.uuid);
+        };
+        if (graceMs <= 0) gone();
+        else pendingDrops.set(user.uuid, setTimeout(gone, graceMs));
       }
     };
     socket.on('close', drop);

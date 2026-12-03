@@ -83,8 +83,9 @@ export const lobbyRoutes: FastifyPluginAsync<{ db: DatabaseInstance; onHostChang
   const { db } = opts;
   const hostChanged = (uuid: string) => opts.onHostChange?.(uuid);
   const searches = new Map<string, { until: number; body: string }>();
-  fastify.addHook('onResponse', async (request) => {
-    if (request.method !== 'GET') searches.clear();  // a host's own change shows straight away
+  fastify.addHook('onResponse', async (request, reply) => {
+    // a host's own change shows straight away; a refused change (4xx / 5xx) changed nothing, so the answers stay
+    if (request.method !== 'GET' && reply.statusCode < 400) searches.clear();
   });
 
   // Public lobbies of a title (and region).
@@ -149,25 +150,40 @@ export const lobbyRoutes: FastifyPluginAsync<{ db: DatabaseInstance; onHostChang
         !properties || !contexts) {
       return reply.status(400).send({ error: 'title_id (8 hex), session_info (120 hex), properties, contexts' });
     }
+    // 0.7.2 (review of 0.7.1): the player counts are checked like the update's (they went in unchecked)
+    const maxPlayers = body.max_players ?? 8;
+    const currentPlayers = body.current_players ?? 1;
+    if (!Number.isInteger(maxPlayers) || maxPlayers < 1 || maxPlayers > 64 ||
+        !Number.isInteger(currentPlayers) || currentPlayers < 1 || currentPlayers > maxPlayers) {
+      return reply.status(400).send({ error: 'max_players 1 to 64, current_players 1 to max_players' });
+    }
     // One listed lobby per host and title: a game that registers a new match session without deleting the old one
     // (seen in the two-PC test) would otherwise leave a dead lobby that searches find first.
     // a host's party and its match are separate lobbies: only one of the same kind is replaced
-    db.prepare('DELETE FROM lobbies WHERE host_uuid = ? AND title_id = ? AND is_public = ?').run(host.uuid, body.title_id.toUpperCase(), body.is_public === false ? 0 : 1);
-    const lobbyId = crypto.randomUUID();
-    const roomCode = generateRoomCode(db);
-    const now = Date.now();
-    db.prepare(`
-      INSERT INTO lobbies (
-        lobby_id, host_uuid, host_xuid, title_id, room_code, session_info, region,
-        is_public, max_players, current_players, properties_json, contexts_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      lobbyId, host.uuid, host.xuid, body.title_id.toUpperCase(), roomCode, body.session_info.toLowerCase(),
-      normalizeRegion(body.region) ?? 'global', body.is_public === false ? 0 : 1, body.max_players ?? 8, body.current_players ?? 1,
-      JSON.stringify(properties), JSON.stringify(contexts), now, now
-    );
+    // 0.7.2: the replace is one transaction - a failed insert used to leave the host with no lobby at all (the old one
+    // deleted, its invites dead)
+    const titleId = body.title_id.toUpperCase();
+    const isPublic = body.is_public === false ? 0 : 1;
+    const replace = db.transaction(() => {
+      db.prepare('DELETE FROM lobbies WHERE host_uuid = ? AND title_id = ? AND is_public = ?').run(host.uuid, titleId, isPublic);
+      const lobbyId = crypto.randomUUID();
+      const roomCode = generateRoomCode(db);
+      const now = Date.now();
+      db.prepare(`
+        INSERT INTO lobbies (
+          lobby_id, host_uuid, host_xuid, title_id, room_code, session_info, region,
+          is_public, max_players, current_players, properties_json, contexts_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        lobbyId, host.uuid, host.xuid, titleId, roomCode, body.session_info.toLowerCase(),
+        normalizeRegion(body.region) ?? 'global', isPublic, maxPlayers, currentPlayers,
+        JSON.stringify(properties), JSON.stringify(contexts), now, now
+      );
+      return { lobby_id: lobbyId, room_code: roomCode };
+    });
+    const result = replace();
     hostChanged(host.uuid);
-    return reply.status(200).send({ lobby_id: lobbyId, room_code: roomCode });
+    return reply.status(200).send(result);
   });
 
   // The host's QoS block (what XNetQosListen published: Gears puts the host's name there), up to 1 KB as hex.
