@@ -16,6 +16,40 @@ index 97457db..974bf5f 100644
  uint32_t EmulatedPrivilege(uint32_t real_value);
  // X_USER_SIGNIN_INFO dwInfoFlags: XUSER_INFO_FLAG_LIVE_ENABLED (0x1) added, as for a LIVE profile.
  uint32_t EmulatedSigninInfoFlags(uint32_t real_flags);
+diff --git a/include/rex/system/cogbox_save_sign.h b/include/rex/system/cogbox_save_sign.h
+index 0b6cf4e..91ed85b 100644
+--- a/include/rex/system/cogbox_save_sign.h
++++ b/include/rex/system/cogbox_save_sign.h
+@@ -26,12 +26,16 @@ ResignResult CogResignSaveFiles(const std::vector<std::filesystem::path>& files,
+ // Every Gears 3 save under user_data_root: the profile's PlayerStorage.dat and each profile-settings set. Never throws.
+ // COGBox SDK patch 101: warn_unrecognised = false for a pass that runs before the right key is known (a save signed
+ // with a third key is then only a debug line; CogReportGears3SaveSigning gives the verdict later).
++// COGBox SDK patch 146: slot 1-3 = local player 2-4 (profile_xuid is then that player's own, player 1's + slot): their
++// PlayerStorage.dat and their profile-settings sets <id>.p<slot+1> (patch 71) - never player 1's settings. Slot 0 =
++// player 1, as before.
+ void CogConvertGears3SaveSigning(const std::filesystem::path& user_data_root, uint64_t profile_xuid, uint64_t from_key,
+-                                 uint64_t to_key, const char* backup_suffix, bool warn_unrecognised = true);
++                                 uint64_t to_key, const char* backup_suffix, bool warn_unrecognised = true,
++                                 uint32_t slot = 0);
+ // Patch 101: one line per save set - signed for this run (kept), or signed for another key / unknown (Gears 3 will reset
+ // it: its options, the brightness screen at start). Never throws.
+ void CogReportGears3SaveSigning(const std::filesystem::path& user_data_root, uint64_t profile_xuid, uint64_t run_key,
+-                                uint64_t other_key);
++                                uint64_t other_key, uint32_t slot = 0);
+ 
+ // COGBox SDK patch 106 (GitHub #329): a Gears 3 save set signed with a key COGBox can't name (an earlier online account
+ // after a new one was made, a save from another PC or console, an old backup put back) used to be left alone, and Gears 3
+@@ -50,7 +54,9 @@ ResignResult CogAdoptSaveFiles(const std::vector<std::filesystem::path>& files,
+ // <user_data_root>/cogbox-save-adopted; for the same run_key, a noted body found signed with another key again is left
+ // alone unless it carries its pre-adoption signature again (the player put that file back), and a save adopted 3 times
+ // already is left alone (the game signs with a key COGBox doesn't predict - no loop of copies). Never throws.
+-void CogAdoptGears3Saves(const std::filesystem::path& user_data_root, uint64_t profile_xuid, uint64_t run_key);
++// Patch 146: slot 1-3 adopts only that player's PlayerStorage.dat (their settings sets are converted with a check only).
++void CogAdoptGears3Saves(const std::filesystem::path& user_data_root, uint64_t profile_xuid, uint64_t run_key,
++                         uint32_t slot = 0);
+ // The keys recent runs signed their saves with (<user_data_root>/cogbox-save-key: one 16-hex-digit key a line, newest
+ // first, at most 8; any other line is ignored), and the newest of them.
+ std::vector<uint64_t> CogSaveKeyHistory(const std::filesystem::path& user_data_root);
 diff --git a/src/kernel/xam/net/live_emulation.cpp b/src/kernel/xam/net/live_emulation.cpp
 index a790f6f..f2a1fa1 100644
 --- a/src/kernel/xam/net/live_emulation.cpp
@@ -37,32 +71,33 @@ index a790f6f..f2a1fa1 100644
    return LiveEmulationOn() ? 1 : real_value;
  }
 diff --git a/src/kernel/xam/net/online_startup.cpp b/src/kernel/xam/net/online_startup.cpp
-index dd7501e..c2cee69 100644
+index dd7501e..8940a21 100644
 --- a/src/kernel/xam/net/online_startup.cpp
 +++ b/src/kernel/xam/net/online_startup.cpp
-@@ -266,6 +266,29 @@ std::filesystem::path OnlineDataDir(const std::filesystem::path& user_data_root,
+@@ -266,6 +266,30 @@ std::filesystem::path OnlineDataDir(const std::filesystem::path& user_data_root,
    return user_data_root / "cogbox-online";
  }
  
-+// COGBox SDK patch 146 (GitHub #523): players 2-4's Gears 3 saves (their profiles are profile_xuid + 1..3). Under LIVE
-+// emulation each now gets an online XUID of its own (LocalPlayerOnlineXuid); before, they had player 1's, and their
-+// saves were signed with it. Saves signed with a key COGBox can name - 0 (offline), player 1's online XUID (0.6.x -
-+// 0.7.1), this player's own - are converted to this run's key with a check (the first copy kept as .pre-p146), then
-+// what is left is adopted like player 1's (patch 106, if on). Player 1's key history is not touched. Never throws.
++// COGBox SDK patch 146 (GitHub #523): players 2-4's Gears 3 saves (their profiles are profile_xuid + 1..3) and their
++// settings sets (<id>.p2 - .p4, patch 71). Under LIVE emulation each now gets an online XUID of its own
++// (LocalPlayerOnlineXuid); before, they had player 1's, and their saves were signed with it. Saves signed with a key
++// COGBox can name - 0 (offline), player 1's online XUID (0.6.x - 0.7.1), this player's own - are converted to this run's
++// key with a check (the first copy kept as .pre-p146); then a PlayerStorage.dat no check could convert is adopted like
++// player 1's (patch 106, if on). Player 1's saves, settings and key history are never touched here. Never throws.
 +static void PrepareOtherLocalPlayersSaves(const std::filesystem::path& user_data_root, uint64_t profile_xuid,
 +                                          uint64_t online_xuid, bool emulating, bool adopt) {
 +  if (user_data_root.empty() || !profile_xuid || !online_xuid) return;
 +  for (uint32_t i = 1; i <= 3; ++i) {
 +    const uint64_t player = profile_xuid + i;
-+    std::error_code ec;
-+    if (!std::filesystem::exists(user_data_root / fmt::format("{:016X}", player), ec)) continue;
 +    const uint64_t own = LocalPlayerOnlineXuid(online_xuid, i);
 +    const uint64_t run_key = emulating ? own : 0;
 +    for (const uint64_t k : {uint64_t(0), online_xuid, own}) {
-+      if (k != run_key) rex::system::CogConvertGears3SaveSigning(user_data_root, player, k, run_key, ".pre-p146", false);
++      if (k != run_key) {
++        rex::system::CogConvertGears3SaveSigning(user_data_root, player, k, run_key, ".pre-p146", false, i);
++      }
 +    }
-+    if (adopt) rex::system::CogAdoptGears3Saves(user_data_root, player, run_key);
-+    rex::system::CogReportGears3SaveSigning(user_data_root, player, run_key, emulating ? 0 : own);
++    if (adopt) rex::system::CogAdoptGears3Saves(user_data_root, player, run_key, i);
++    rex::system::CogReportGears3SaveSigning(user_data_root, player, run_key, emulating ? 0 : own, i);
 +    REXKRNL_INFO("cogbox_save_convert: player {} ({:016X}) saves prepared for key {:016X}", i + 1, player, run_key);
 +  }
 +}
@@ -70,7 +105,7 @@ index dd7501e..c2cee69 100644
  void OnlineStartup(const std::filesystem::path& user_data_root, uint64_t profile_xuid) {
    if (user_data_root.empty()) {
      return;
-@@ -314,10 +337,12 @@ void OnlineStartup(const std::filesystem::path& user_data_root, uint64_t profile
+@@ -314,10 +338,12 @@ void OnlineStartup(const std::filesystem::path& user_data_root, uint64_t profile
      SetEmulationXuid(xuid);
      REXKRNL_INFO("cogbox_online: LIVE emulation with online XUID {:016X}", xuid);
      rex::system::CogPrepareGears3Saves(user_data_root, profile_xuid, xuid, 0, adopt, adopt_key);   // 79 / 101 / 106
@@ -123,3 +158,82 @@ index f1e5b89..d7a6092 100644
    }
    static uint32_t cogbox_si_calls = 0;
    if (cogbox_si_calls < 16) {
+diff --git a/src/system/cogbox_save_sign.cpp b/src/system/cogbox_save_sign.cpp
+index b9e9436..553c64b 100644
+--- a/src/system/cogbox_save_sign.cpp
++++ b/src/system/cogbox_save_sign.cpp
+@@ -375,13 +375,18 @@ ResignResult CogAdoptSaveFiles(const std::vector<std::filesystem::path>& files,
+ 
+ namespace {
+ // Patch 101: the Gears 3 save sets under root (PlayerStorage.dat, then each profile-settings set), in signing order.
++// Patch 146: slot 0 = player 1 (as before); slot 1-3 = player 2-4: their own PlayerStorage.dat (profile_xuid is theirs)
++// and, with profile_sets, their settings sets <id>.p<slot+1> - player 1's settings are never in a slot 1-3 list.
+ std::vector<std::vector<std::filesystem::path>> Gears3SaveSets(const std::filesystem::path& root, uint64_t profile_xuid,
+-                                                                bool warn_missing) {
++                                                                bool warn_missing, uint32_t slot = 0,
++                                                                bool profile_sets = true) {
+   std::vector<std::vector<std::filesystem::path>> sets;
+   std::error_code ec;
+   auto ps = root / fmt::format("{:016X}", profile_xuid) / "4D5308AB" / "00000001" / "PlayerStorage.dat" /
+             "PlayerStorage.dat";
+   if (std::filesystem::exists(ps, ec)) sets.push_back({ps});
++  if (!profile_sets || slot > 3) return sets;
++  const std::string suffix = slot ? fmt::format(".p{}", slot + 1) : std::string();
+   auto prof = root / "4D5308AB" / "profile";
+   if (!std::filesystem::is_directory(prof, ec)) return sets;
+   for (auto it = std::filesystem::directory_iterator(prof, ec); !ec && it != std::filesystem::directory_iterator();
+@@ -390,7 +395,7 @@ std::vector<std::vector<std::filesystem::path>> Gears3SaveSets(const std::filesy
+     if (!it->is_directory(dec) || dec) continue;
+     std::vector<std::filesystem::path> files;
+     for (const char* n : {"63E83FFF", "63E83FFE", "63E83FFD"}) {
+-      auto f = it->path() / n;
++      auto f = it->path() / (std::string(n) + suffix);
+       std::error_code fec;
+       if (std::filesystem::exists(f, fec) && !fec) {
+         files.push_back(f);
+@@ -406,10 +411,10 @@ std::vector<std::vector<std::filesystem::path>> Gears3SaveSets(const std::filesy
+ }  // namespace
+ 
+ void CogReportGears3SaveSigning(const std::filesystem::path& root, uint64_t profile_xuid, uint64_t run_key,
+-                                uint64_t other_key) {
++                                uint64_t other_key, uint32_t slot) {
+   if (root.empty() || !profile_xuid) return;
+   try {
+-    for (const auto& files : Gears3SaveSets(root, profile_xuid, false)) {
++    for (const auto& files : Gears3SaveSets(root, profile_xuid, false, slot)) {
+       std::vector<uint8_t> all;
+       for (const auto& f : files) {
+         const auto v = CogReadAll(f);
+@@ -449,12 +454,12 @@ void CogReportGears3SaveSigning(const std::filesystem::path& root, uint64_t prof
+ }
+ 
+ void CogConvertGears3SaveSigning(const std::filesystem::path& root, uint64_t profile_xuid, uint64_t from_key,
+-                                 uint64_t to_key, const char* backup_suffix, bool warn_unrecognised) {
++                                 uint64_t to_key, const char* backup_suffix, bool warn_unrecognised, uint32_t slot) {
+   if (root.empty() || !profile_xuid || from_key == to_key) {
+     return;
+   }
+   try {
+-    for (const auto& files : Gears3SaveSets(root, profile_xuid, true)) {
++    for (const auto& files : Gears3SaveSets(root, profile_xuid, slot == 0, slot)) {
+       Convert(files, from_key, to_key, backup_suffix, warn_unrecognised);
+     }
+   } catch (const std::exception& e) {
+@@ -542,7 +547,7 @@ std::vector<AdoptNote> ReadAdoptNotes(const std::filesystem::path& p) {
+ }
+ }  // namespace
+ 
+-void CogAdoptGears3Saves(const std::filesystem::path& root, uint64_t profile_xuid, uint64_t run_key) {
++void CogAdoptGears3Saves(const std::filesystem::path& root, uint64_t profile_xuid, uint64_t run_key, uint32_t slot) {
+   if (root.empty() || !profile_xuid) {
+     return;
+   }
+@@ -550,7 +555,7 @@ void CogAdoptGears3Saves(const std::filesystem::path& root, uint64_t profile_xui
+     const auto notes_path = root / "cogbox-save-adopted";
+     auto notes = ReadAdoptNotes(notes_path);
+     const std::string key = fmt::format("{:016x}", run_key);
+-    for (const auto& files : Gears3SaveSets(root, profile_xuid, false)) {
++    for (const auto& files : Gears3SaveSets(root, profile_xuid, false, slot, slot == 0)) {   // patch 146
+       const auto name = rex::path_to_utf8(files[0]);
+       std::vector<uint8_t> all;
+       std::vector<size_t> sizes;
