@@ -10,7 +10,7 @@
 
 [project]
 name = "gow3"
-sdk_version = "0.10.1"
+sdk_version = "0.10.0"
 game_root = "game/tu6/patched"   # the disc's default.xex + the update's default.xexp (tools\build.ps1 -Tu6 copies them)
 
 [entrypoint]

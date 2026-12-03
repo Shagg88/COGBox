@@ -7,7 +7,7 @@
 
 [project]
 name = "gow2"
-sdk_version = "0.10.1"
+sdk_version = "0.10.0"
 game_root = "game/tu6/patched"   # TU6 (notes/63): default.xex + default.xexp; the codegen applies the patch
 
 [entrypoint]

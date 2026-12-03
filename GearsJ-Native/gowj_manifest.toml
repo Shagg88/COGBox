@@ -4,7 +4,7 @@
 
 [project]
 name = "gowj"
-sdk_version = "0.10.1"
+sdk_version = "0.10.0"
 game_root = "game/tu4/patched"   # default.xex + default.xexp (job 001; Gears 2's TU6 layout, its notes/63)
 
 [entrypoint]
