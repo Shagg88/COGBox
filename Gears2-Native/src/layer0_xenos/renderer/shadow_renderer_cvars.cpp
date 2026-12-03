@@ -847,6 +847,12 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_export_pending_mirror, true, "Gears2",   // #3
                     "ended their GPU-current state - instead of re-uploading the pre-export guest bytes over them. On by "
                     "default since 0.6.3 (GitHub #315: a texture moved twice copies its source through this path). "
                     "false = as 0.6.2");
+// 0.7.2 (code review; Xenia Edge bc6b2c6 fixed the same): a memexport read-back lands after the CPU may have written
+// some of its pages; those pages keep the CPU's newer bytes.
+REXCVAR_DEFINE_BOOL(gow2_renderer_export_keep_cpu_newer, true, "Gears2",
+                    "0.7.2: when a memexport read-back lands, pages the CPU (or a file read) wrote after the copy was "
+                    "recorded keep those newer bytes instead of being overwritten with the export's older result. "
+                    "false = the whole read-back is copied, as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_export_settle, false, "Gears2",   // parked (Shagg 11-14 15:32): off until proven
                     "Green-vine review (job 1844): when a memexport read-back has landed in guest memory, its pages that "
                     "nothing wrote since stop being GPU-current (guest memory now holds the same bytes), so a texture "

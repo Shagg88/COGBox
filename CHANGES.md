@@ -43,6 +43,10 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   you play on another controller or the keyboard.
 - **Gears 3 Horde bots**: the class switch is checked again right before it is written (the level could unload while
   COGBox was looking).
+- **GPU results no longer overwrite newer game data**: when a shader's memory-export result was copied back to the
+  game after the game had already changed those bytes itself, the older result replaced them. Such pages now keep the
+  game's bytes (the same fix as Xenia Edge; `--gow2_renderer_export_keep_cpu_newer=false` restores the old copy). The
+  renderer summary counts them.
 - README: save import and DLC are where the launcher has them, the requirements read the same in both READMEs, and
   HDR10 is marked experimental.
 

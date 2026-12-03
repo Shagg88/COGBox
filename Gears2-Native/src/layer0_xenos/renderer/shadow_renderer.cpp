@@ -369,6 +369,7 @@ struct FrameStats {
            memexport_ps_draws = 0, memexport_ranges = 0, memexport_bytes = 0, vertex_from_exports = 0,
            memexport_readbacks = 0, memexport_readback_bytes = 0, memexport_readback_failures = 0,
            memexport_ranges_gathered = 0, memexport_readbacks_issued = 0,  // patch 0042
+           export_pages_cpu_newer = 0,  // 0.7.2: read-back pages not copied (the CPU wrote them after the copy)
            export_pages_settled = 0, export_pages_settle_moved = 0, export_pages_settle_pending = 0,  // green-vine
            export_pages_unwatchable = 0, export_unwatch_checks = 0,                                  // green-vine
            lookaheads = 0, lookahead_draws = 0, lookahead_queued = 0,  // patch 0051
@@ -849,6 +850,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     memexport_ = REXCVAR_GET(gow2_renderer_memexport);
     memexport_readback_ = memexport_ && REXCVAR_GET(gow2_renderer_memexport_readback);
     export_settle_ = memexport_readback_ && REXCVAR_GET(gow2_renderer_export_settle);  // green-vine review
+    export_keep_cpu_newer_ = memexport_readback_ && REXCVAR_GET(gow2_renderer_export_keep_cpu_newer);  // 0.7.2
     pending_mirror_ = memexport_readback_ && REXCVAR_GET(gow2_renderer_export_pending_mirror);
     if (pending_mirror_) REXLOG_INFO("gow2_renderer: export pending mirror on (patch 0007)");
     if (memexport_)
@@ -12938,7 +12940,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const uint32_t base = uint32_t(a), size = uint32_t(e - a);
       if (const gpu::ReadbackHandle h = backend_->ReadbackGuest(base, size)) {
         ExportReadback rb{h, base, size, {}, ++export_readback_seq_};
-        if (export_settle_) {  // green-vine review: the versions this copy holds (recorded after every export so far)
+        // green-vine review: the versions this copy holds (recorded after every export so far). 0.7.2: recorded whenever
+        // the CPU-newer check is on too (a few pages per range), not only for the settle.
+        if (export_settle_ || export_keep_cpu_newer_) {
           constexpr uint32_t kShift = rr::GuestWatch::kPageShift;
           const uint32_t first = (base & 0x1FFFFFFFu) >> kShift, last = ((base & 0x1FFFFFFFu) + size - 1) >> kShift;
           rb.versions.resize(last - first + 1);
@@ -12963,8 +12967,35 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       const uint8_t* data = backend_->ReadbackData(e.handle, pitch);
       bool landed = false;
       if (uint8_t* dst = data ? memory_->TranslatePhysical<uint8_t*>(e.base) : nullptr) {
-        std::memcpy(dst, data, e.size);
-        rex::graphics::NotifyGuestRangeWrittenByObserver(e.base, e.size);
+        // 0.7.2 (code review, the same fix as Xenia Edge bc6b2c6): a page that was GPU-current when the copy was recorded
+        // and has since been written by the CPU (or a file read) - no longer GPU-current, at another version - holds
+        // newer bytes than the read-back; copying over it would put the export's older result back. Such pages are left
+        // as they are; everything else lands as before (in runs, so the usual case is still one memcpy).
+        if (export_keep_cpu_newer_ && !e.versions.empty()) {
+          constexpr uint32_t kShift = rr::GuestWatch::kPageShift;
+          const uint32_t pbase = e.base & 0x1FFFFFFFu, first = pbase >> kShift;
+          uint32_t run = 0;  // offset of the current run of pages to copy
+          auto flush = [&](uint32_t end) {
+            if (end > run) {
+              std::memcpy(dst + run, data + run, end - run);
+              rex::graphics::NotifyGuestRangeWrittenByObserver(e.base + run, end - run);
+            }
+          };
+          for (uint32_t i = 0; i < e.versions.size(); ++i) {
+            const uint32_t p = first + i;
+            const uint32_t lo = std::max(pbase, p << kShift) - pbase;
+            const uint32_t hi = std::min(pbase + e.size, (p + 1) << kShift) - pbase;
+            const bool cpu_newer = e.versions[i] != ~0u && !watch_->GpuCurrent(p) && watch_->PageVersion(p) != e.versions[i];
+            if (!cpu_newer) continue;
+            flush(lo);
+            run = hi;
+            ++stats_.export_pages_cpu_newer;
+          }
+          flush(e.size);
+        } else {
+          std::memcpy(dst, data, e.size);
+          rex::graphics::NotifyGuestRangeWrittenByObserver(e.base, e.size);
+        }
         ++stats_.memexport_readbacks;
         stats_.memexport_readback_bytes += e.size;
         landed = true;
@@ -12974,7 +13005,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       export_readbacks_.pop_front();
       if (!landed) NoteReadbackFailed(done.base, done.size, done.seq);
       else ClearReadbackFailedCoveredBy(done.base, done.size, done.seq);
-      if (landed && !done.versions.empty()) SettleExportPages(done);
+      if (landed && export_settle_ && !done.versions.empty()) SettleExportPages(done);
     }
   }
 
@@ -16244,7 +16275,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                   "MB), vertex ranges read from exports {}, readbacks into guest memory {} ({:.2f} MB, {} failed, {} "
                   "waited for by texture loads; 0042: {} ranges merged into {} readbacks) | green-vine: pages settled "
                   "after their read-back {} ({}; not settled: written since {}, scaled copy kept {}), "
-                  "destination pages mapped read-only {} (in the first {} export ranges)",
+                  "destination pages mapped read-only {} (in the first {} export ranges) | read-back pages kept as the "
+                  "CPU wrote them after the copy {}",
                   stats_.memexport_draws + stats_.memexport_only_draws, stats_.memexport_only_draws,
                   stats_.memexport_ps_draws, stats_.memexport_ranges, double(stats_.memexport_bytes) / 1048576.0,
                   stats_.vertex_from_exports, stats_.memexport_readbacks,
@@ -16252,7 +16284,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                   stats_.memexport_readback_waits, stats_.memexport_ranges_gathered, stats_.memexport_readbacks_issued,
                   stats_.export_pages_settled, export_settle_ ? "on" : "off - --gow2_renderer_export_settle=false",
                   stats_.export_pages_settle_moved, stats_.export_pages_settle_pending, stats_.export_pages_unwatchable,
-                  stats_.export_unwatch_checks);
+                  stats_.export_unwatch_checks, stats_.export_pages_cpu_newer);
     }
     if (words_to_guest_through_ && textures_) {  // job 047 (this summary's frames)
       const rr::TextureCacheStats& ts = textures_->Stats();
@@ -17118,6 +17150,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     uint64_t seq = 0;                // r85: issue order (export_readback_seq_)
   };
   bool export_settle_ = false;  // --gow2_renderer_export_settle (green-vine review)
+  bool export_keep_cpu_newer_ = true;  // --gow2_renderer_export_keep_cpu_newer (0.7.2)
   uint32_t export_unwatchable_logged_ = 0;
   uint64_t watch_exact_logged_ = 0;  // GuestWatch::GpuPagesBumpedExact at the last summary
   std::deque<ExportReadback> export_readbacks_;

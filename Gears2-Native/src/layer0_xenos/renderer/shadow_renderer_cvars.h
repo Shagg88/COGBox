@@ -201,6 +201,7 @@ REXCVAR_DECLARE(bool, gow2_renderer_transfer_mixed_bpp);
 REXCVAR_DECLARE(bool, gow2_renderer_memexport);
 REXCVAR_DECLARE(bool, gow2_renderer_export_pending_mirror);
 REXCVAR_DECLARE(bool, gow2_renderer_export_settle);
+REXCVAR_DECLARE(bool, gow2_renderer_export_keep_cpu_newer);
 REXCVAR_DECLARE(bool, gow2_renderer_texture_land_exports);
 REXCVAR_DECLARE(bool, gow2_renderer_memexport_readback);
 REXCVAR_DECLARE(bool, gow2_renderer_resolve_through);
