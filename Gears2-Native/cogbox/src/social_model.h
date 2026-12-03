@@ -121,7 +121,7 @@ std::string server_error(const std::string& body);
 inline bool claim_retry(int status) { return status == 0; }
 
 // The matchmaking regions, in the dropdown's order (US-W and US-E were merged into US). A game whose runtime does not
-// know a region (before SDK patch 144: samerica) treats it as Any.
+// know South America (before SDK patch 144) is sent US instead (gears_settings.cpp).
 struct SocialRegion { const char* id; const char* name; };
 inline constexpr SocialRegion kSocialRegions[] = { { "us", "US" }, { "oceania", "OCE" }, { "europe", "Europe" }, { "samerica", "S. America" } };
 // GET /api/v1/population/regions: region id -> players; empty when the answer is not that.
