@@ -82,6 +82,12 @@ static void sys_msg(struct mspack_file* file, const char* format, ...) {
 static unsigned int be32(const unsigned char* p) {
   return ((unsigned int)p[0] << 24) | ((unsigned int)p[1] << 16) | ((unsigned int)p[2] << 8) | p[3];
 }
+/* COGBox: Gears of War 1 writes this header little-endian (its packages start c1 83 2a 9e), and puts the tag itself
+ * where the block size goes, which means the engine's default 128 KB blocks. */
+static int g_le = 0;
+static unsigned int hdr32(const unsigned char* p) {
+  return g_le ? (((unsigned int)p[3] << 24) | ((unsigned int)p[2] << 16) | ((unsigned int)p[1] << 8) | p[0]) : be32(p);
+}
 
 int main(int argc, char** argv) {
   if (argc < 3) {
@@ -96,15 +102,24 @@ int main(int argc, char** argv) {
   unsigned char* data = (unsigned char*)malloc((size_t)insize);
   if (fread(data, 1, (size_t)insize, in) != (size_t)insize) return 4;
   fclose(in);
+  if (insize < 16) return 5;
   if (be32(data) != 0x9E2A83C1u) {
-    fprintf(stderr, "bad tag\n");
+    g_le = 1;
+    if (hdr32(data) != 0x9E2A83C1u) {
+      fprintf(stderr, "bad tag\n");
+      return 5;
+    }
+  }
+  unsigned int block = hdr32(data + 4);
+  if (block == 0x9E2A83C1u) block = 0x20000;  /* COGBox: Gears 1 - the default block size */
+  unsigned int total_c = hdr32(data + 8);
+  unsigned int total_u = hdr32(data + 12);
+  if (block == 0 || block > 0x100000 || total_u == 0 || 16 + (size_t)((total_u + block - 1) / block) * 8 > (size_t)insize) {
+    fprintf(stderr, "bad header (block 0x%X, uncompressed %u)\n", block, total_u);  /* COGBox: no out-of-file reads */
     return 5;
   }
-  unsigned int block = be32(data + 4);
-  unsigned int total_c = be32(data + 8);
-  unsigned int total_u = be32(data + 12);
   unsigned int nblocks = (total_u + block - 1) / block;
-  printf("block=0x%X compressed=%u uncompressed=%u blocks=%u\n", block, total_c, total_u, nblocks);
+  printf("block=0x%X compressed=%u uncompressed=%u blocks=%u%s\n", block, total_c, total_u, nblocks, g_le ? " (little-endian header)" : "");
   unsigned char* out = (unsigned char*)malloc(total_u);
   size_t hdr = 16;
   size_t datapos = hdr + (size_t)nblocks * 8;
@@ -120,8 +135,12 @@ int main(int argc, char** argv) {
   sys.message = sys_msg;
 
   for (unsigned int b = 0; b < nblocks; ++b) {
-    unsigned int csize = be32(data + hdr + b * 8);
-    unsigned int usize = be32(data + hdr + b * 8 + 4);
+    unsigned int csize = hdr32(data + hdr + b * 8);
+    unsigned int usize = hdr32(data + hdr + b * 8 + 4);
+    if (datapos + csize > (size_t)insize || outpos + usize > total_u) {  /* COGBox: a damaged table stops here */
+      fprintf(stderr, "block %u runs past the file\n", b);
+      return 7;
+    }
     src_file src = {data + datapos, csize, 0, 0};
     dst_file dst = {out + outpos, usize, 0};
     struct lzxd_stream* lzx =
