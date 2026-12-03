@@ -24,6 +24,15 @@ std::wstring widen(const std::string &s)
     return w;
 }
 
+std::filesystem::path cogbox_fspath(const std::string &utf8)
+{
+#ifdef COGBOX_WIN32_SHIM
+    return std::filesystem::path(cogbox_posix_path(utf8));
+#else
+    return std::filesystem::path(widen(utf8));
+#endif
+}
+
 std::string narrow(const std::wstring &w)
 {
     if (w.empty()) return std::string();
@@ -107,9 +116,18 @@ uint64_t file_size(const std::string &p)
 
 std::string join(const std::string &a, const std::string &b)
 {
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: Linux paths ("Gears2\\native" literals included)
+    std::string x = a, y = b;
+    for (char &c : x) if (c == '\\') c = '/';
+    for (char &c : y) if (c == '\\') c = '/';
+    if (x.empty()) return y;
+    if (x.back() == '/') return x + y;
+    return x + "/" + y;
+#else
     if (a.empty()) return b;
     if (a.back() == '\\' || a.back() == '/') return a + b;
     return a + "\\" + b;
+#endif
 }
 
 std::string now_stamp()
@@ -334,8 +352,69 @@ void shell_select(const std::string &file)
     ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+#ifdef COGBOX_WIN32_SHIM
+// COGBox-linux: the desktop's own file dialog through zenity or kdialog (Windows' COM dialogs don't exist here)
+static std::string shq(const std::string &s)
+{
+    std::string o = "'";
+    for (char c : s) { if (c == '\'') o += "'\\''"; else o += c; }
+    return o + "'";
+}
+static std::string linux_dialog(const wchar_t *title, const wchar_t *filter, bool folder, bool save, const std::string &def)
+{
+    std::vector<std::pair<std::string, std::string>> specs;   // "ISO images", "*.iso;*.god"
+    if (filter)
+        for (const wchar_t *p = filter; *p;) {
+            const wchar_t *name = p; p += wcslen(p) + 1;
+            if (!*p) break;
+            const wchar_t *spec = p; p += wcslen(p) + 1;
+            specs.push_back({narrow(name), narrow(spec)});
+        }
+    const std::string t = title ? narrow(title) : std::string("COGBox");
+    const char *home = getenv("HOME");
+    std::string cmd;
+    // KDE's own dialog on KDE (zenity there can open behind the launcher on Wayland, and the launcher, waiting for it,
+    // looks frozen); zenity elsewhere, kdialog when it's the only one
+    const char *desk = getenv("XDG_CURRENT_DESKTOP");
+    const bool kde = desk && strstr(desk, "KDE") && system("command -v kdialog >/dev/null 2>&1") == 0;
+    if (!kde && system("command -v zenity >/dev/null 2>&1") == 0) {
+        cmd = "zenity --file-selection --title=" + shq(t);
+        if (folder) cmd += " --directory";
+        if (save) cmd += " --save --confirm-overwrite" + (def.empty() ? std::string() : " --filename=" + shq(def));
+        for (auto &sp : specs) {
+            std::string pat = sp.second;
+            for (char &c : pat) if (c == ';') c = ' ';
+            cmd += " --file-filter=" + shq(sp.first + " | " + pat);
+        }
+    } else if (system("command -v kdialog >/dev/null 2>&1") == 0) {
+        std::string pats;
+        for (auto &sp : specs) {
+            std::string pat = sp.second;
+            for (char &c : pat) if (c == ';') c = ' ';
+            pats += (pats.empty() ? "" : "\n") + pat + "|" + sp.first;
+        }
+        const std::string start = save && !def.empty() ? def : std::string(home ? home : "/");
+        cmd = std::string("kdialog --title ") + shq(t) + (folder ? " --getexistingdirectory " : save ? " --getsavefilename " : " --getopenfilename ") +
+              shq(start) + (folder || pats.empty() ? "" : " " + shq(pats));
+    } else {
+        return "";   // no dialog program: dropping files on the window still works
+    }
+    std::string out;
+    if (FILE *f = popen((cmd + " 2>/dev/null").c_str(), "r")) {
+        char buf[4096];
+        while (fgets(buf, sizeof buf, f)) out += buf;
+        pclose(f);
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return out;
+}
+#endif
+
 static std::string pick(const wchar_t *title, const wchar_t *filter, bool folder)
 {
+#ifdef COGBOX_WIN32_SHIM
+    return linux_dialog(title, filter, folder, false, "");
+#endif
     std::string result;
     HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     IFileOpenDialog *d = nullptr;
@@ -372,6 +451,9 @@ std::string pick_file(const wchar_t *title, const wchar_t *filter) { return pick
 
 std::string pick_save_file(const wchar_t *title, const wchar_t *filter, const std::string &default_name, const wchar_t *default_ext)
 {
+#ifdef COGBOX_WIN32_SHIM
+    return linux_dialog(title, filter, false, true, default_name);
+#endif
     std::string result;
     HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     IFileSaveDialog *d = nullptr;
@@ -427,7 +509,8 @@ bool any_game_exe_running()   // review r369 (util.h)
         PROCESSENTRY32W pe;
         pe.dwSize = sizeof pe;
         for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe)) {
-            for (const wchar_t *n : { L"gow1.exe", L"gow2.exe", L"gow3.exe", L"gowj.exe" })
+            for (const wchar_t *n : { L"gow1.exe", L"gow2.exe", L"gow3.exe", L"gowj.exe",
+                                      L"gow1", L"gow2", L"gow3", L"gowj" })   // COGBox-linux: the native builds
                 if (_wcsicmp(pe.szExeFile, n) == 0) { found = true; break; }
         }
         CloseHandle(snap);

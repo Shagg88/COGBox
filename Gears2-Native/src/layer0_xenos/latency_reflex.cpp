@@ -31,9 +31,11 @@ REXCVAR_DEFINE_BOOL(gow2_antilag2, false, "Gears2",
 REXCVAR_DEFINE_BOOL(gow2_reflex_boost, false, "Gears2",
                     "Patch 0135: Reflex 'boost' - keeps the graphics card's clocks up (lower lag, more power).");
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d12.h>
+#endif
 
 // Patch 0136: AMD Anti-Lag 2 (GPUOpen AntiLag2-SDK, header-only, in third_party/antilag2-sdk; never committed). AMD's
 // rule: call Update once per frame just before the game reads its input - the end of VdSwap is that point here.

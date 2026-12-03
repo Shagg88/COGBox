@@ -4,7 +4,7 @@
 
 [project]
 name = "gow1"
-sdk_version = "0.10.0"
+sdk_version = "0.10.1"
 game_root = "game/tu5/patched"   # default.xex + default.xexp (the TU layout Gears 2 / Judgment use)
 
 [entrypoint]

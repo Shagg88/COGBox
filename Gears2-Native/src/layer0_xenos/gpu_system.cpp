@@ -9,6 +9,10 @@
 #include "xenos/gpu_system.h"
 #include "xenos/display_size.h"
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
 #include <xenos/dev_tools.h>
 #include <xenos/frame_limiter.h>
 
@@ -25,10 +29,12 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xvideo.h>
 #include <rex/thread.h>
+#ifdef _WIN32
 #include <rex/ui/d3d12/d3d12_provider.h>
+#endif
 // SDK Vulkan classes: the SDK built with REXGLUE_USE_VULKAN, and renderdoc_app.h reachable (rex/ui/vulkan/instance.h
 // includes it; job 375: rex::runtime doesn't pass that include folder on, CMakeLists links rex::renderdoc for it).
-#if defined(REX_HAS_VULKAN) && REX_HAS_VULKAN && __has_include(<renderdoc_app.h>)
+#if (defined(REX_HAS_VULKAN) && REX_HAS_VULKAN && __has_include(<renderdoc_app.h>)) || !defined(_WIN32)  // Linux port: always Vulkan
 #define GN_SDK_VULKAN 1
 #else
 #define GN_SDK_VULKAN 0
@@ -90,7 +96,14 @@ REXCVAR_DEFINE_BOOL(gow2_gpu_vblank_deadline, true, "Gears2",
                     "burst. false = as before: a flat 1 ms sleep between checks (vblanks up to ~2 ms late, the 1000 Hz "
                     "mode ~600 Hz on Windows)");
 
-REXCVAR_DEFINE_INT32(gow2_gpu_vblank_spin_us, 1000, "Gears2",
+// COGBox-linux: 100 on Linux - a timed wait there ends within a few us of its deadline (the runtime sets a 1 ns timer
+// slack), so the 1 ms spin Windows' timer needs is ~6% of a core for nothing
+#ifdef _WIN32
+#define GN_VBLANK_SPIN_DEFAULT 1000
+#else
+#define GN_VBLANK_SPIN_DEFAULT 100
+#endif
+REXCVAR_DEFINE_INT32(gow2_gpu_vblank_spin_us, GN_VBLANK_SPIN_DEFAULT, "Gears2",
                      "how-audit (A/B, with --gow2_gpu_vblank_deadline): how much of each vblank at the video mode's rate "
                      "is spun (yield loop) after the high-resolution wait, in microseconds (0 - 1000). 1000 = 0.7.0 / Xenia "
                      "Edge (about 6% of a core at 60 Hz); a smaller value spins less, and a vblank can then come up to "
@@ -137,6 +150,10 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
                   "renderdoc_app.h not found): the window uses D3D12 and our Vulkan picture is not shown");
 #endif
     }
+#ifndef _WIN32
+    REXLOG_ERROR("gow2_gpu: no Vulkan provider - the Linux build has no D3D12");
+    return false;
+#else
     EnableDred();
     bool set_adapter = false;
     if (card.ok && !PlayerSet("d3d12_adapter")) {   // GitHub #304, unless the player set --d3d12_adapter
@@ -153,6 +170,7 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
     if (set_adapter) rex::cvar::SetFlagByName("d3d12_adapter", "-1");
     provider_api_ = "D3D12";
     return provider_ != nullptr;
+#endif
   }
   const char* provider_api_ = "D3D12";
 
@@ -280,9 +298,18 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
   void PreferDiscreteVulkanDevice() {
 #if GN_SDK_VULKAN
     if (PlayerSet("vulkan_device")) return;   // the player's choice
+#ifdef _WIN32
     HMODULE lib = LoadLibraryW(L"vulkan-1.dll");
     if (!lib) return;
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(lib, "vkGetInstanceProcAddr"));
+#else
+    // COGBox-linux: the same choice (it was Windows-only: "one card, the loader picks it"). On a laptop with two GPUs
+    // Mesa's device-select layer usually lists the one driving the screen first - the integrated one - unless
+    // DRI_PRIME / prime-run is set, and the SDK took that one. The player's vulkan_device still wins.
+    void* lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return;
+    auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+#endif
     auto create = gipa ? reinterpret_cast<PFN_vkCreateInstance>(gipa(nullptr, "vkCreateInstance")) : nullptr;
     VkInstance inst = VK_NULL_HANDLE;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -312,7 +339,11 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
       }
       if (destroy) destroy(inst, nullptr);
     }
+#ifdef _WIN32
     FreeLibrary(lib);
+#else
+    dlclose(lib);
+#endif
 #endif
   }
 
@@ -360,7 +391,7 @@ class OurGpuSystem final : public rex::system::IGraphicsSystem {
 
   // GitHub #304: the Vulkan device with the chosen DXGI adapter's LUID (VkPhysicalDeviceIDProperties, Vulkan 1.1).
   bool UseVulkanDeviceByLuid(const ChosenCard& card) {
-#if GN_SDK_VULKAN
+#if GN_SDK_VULKAN && defined(_WIN32)  // Linux port: one card, the loader picks it
     if (PlayerSet("vulkan_device")) return true;   // the player's choice
     HMODULE lib = LoadLibraryW(L"vulkan-1.dll");
     if (!lib) return false;

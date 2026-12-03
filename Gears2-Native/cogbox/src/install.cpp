@@ -7,6 +7,7 @@
 #include "i18n.h"
 #include "x360fs.h"
 #include "dlc_dupes.h"
+#include "../third_party/miniz/miniz.h"
 
 #include <windows.h>
 #include <cstdio>
@@ -42,13 +43,19 @@ Plan g_plan;
 }
 // GitHub #283 (r22 R1): the job thread is checking and removing duplicate DLC (install_poll reports it, not g_plan)
 static bool g_dupJob = false;
+// COGBox-linux: a .zip dropped or chosen (a disc image, title update or DLC as downloaded) is unpacked first into
+// <COGBox>\unzipped\<zip name>, then added as usual; the unpacked copy goes once it has been copied in (kept when the
+// game is used in place from it). g_zipJob: the unpacking job is running; g_zipKeep: what install_poll removes after.
+static bool g_zipJob = false;
+static int g_zipFor = -1;
+static std::string g_zipDir, g_zipItem, g_zipPending;
 static bool g_dupJobBad = false;   // set by that job under j.m
 static void dlc_refresh();
 
 static uint64_t free_space(const std::string &dir)
 {
     std::string d = dir;
-    while (!d.empty() && !dir_exists(d)) { size_t s = d.find_last_of('\\'); if (s == std::string::npos) break; d = d.substr(0, s); }
+    while (!d.empty() && !dir_exists(d)) { size_t s = d.find_last_of("\\/"); if (s == std::string::npos) break; d = d.substr(0, s); }
     ULARGE_INTEGER freeBytes;
     if (!GetDiskFreeSpaceExW(widen(d).c_str(), &freeBytes, nullptr, nullptr)) return ~0ull;
     return freeBytes.QuadPart;
@@ -151,7 +158,7 @@ static void worker(App *ap)
         // written fails here - with the old copy and its header untouched - instead of after the old copy is gone.
         std::wstring hdrTmp;
         if (p.dlc) {
-            make_dirs(p.headerFile.substr(0, p.headerFile.find_last_of('\\')));
+            make_dirs(p.headerFile.substr(0, p.headerFile.find_last_of("\\/")));
             hdrTmp = widen(p.headerFile) + L".new";
             FILE *f = _wfopen(hdrTmp.c_str(), L"wb");
             bool wrote = f && fwrite(p.header.data(), 1, p.header.size(), f) == p.header.size();
@@ -227,6 +234,116 @@ static void worker(App *ap)
     j.state = 2;
 }
 
+static bool ends_with_zip(const std::string &p)
+{
+    if (p.size() < 4) return false;
+    std::string e = p.substr(p.size() - 4);
+    for (char &c : e) c = (char)tolower((unsigned char)c);
+    return e == ".zip";
+}
+
+// What the zip held, to add: its only file (wherever it is), else its only top folder (a game folder), else the folder.
+static std::string zip_item(const std::string &dir)
+{
+    std::error_code ec;
+    std::filesystem::path only;
+    int files = 0;
+    for (auto it = std::filesystem::recursive_directory_iterator(cogbox_fspath(dir), ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+        if (it->is_regular_file(ec) && ++files == 1) only = it->path();
+    if (files == 1) return only.string();
+    std::filesystem::path at = cogbox_fspath(dir);
+    for (;;) {
+        std::vector<std::filesystem::path> kids;
+        bool hasFile = false;
+        for (auto &e : std::filesystem::directory_iterator(at, ec)) {
+            if (e.is_directory(ec)) kids.push_back(e.path()); else hasFile = true;
+        }
+        if (hasFile || kids.size() != 1) break;
+        at = kids[0];
+    }
+    return at.string();
+}
+
+static void unzip_worker(App *ap, std::string zip, std::string out)
+{
+    InstallJob &j = ap->job;
+    std::string err;
+    FILE *f = _wfopen(widen(zip).c_str(), L"rb");
+    mz_zip_archive z;
+    memset(&z, 0, sizeof z);
+    if (!f || !mz_zip_reader_init_cfile(&z, f, 0, 0)) err = "This .zip can't be read (damaged, or not a zip).";
+    uint64_t total = 0;
+    const mz_uint n = err.empty() ? mz_zip_reader_get_num_files(&z) : 0;
+    for (mz_uint i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (mz_zip_reader_file_stat(&z, i, &st) && !st.m_is_directory) total += st.m_uncomp_size;
+    }
+    if (err.empty()) {
+        ULARGE_INTEGER freeBytes;
+        make_dirs(out);
+        if (GetDiskFreeSpaceExW(widen(out).c_str(), &freeBytes, nullptr, nullptr) && freeBytes.QuadPart < total + (1ull << 30))
+            err = "Not enough free space to unpack the .zip (it needs " + std::to_string((total >> 20) + 1024) + " MB).";
+    }
+    j.total = total;
+    uint64_t done = 0;
+    for (mz_uint i = 0; err.empty() && i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&z, i, &st) || st.m_is_directory) continue;
+        std::string name = st.m_filename;
+        for (char &c : name) if (c == '\\') c = '/';
+        // never outside the folder (a name with .. or an absolute path)
+        if (name.empty() || name[0] == '/' || name.find("..") != std::string::npos || name.find(':') != std::string::npos) continue;
+        const std::string target = join(out, name);
+        const size_t cut = target.find_last_of("\\/");
+        if (cut != std::string::npos) make_dirs(target.substr(0, cut));
+        {
+            std::lock_guard<std::mutex> l(j.m);
+            j.current = name;
+        }
+        FILE *o = _wfopen(widen(target).c_str(), L"wb");
+        if (!o) { err = "Couldn't write " + name + " (is the disk full?)."; break; }
+        struct Ctx { FILE *o; InstallJob *j; uint64_t *done; } ctx{o, &j, &done};
+        auto cb = [](void *u, mz_uint64, const void *buf, size_t len) -> size_t {
+            Ctx *c = static_cast<Ctx *>(u);
+            if (c->j->cancel.load()) return 0;
+            const size_t w = fwrite(buf, 1, len, c->o);
+            *c->done += w;
+            c->j->done = *c->done;
+            return w;
+        };
+        const bool ok = mz_zip_reader_extract_to_callback(&z, i, cb, &ctx, 0);
+        fclose(o);
+        if (j.cancel.load()) { err = "cancelled"; break; }
+        if (!ok) { err = "The .zip is damaged: " + name + " didn't unpack."; break; }
+    }
+    if (f) { if (z.m_pState) mz_zip_reader_end(&z); fclose(f); }
+    std::lock_guard<std::mutex> l(j.m);
+    if (err.empty()) { g_zipItem = zip_item(out); j.state = 2; }
+    else { j.error = err; j.state = j.cancel.load() ? 4 : 3; }
+}
+
+static void unzip_start(App &a, const std::string &zip, int forGame)
+{
+    InstallJob &j = a.job;
+    if (j.th.joinable()) j.th.join();
+    std::string base = zip.substr(zip.find_last_of("\\/") + 1);
+    base = base.substr(0, base.size() - 4);
+    g_zipDir = join(join(exe_dir(), "unzipped"), base);
+    if (dir_exists(g_zipDir)) remove_tree(widen(g_zipDir));   // an earlier, interrupted try
+    g_zipFor = forGame;
+    g_zipJob = true;
+    j.cancel = false; j.done = 0; j.total = 0;
+    {
+        std::lock_guard<std::mutex> l(j.m);
+        j.what = "Unpacking the .zip";
+        j.current.clear(); j.error.clear(); j.result.clear();
+    }
+    j.game = forGame;
+    j.state = 1;
+    j.th = std::thread(unzip_worker, &a, zip, g_zipDir);
+}
+
 static void begin(App &a)
 {
     InstallJob &j = a.job;
@@ -287,6 +404,7 @@ void install_start(App &a, const std::string &path, int forGame)
 {
     if (a.job.state.load() == 1 || a.modal.open) return;
     if (a.run.proc) { set_message(a, "Close the game first.", true); return; }
+    if (ends_with_zip(path) && file_exists(path)) { unzip_start(a, path, forGame); return; }
     Plan p;
     p.source = path;
     std::filesystem::path res;
@@ -425,7 +543,31 @@ void install_poll(App &a)
     int s = j.state.load();
     if (s < 2) return;
     if (j.th.joinable()) j.th.join();
-    std::lock_guard<std::mutex> l(j.m);
+    std::unique_lock<std::mutex> l(j.m);
+    if (g_zipJob) {   // COGBox-linux: the .zip is unpacked - add what it held as usual
+        g_zipJob = false;
+        const std::string item = g_zipItem, dir = g_zipDir, error = j.error;
+        j.state = 0;
+        l.unlock();
+        if (s != 2) {
+            remove_tree(widen(dir));
+            if (s == 3) set_message(a, "Couldn't add it: " + error, true);
+            else set_message(a, "Cancelled - nothing was changed.", false);
+            return;
+        }
+        g_zipPending = dir;
+        install_start(a, item, g_zipFor);
+        if (a.job.state.load() == 0 && !a.modal.open) {   // not added (a message said why): nothing to keep
+            remove_tree(widen(dir));
+            g_zipPending.clear();
+        }
+        return;
+    }
+    // COGBox-linux: the unpacked .zip goes once its contents are copied in (kept when the game runs from it in place)
+    if (!g_zipPending.empty()) {
+        if (!(s == 2 && g_plan.inPlace)) remove_tree(widen(g_zipPending));
+        g_zipPending.clear();
+    }
     if (g_dupJob) {   // GitHub #283: Remove duplicates
         g_dupJob = false;
         set_message(a, j.result, g_dupJobBad);
@@ -579,7 +721,7 @@ DupDirs dup_dirs(const std::vector<DlcItem> &items, const std::vector<bool> &lin
 {
     DupDirs d;
     for (size_t i = 0; i < items.size(); i++)
-        if (!link[i]) d.push_back({ items[i].name, std::filesystem::path(widen(items[i].dir)) });
+        if (!link[i]) d.push_back({ items[i].name, cogbox_fspath((items[i].dir)) });
     return d;
 }
 
@@ -731,7 +873,7 @@ static void dup_remove_worker(App *ap, std::string root, std::vector<dlcdup::Pai
             const DlcItem *it = nullptr, *cv = nullptr;
             for (const DlcItem &o : items) { if (o.name == p.name) it = &o; if (o.name == p.cover) cv = &o; }
             // right before: neither folder became a link, and the package that covers it is still there
-            if (!it || !cv || dlcdup::is_link(std::filesystem::path(widen(it->dir))) || dlcdup::is_link(std::filesystem::path(widen(cv->dir))) ||
+            if (!it || !cv || dlcdup::is_link(cogbox_fspath((it->dir))) || dlcdup::is_link(cogbox_fspath((cv->dir))) ||
                 !dir_has_files(cv->dir)) { failed++; continue; }
             { std::lock_guard<std::mutex> l(j.m); j.current = it->name; }
             if (remove_tree(widen(it->dir))) { DeleteFileW(widen(it->header).c_str()); done++; }

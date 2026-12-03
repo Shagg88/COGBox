@@ -95,8 +95,21 @@ include(cmake/gn_translator_id.cmake)  # 0.7.0: the DXBC store keyed by the tran
 gn_translator_id(gn_layer0_xenos ${CMAKE_CURRENT_SOURCE_DIR}/src/layer0_xenos)
 include(${CMAKE_SOURCE_DIR}/cmake/spirv_opt.cmake)  # 0.6.1: SPIRV-Tools' optimiser for the Vulkan shader path
 gn_add_spirv_opt(gn_layer0_xenos ${CMAKE_SOURCE_DIR}/third_party)
+include(${CMAKE_SOURCE_DIR}/cmake/fsr_linux.cmake)  # COGBox-linux: AMD FSR 3.1 on Linux
+gn_add_fsr_linux(gn_layer0_xenos ${CMAKE_SOURCE_DIR}/third_party ${CMAKE_SOURCE_DIR}/src/layer0_xenos)
 # stb_image_write for PNG frame capture (public domain / MIT), from the pinned FLIP checkout (job 031).
 target_include_directories(gn_layer0_xenos PRIVATE third_party/flip/src/cpp/tool)
+if(NOT WIN32)
+    # Linux port: stb_image / stb_image_write (public domain) in third_party/stb
+    target_include_directories(gn_layer0_xenos PRIVATE third_party/stb)
+    # Linux port: the Windows-only developer tools are replaced by devtools/linux_devtools.cpp
+    set_source_files_properties(
+        src/layer0_xenos/devtools/crash_report.cpp
+        src/layer0_xenos/devtools/save_watch.cpp
+        src/layer0_xenos/devtools/system_report.cpp
+        PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_sources(gn_layer0_xenos PRIVATE src/layer0_xenos/devtools/linux_devtools.cpp)
+endif()
 target_link_libraries(gn_layer0_xenos PUBLIC rex::runtime)
 if(TARGET rex::renderdoc)  # notes/68 V3, job 375: the SDK's Vulkan headers include renderdoc_app.h; rex::runtime
     target_link_libraries(gn_layer0_xenos PRIVATE rex::renderdoc)  # doesn't pass its include folder on
@@ -331,11 +344,15 @@ add_custom_command(TARGET gow2 POST_BUILD
         ${CMAKE_SOURCE_DIR}/cogbox/licenses/PsychoV35-LICENSE.txt $<TARGET_FILE_DIR:gow2>/licenses/PsychoV35-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/cogbox/licenses/RenoDX-Grading-LICENSE.txt $<TARGET_FILE_DIR:gow2>/licenses/RenoDX-Grading-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow2>
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/assets/glyphs $<TARGET_FILE_DIR:gow2>/assets/glyphs
-    COMMENT "Copying dxcompiler.dll, dxil.dll, and assets/glyphs next to gow2.exe")
+    COMMENT "Copying the licenses and assets/glyphs next to gow2")
+if(WIN32)  # Linux port: no DXC (Vulkan only)
+    add_custom_command(TARGET gow2 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow2>
+        COMMENT "Copying dxcompiler.dll and dxil.dll next to gow2.exe")
+endif()
 
 # Upscalers (notes/64, notes/65): DLSS and FSR are built in when their SDKs are in third_party (never committed;
 # jobs 250 and 270 download them). GN_WITH_DLSS / GN_WITH_FSR switch one off (e.g. if a future SDK does

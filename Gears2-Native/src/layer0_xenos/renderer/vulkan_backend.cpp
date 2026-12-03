@@ -26,6 +26,7 @@
 // tests) are 1.4.
 // Our code (MIT).
 #include <xenos/renderer/gpu.h>
+#include <xenos/wait_event.h>  // COGBox-linux: the occlusion completion event on every platform
 
 #if defined(GN_HAVE_VULKAN_HEADERS) || __has_include(<vulkan/vulkan_core.h>)
 #define GN_VULKAN_BACKEND 1
@@ -56,6 +57,18 @@ std::unique_ptr<Backend> CreateVulkanBackend() { return nullptr; }
 
 #include <rex/filesystem.h>  // path_to_utf8 (F-12)
 #include <rex/logging/macros.h>
+#include <rex/cvar.h>
+
+// Linux port (REA/Frida 30 Nov: ~33% of a new texture's load was its guest-memory upload - per call an end of pass,
+// a full memory barrier and its own copy command, ~450 a frame entering a new area): with this on, uploads only copy
+// into the ring and are recorded together, as one copy command with all their regions, right before the next GPU
+// work (EndPass, which every dispatch / copy / submit goes through, or BeginPass) - as Xenia batches its shared memory.
+// (0.7.2 merge: the fork's gow2_renderer_vulkan_copy_threads is PR #534's --gow2_renderer_copy_threads upstream - one switch)
+REXCVAR_DEFINE_BOOL(gow2_renderer_vulkan_ring_sysmem, false, "Gears2",
+                    "Linux: upload ring in cached system memory instead of the 256 MB BAR (CPU copies into write-combined "
+                    "PCIe memory were 60% of new-texture time on an RX 580 without ReBAR)");
+REXCVAR_DEFINE_BOOL(gow2_renderer_vulkan_batch_guest_uploads, false, "Gears2",
+                    "Linux port: guest-memory uploads recorded as one batched copy before the next GPU work");
 
 #include <array>
 #include <functional>
@@ -1108,6 +1121,17 @@ class VulkanBackend final : public Backend {
     if (!RingAlloc(size, 16, at)) return;
     if (copy_pool_ && size >= 16384) copy_pool_->Add(ring_.mapped + at, data, size);  // waited for in Submit
     else std::memcpy(ring_.mapped + at, data, size);
+    if (batch_guest_uploads_) {   // Linux port: recorded with the others by FlushGuestCopies
+      if (!gcopies_.empty() && gcopies_.back().srcOffset + gcopies_.back().size == at &&
+          gcopies_.back().dstOffset + gcopies_.back().size == guest_physical)
+        gcopies_.back().size += size;   // contiguous in both: one region
+      else
+        gcopies_.push_back(VkBufferCopy{at, guest_physical, size});
+      stats_.upload_bytes += size;
+      stats_.guest_upload_bytes += size;
+      guest_written_ = true;
+      return;
+    }
     EndPass(2);
     GuestBarrier(false);
     VkBufferCopy c{at, guest_physical, size};
@@ -1547,7 +1571,7 @@ class VulkanBackend final : public Backend {
     if (samples) *samples = sum;
     return true;
   }
-#ifdef _WIN32
+  // COGBox-linux: on every platform now, through wait_event.h (Linux had no such event and still polled every 1 ms)
   // perf 22 Nov (code sweep; job 2204: 4.4 ms of query waits a frame on Vulkan): D3D12 hands the renderer thread a
   // Win32 event that fires when the GPU finishes the oldest pending query's work, so the idle renderer sleeps until
   // then; Vulkan had none and polled every 1 ms. A small waiter thread waits on the timeline semaphore for that value
@@ -1560,7 +1584,7 @@ class VulkanBackend final : public Backend {
     for (const GameQueryPart& part : q.parts) value = std::max(value, part.fence);
     if (!value || value > submitted_) return nullptr;  // not sent yet: the caller polls (and submits)
     if (!occ_waiter_.joinable()) {
-      occ_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+      occ_event_ = ::xenos::WaitEventCreate();
       if (!occ_event_) return nullptr;
       occ_waiter_ = std::thread([this] { OccWaiterLoop(); });
     }
@@ -1590,11 +1614,11 @@ class VulkanBackend final : public Backend {
       const VkResult r = vk_.vkWaitSemaphores(device_, &wi, 100ull * 1000 * 1000);  // 100 ms, then look again
       if (r == VK_SUCCESS) {
         done_value = target;
-        SetEvent(occ_event_);
+        ::xenos::WaitEventSet(occ_event_);
         ++occ_event_fires_;
       } else if (r != VK_TIMEOUT) {
         done_value = target;  // device lost or an error: wake the renderer (it polls and notices) and wait for a new value
-        SetEvent(occ_event_);
+        ::xenos::WaitEventSet(occ_event_);
       }
     }
   }
@@ -1606,7 +1630,7 @@ class VulkanBackend final : public Backend {
     }
     occ_wait_cv_.notify_one();
     occ_waiter_.join();
-    if (occ_event_) CloseHandle(occ_event_);
+    ::xenos::WaitEventClose(occ_event_);
     occ_event_ = nullptr;
   }
   std::thread occ_waiter_;
@@ -1614,11 +1638,8 @@ class VulkanBackend final : public Backend {
   std::condition_variable occ_wait_cv_;
   uint64_t occ_wait_value_ = 0;
   bool occ_wait_stop_ = false;
-  HANDLE occ_event_ = nullptr;
+  void* occ_event_ = nullptr;
   std::atomic<uint64_t> occ_event_fires_{0};
-#else
-  void StopOccWaiter() {}
-#endif
   void ReleaseOcclusionQuery(OcclusionHandle h) override {
     if (!h || h >= gq_queries_.size() || !gq_queries_[h].in_use) return;
     if (h == gq_open_) EndOcclusionQuery(h);
@@ -2822,7 +2843,19 @@ class VulkanBackend final : public Backend {
     }
     return t.bits_view;
   }
+  // Linux port: the batched guest uploads, as one copy (before the GPU work that may read them).
+  void FlushGuestCopies() {
+    if (gcopies_.empty() || gflushing_) return;
+    gflushing_ = true;
+    EndPass(2);
+    GuestBarrier(false);
+    vk_.vkCmdCopyBuffer(C(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT), ring_.buffer, guest_.buffer, uint32_t(gcopies_.size()),
+                        gcopies_.data());
+    gcopies_.clear();
+    gflushing_ = false;
+  }
   bool BeginPass() {
+    if (!gcopies_.empty()) FlushGuestCopies();   // Linux port: uploads first (this ends an open pass)
     if (in_pass_) return true;
     if (targets_.bits)  // patch 0087: a bits (UINT) attachment view needs a mutable image
       for (uint32_t i = 0; i < targets_.count; ++i)
@@ -2912,6 +2945,9 @@ class VulkanBackend final : public Backend {
   // 3 texture upload, 4 compute dispatch, 5 clear, 6 a draw reads a texture written in the pass, 7 readback / copy,
   // 8 submit, 9 texture created / destroyed.
   void EndPass(uint32_t why = 0) {
+    // Linux port: batched uploads before the next GPU work - not for a new texture's first clear (why 9), which only
+    // writes that image, so a burst of new textures keeps one batch
+    if (!gflushing_ && !gcopies_.empty() && why != 9) FlushGuestCopies();
     if (cs_run_open_ && why != 4) FullBarrier();  // vkpass049: anything but another dispatch waits for the run
     if (why != 1) outside_dirty_ = true;  // patch 0089: GPU work outside a pass follows (or a submit / an unknown)
     if (!in_pass_) return;
@@ -3862,7 +3898,8 @@ class VulkanBackend final : public Backend {
     if (!MakeBuffer(ring, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                               VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, ring_, true,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+                    REXCVAR_GET(gow2_renderer_vulkan_ring_sysmem) ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT
+                                                                  : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
       error = "upload ring";
       return false;
     }
@@ -5120,6 +5157,9 @@ class VulkanBackend final : public Backend {
   TargetSet targets_;
   TextureHandle free_hint_ = 1;  // no free texture slot below this one (CreateTexture's search start)
   bool in_pass_ = false;
+  std::vector<VkBufferCopy> gcopies_;   // Linux port: guest uploads waiting for FlushGuestCopies
+  bool gflushing_ = false;
+  const bool batch_guest_uploads_ = REXCVAR_GET(gow2_renderer_vulkan_batch_guest_uploads);
   // --gow2_renderer_copy_threads (BackendOptions::copy_threads, as the D3D12 backend's job 171) on Vulkan: guest -> ring
   // copies spread over worker threads. A new-area burst is 100-260 textures of guest memory copied by the render thread
   // alone (~60% of the burst's time, measured with perf on an FX-6300); the copies only have to land before the list's
@@ -5129,7 +5169,11 @@ class VulkanBackend final : public Backend {
     explicit CopyPool(int n) {
       for (int i = 0; i < n; ++i) threads.emplace_back([this] {
 #ifdef _WIN32
-        SetThreadDescription(GetCurrentThread(), L"VkGuestCopy");
+        // (0.7.2 merge: looked up as the D3D12 backend does - a direct import would stop the game from starting on
+        // Windows / Wine builds without it)
+        using SetDesc = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+        if (auto fn = reinterpret_cast<SetDesc>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")))
+          fn(GetCurrentThread(), L"VkGuestCopy");
 #else
         pthread_setname_np(pthread_self(), "VkGuestCopy");
 #endif

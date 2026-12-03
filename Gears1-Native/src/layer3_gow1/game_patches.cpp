@@ -16,10 +16,14 @@
 #include <filesystem>
 #include <system_error>
 #include <immintrin.h>
+#ifndef _WIN32
+#include <xenos/win_compat.h>  // Linux port: QueryPerformanceCounter, Sleep
+#endif
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging/macros.h>
+#include <rex/memory/utils.h>  // Linux port: rex::memory::Protect (VirtualProtect / mprotect)
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
 #include <rex/ppc/func.h>
@@ -823,14 +827,14 @@ void Gow1ApplyDataPatchesIfRequested(rex::Runtime* runtime) {
   for (const Poke& k : {Poke{0x82F9779Bu, 1, 0, "GUseTilingCode"}, Poke{0x82F97733u, 1, 4, "GTilingMode"}}) {
     uint8_t* p = runtime->memory()->TranslateVirtual<uint8_t*>(k.addr);
     if (!p || *p != k.expect) { REXLOG_WARN("gow1_tiling_off: {} at {:08X} is {}, not {} - not changed", k.what, k.addr, p ? int(*p) : -1, k.expect); continue; }
-#ifdef _WIN32
-    DWORD old_protect = 0;
-    if (!VirtualProtect(p, 1, PAGE_READWRITE, &old_protect)) { REXLOG_WARN("gow1_tiling_off: {} could not be unlocked", k.what); continue; }
+    // Linux port: rex::memory::Protect (VirtualProtect / mprotect), page-aligned for mprotect (the POSIX Protect does
+    // not align by itself; a plain store into a read-only page faults)
+    const size_t page = rex::memory::page_size();
+    void* first = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(p) & ~uintptr_t(page - 1));
+    rex::memory::PageAccess old_access = rex::memory::PageAccess::kReadOnly;
+    if (!rex::memory::Protect(first, page, rex::memory::PageAccess::kReadWrite, &old_access)) { REXLOG_WARN("gow1_tiling_off: {} could not be unlocked", k.what); continue; }
     *p = k.value;
-    VirtualProtect(p, 1, old_protect, &old_protect);
-#else
-    *p = k.value;
-#endif
+    rex::memory::Protect(first, page, old_access, nullptr);
     REXLOG_INFO("gow1_tiling_off: {} {} -> {}", k.what, k.expect, k.value);
   }
 }

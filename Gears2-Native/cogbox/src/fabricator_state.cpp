@@ -491,7 +491,7 @@ void fab_state_poll(App &a)
             // "Update Horde Bank 1.0 to 1.1?" - the name and versions as the mod gives them (not translated)
             // review r369 F9: a mod is told apart by its Name only (until Nexus ids), so the question shows which file and
             // author the new version comes from, and says so when the author isn't the installed one's
-            const std::string zipName = narrow(std::filesystem::path(widen(j->zip)).filename().wstring());
+            const std::string zipName = narrow(cogbox_fspath((j->zip)).filename().wstring());
             const std::string newAuthor = j->info.author;
             std::string who = "\n\n" + trf("From: {1}", { zipName }) + (newAuthor.empty() ? "" : " - " + trf("by {1}", { newAuthor }));
             if (!oldAuthor.empty() && lower_s(newAuthor) != lower_s(oldAuthor))

@@ -14,6 +14,12 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/uio.h>
+#include <unistd.h>
+#include <cstdio>
+#include <fstream>
+#include <vector>
 #endif
 
 namespace ue3::obj {
@@ -26,7 +32,7 @@ uint32_t g_names = 0, g_objects = 0, g_objectCount = 0, g_namesVar = 0, g_object
 std::unordered_map<std::string, uint32_t> g_classCache;
 bool NameKey(const std::string& full, uint32_t* index, uint32_t* number);  // below
 
-uint32_t Swap(uint32_t v) { return _byteswap_ulong(v); }
+uint32_t Swap(uint32_t v) { return __builtin_bswap32(v); }
 
 uint8_t* Host(uint32_t address) {
   auto* rt = rex::Runtime::instance();
@@ -35,6 +41,18 @@ uint8_t* Host(uint32_t address) {
 
 // only plain committed memory: a guard page (guest stacks) would lose its guard, and the GPU register pages fault on
 // purpose for the emulated device; neither may be touched from here
+#ifndef _WIN32
+// Linux port (as Gears 2's): process_vm_readv / writev on our own process fail with EFAULT on a bad page instead of faulting.
+bool SafeRead(void* out, const void* src, size_t size) {
+  struct iovec local{out, size}, remote{const_cast<void*>(src), size};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(size);
+}
+bool PageReadable(const uint8_t* host) {
+  uint8_t b;
+  return host && SafeRead(&b, host, 1);
+}
+bool CopyRaw(void* out, const void* src, size_t size) { return SafeRead(out, src, size); }
+#else
 bool PageReadable(const uint8_t* host) {
   // the last readable region, per thread: most reads land in the same few regions (VirtualQuery is a system call)
   static thread_local const uint8_t *lo = nullptr, *hi = nullptr;
@@ -57,6 +75,7 @@ bool CopyRaw(void* out, const void* src, size_t size) {
     return false;
   }
 }
+#endif
 
 // guest pages (4 KB) seen readable: a committed page without a guard stays so (one that is freed later is caught by
 // CopyRaw's handler), so each is asked about once. A name lookup alternates between the names table and each name's
@@ -84,6 +103,130 @@ bool Copy(uint32_t address, void* out, size_t size) {
   return false;
 }
 
+// COGBox-linux: Read32 of many addresses at once (0 where unreadable). On Linux each checked read is a
+// process_vm_readv call; the path-choice watcher (Gears 3, on by default) read the class of ~37,000 objects every 15
+// engine ticks that way: a 30 ms tick twice a second at 30 fps - the game's movement judder (1 Dec, Radeon 680M:
+// 35-37 slow ticks per 600 -> 0-2 with the watcher off). Here up to 1024 reads go in one call; a bad page fails only
+// its own read (the call stops at the first failing element, which is skipped and asked about again). Windows: Read32.
+void Read32Many(const uint32_t* addrs, uint32_t* out, size_t n) {
+#ifndef _WIN32
+  constexpr size_t kChunk = 1024;   // IOV_MAX
+  std::vector<struct iovec> local, remote;
+  std::vector<size_t> idx;
+  local.reserve(kChunk), remote.reserve(kChunk), idx.reserve(kChunk);
+  for (size_t i = 0; i < n;) {
+    local.clear(), remote.clear(), idx.clear();
+    for (; i < n && idx.size() < kChunk; ++i) {
+      out[i] = 0;
+      const uint32_t a = addrs[i];
+      if (a < 0x10000 || uint64_t(a) + 4 > 0xC0000000ull || (a >= 0x7FC00000 && a < 0x80000000)) continue;
+      if (!GuestPageReadable(a & ~4095u) || !GuestPageReadable((a + 3) & ~4095u)) continue;
+      local.push_back({&out[i], 4});
+      remote.push_back({Host(a), 4});
+      idx.push_back(i);
+    }
+    for (size_t done = 0; done < idx.size();) {
+      const size_t left = idx.size() - done;
+      const ssize_t r = process_vm_readv(getpid(), local.data() + done, left, remote.data() + done, left, 0);
+      done += r > 0 ? size_t(r) / 4 : 0;   // whole elements only (never split)
+      if (done < idx.size()) {             // this one failed: freed since its page was seen
+        const size_t k = idx[done++];
+        out[k] = 0;
+        g_readablePages[addrs[k] >> 17].fetch_and(~(1u << ((addrs[k] >> 12) & 31)), std::memory_order_relaxed);
+        const uint32_t e = addrs[k] + 3;
+        g_readablePages[e >> 17].fetch_and(~(1u << ((e >> 12) & 31)), std::memory_order_relaxed);
+      }
+    }
+    for (size_t j : idx) out[j] = Swap(out[j]);
+  }
+#else
+  for (size_t i = 0; i < n; ++i) out[i] = Read32(addrs[i]);
+#endif
+}
+
+// COGBox-linux: n reads of `each` bytes (out: n * each bytes; a failed read is left all zeros), batched as Read32Many
+void ReadBytesMany(const uint32_t* addrs, uint8_t* out, size_t each, size_t n) {
+  std::memset(out, 0, each * n);
+#ifndef _WIN32
+  constexpr size_t kChunk = 1024;   // IOV_MAX
+  std::vector<struct iovec> local, remote;
+  std::vector<size_t> idx;
+  for (size_t i = 0; i < n;) {
+    local.clear(), remote.clear(), idx.clear();
+    for (; i < n && idx.size() < kChunk; ++i) {
+      const uint32_t a = addrs[i];
+      if (a < 0x10000 || uint64_t(a) + each > 0xC0000000ull || (a >= 0x7FC00000 && a < 0x80000000)) continue;
+      bool ok = true;
+      for (uint32_t page = a & ~4095u; ok && page <= uint32_t(a + each - 1); page += 4096) ok = GuestPageReadable(page);
+      if (!ok) continue;
+      local.push_back({out + i * each, each});
+      remote.push_back({Host(a), each});
+      idx.push_back(i);
+    }
+    for (size_t done = 0; done < idx.size();) {
+      const size_t left = idx.size() - done;
+      const ssize_t r = process_vm_readv(getpid(), local.data() + done, left, remote.data() + done, left, 0);
+      done += r > 0 ? size_t(r) / each : 0;   // whole elements only (never split)
+      if (done < idx.size()) {                // this one failed: freed since its page was seen
+        const size_t k = idx[done++];
+        std::memset(out + k * each, 0, each);
+        for (uint32_t page = addrs[k] & ~4095u; page <= uint32_t(addrs[k] + each - 1); page += 4096)
+          g_readablePages[page >> 17].fetch_and(~(1u << ((page >> 12) & 31)), std::memory_order_relaxed);
+      }
+    }
+  }
+#else
+  for (size_t i = 0; i < n; ++i)
+    if (!Copy(addrs[i], out + i * each, each)) std::memset(out + i * each, 0, each);
+#endif
+}
+
+// one word of each object (at offset off), read in batches (Read32Many)
+std::vector<uint32_t> FieldOfEach(const std::vector<uint32_t>& objs, uint32_t off) {
+  std::vector<uint32_t> addrs(objs.size()), out(objs.size());
+  for (size_t i = 0; i < objs.size(); ++i) addrs[i] = objs[i] + off;
+  Read32Many(addrs.data(), out.data(), objs.size());
+  return out;
+}
+// the non-null objects of a raw (big-endian) table slice
+std::vector<uint32_t> TableObjects(const std::vector<uint32_t>& table) {
+  std::vector<uint32_t> objs;
+  objs.reserve(table.size());
+  for (uint32_t raw : table)
+    if (const uint32_t o = Swap(raw)) objs.push_back(o);
+  return objs;
+}
+
+#ifndef _WIN32
+// Linux port (as Gears 2's): the readable mappings of [from, to) from /proc/self/maps (no SEH: the one-time search
+// runs on regions the kernel lists as readable at that moment).
+template <class F>
+void ForEachRegion(uint64_t from, uint64_t to, F&& f) {
+  auto* rt = rex::Runtime::instance();
+  if (!rt) return;
+  const uintptr_t base = reinterpret_cast<uintptr_t>(rt->virtual_membase());
+  std::ifstream maps("/proc/self/maps");
+  std::vector<std::pair<uint64_t, uint64_t>> runs;
+  for (std::string line; std::getline(maps, line);) {
+    unsigned long lo = 0, hi = 0;
+    char perms[5] = {};
+    if (std::sscanf(line.c_str(), "%lx-%lx %4s", &lo, &hi, perms) != 3 || perms[0] != 'r') continue;
+    if (hi <= base + from || lo >= base + to) continue;
+    const uint64_t a = std::max<uint64_t>(lo - base, from), e = std::min<uint64_t>(hi - base, to);
+    if (!runs.empty() && runs.back().second == a) runs.back().second = e; else runs.emplace_back(a, e);
+  }
+  for (auto [a, e] : runs) {
+    // the GPU register pages fault on purpose for the emulated device: split around them
+    const uint64_t gl = 0x7FC00000, gh = 0x80000000;
+    if (a < gh && e > gl) {
+      if (a < gl && !f(uint32_t(a), Host(uint32_t(a)), size_t(gl - a))) return;
+      if (e > gh && !f(uint32_t(gh), Host(uint32_t(gh)), size_t(e - gh))) return;
+      continue;
+    }
+    if (!f(uint32_t(a), Host(uint32_t(a)), size_t(e - a))) return;
+  }
+}
+#else
 template <class F>
 bool GuardedScan(F& f, uint32_t a, const uint8_t* host, size_t n) {
   bool r = true;
@@ -108,6 +251,7 @@ void ForEachRegion(uint64_t from, uint64_t to, F&& f) {
     a = end;
   }
 }
+#endif
 
 std::string EntryName(uint32_t entry) {
   char buf[96] = {};
@@ -249,6 +393,12 @@ bool Readable(uint32_t address, uint32_t size) {
 
 // 0.6.0 review: the readable-page bitmap (GuestPageReadable) never forgets a page, so a page the game freed since it
 // was read still passes Readable; the write itself is caught like CopyRaw's read, and that page is asked about again.
+#ifndef _WIN32
+bool WriteRaw(void* dst, const void* src, size_t size) {
+  struct iovec local{const_cast<void*>(src), size}, remote{dst, size};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(size);
+}
+#else
 bool WriteRaw(void* dst, const void* src, size_t size) {
   __try {
     std::memcpy(dst, src, size);
@@ -257,6 +407,7 @@ bool WriteRaw(void* dst, const void* src, size_t size) {
     return false;
   }
 }
+#endif
 
 void ForgetPage(uint32_t address) {
   if (address < 0xC0000000u) g_readablePages[address >> 17].fetch_and(~(1u << ((address >> 12) & 31)), std::memory_order_relaxed);
@@ -323,9 +474,11 @@ uint32_t FindClassRange(const char* name, uint32_t first, uint32_t count, uint32
   std::vector<uint32_t> table(count);
   if (!count || !Copy(g_objects + 4 * first, table.data(), table.size() * 4)) return 0;
   uint32_t found = 0;
-  for (uint32_t raw : table) {
-    const uint32_t o = Swap(raw);
-    if (!o || Read32(o + 44) != index || Read32(o + 48) != number) continue;
+  const std::vector<uint32_t> objs = TableObjects(table);
+  const std::vector<uint32_t> names = FieldOfEach(objs, 44);   // COGBox-linux: batched (Read32Many)
+  for (size_t i = 0; i < objs.size(); ++i) {
+    const uint32_t o = objs[i];
+    if (names[i] != index || Read32(o + 48) != number) continue;
     const uint32_t c = ClassOf(o);
     if (c && Read32(c + 44) == classIndex) { found = o; break; }
   }
@@ -347,13 +500,16 @@ uint32_t FindClass(const char* name) {
   uint32_t index = 0, number = 0, classIndex = 0, classNumber = 0;
   if (NameKey(name, &index, &number) && NameKey("Class", &classIndex, &classNumber)) {
     std::vector<uint32_t> table(g_objectCount);
-    if (g_objectCount && Copy(g_objects, table.data(), table.size() * 4))
-      for (uint32_t raw : table) {
-        const uint32_t o = Swap(raw);
-        if (!o || Read32(o + 44) != index || Read32(o + 48) != number) continue;
+    if (g_objectCount && Copy(g_objects, table.data(), table.size() * 4)) {
+      const std::vector<uint32_t> objs = TableObjects(table);
+      const std::vector<uint32_t> names = FieldOfEach(objs, 44);   // COGBox-linux: batched (Read32Many)
+      for (size_t i = 0; i < objs.size(); ++i) {
+        const uint32_t o = objs[i];
+        if (names[i] != index || Read32(o + 48) != number) continue;
         const uint32_t c = ClassOf(o);
         if (c && Read32(c + 44) == classIndex) { found = o; break; }
       }
+    }
   }
   if (found) {
     std::lock_guard lock(g_mutex);
@@ -394,8 +550,25 @@ bool NameKey(const std::string& full, uint32_t* index, uint32_t* number) {
   if (!g_names) return false;
   // up to the table's count (TArray {data, count, max} in the engine's global; empty slots are skipped)
   const uint32_t count = g_namesVar ? std::min<uint32_t>(Read32(g_namesVar + 4), 2000000) : 1000000;
-  for (; scanned < count; scanned++)
-    if (const uint32_t entry = Read32(g_names + 4 * scanned)) byText.emplace(EntryName(entry), scanned);
+  // COGBox-linux: in batches (Read32Many / ReadBytesMany): ~100-200k names were two syscalls each on Linux, a
+  // 150-300 ms game-thread hitch for the first class looked up (the path-choice watcher, say)
+  while (scanned < count) {
+    const uint32_t n = std::min<uint32_t>(count - scanned, 8192);
+    std::vector<uint32_t> addrs(n), entries(n);
+    for (uint32_t i = 0; i < n; ++i) addrs[i] = g_names + 4 * (scanned + i);
+    Read32Many(addrs.data(), entries.data(), n);
+    std::vector<uint32_t> text_at, slot;
+    for (uint32_t i = 0; i < n; ++i)
+      if (entries[i]) text_at.push_back(entries[i] + 8), slot.push_back(scanned + i);
+    constexpr size_t kText = 95;   // as EntryName
+    std::vector<uint8_t> text(text_at.size() * kText);
+    ReadBytesMany(text_at.data(), text.data(), kText, text_at.size());
+    for (size_t k = 0; k < text_at.size(); ++k) {
+      const char* t = reinterpret_cast<const char*>(text.data() + k * kText);
+      byText.emplace(std::string(t, strnlen(t, kText)), slot[k]);
+    }
+    scanned += n;
+  }
   const auto it = byText.find(base);
   if (it == byText.end()) return false;
   *index = it->second;
@@ -410,10 +583,10 @@ uint32_t FindObject(const char* name) {
   if (!NameKey(name, &index, &number)) return 0;   // (a name nothing has made yet: no such object)
   std::vector<uint32_t> table(g_objectCount);
   if (!g_objectCount || !Copy(g_objects, table.data(), table.size() * 4)) return 0;
-  for (uint32_t raw : table) {
-    const uint32_t o = Swap(raw);
-    if (o && Read32(o + 44) == index && Read32(o + 48) == number) return o;
-  }
+  const std::vector<uint32_t> objs = TableObjects(table);
+  const std::vector<uint32_t> names = FieldOfEach(objs, 44);   // COGBox-linux: batched (Read32Many)
+  for (size_t i = 0; i < objs.size(); ++i)
+    if (names[i] == index && Read32(objs[i] + 48) == number) return objs[i];
   return 0;
 }
 
@@ -429,26 +602,46 @@ std::vector<uint32_t> AllObjects() {
   return out;
 }
 
-std::vector<uint32_t> FindInstancesOf(uint32_t cls) {
+namespace {
+// COGBox-linux: (cls, class) -> the class is cls or derives from it, kept between calls (classes are not freed while
+// in use, as FindInstancesOfRange's cache). FindInstancesOf rebuilt it on every call: a class-chain walk of single
+// reads (each a syscall on Linux) for every class in the table, ~15-30k reads a call (checkpoint stream, squad slots).
+bool DerivesCached(uint32_t cls, uint32_t c) {
+  static std::mutex m;
+  static std::unordered_map<uint64_t, bool> cache;
+  const uint64_t key = (uint64_t(cls) << 32) | c;
+  {
+    std::lock_guard lock(m);
+    if (const auto it = cache.find(key); it != cache.end()) return it->second;
+  }
+  bool sub = false;
+  for (uint32_t k = c, guard = 0; k && guard < 64; k = Read32(k + 64), guard++)
+    if (k == cls) { sub = true; break; }
+  std::lock_guard lock(m);
+  if (cache.size() > 65536) cache.clear();
+  cache.emplace(key, sub);
+  return sub;
+}
+}  // namespace
+
+namespace {
+std::vector<uint32_t> InstancesOf(uint32_t cls, bool with_defaults) {
   std::vector<uint32_t> out;
-  std::unordered_map<uint32_t, bool> isSub;  // class -> derives from cls
-  for (uint32_t o : AllObjects()) {
-    const uint32_t c = ClassOf(o);
-    if (!c) continue;
-    auto it = isSub.find(c);
-    if (it == isSub.end()) {
-      bool sub = false;
-      for (uint32_t k = c, guard = 0; k && guard < 64; k = Read32(k + 64), guard++)
-        if (k == cls) {
-          sub = true;
-          break;
-        }
-      it = isSub.emplace(c, sub).first;
-    }
-    if (it->second && ObjectName(o).rfind("Default__", 0) != 0) out.push_back(o);
+  if (!cls) return out;
+  const std::vector<uint32_t> objs = AllObjects();
+  const std::vector<uint32_t> classes = FieldOfEach(objs, 52);   // COGBox-linux: batched (Read32Many)
+  for (size_t i = 0; i < objs.size(); ++i) {
+    const uint32_t o = objs[i], c = classes[i];
+    if (!c || !DerivesCached(cls, c)) continue;
+    if (!with_defaults && ObjectName(o).rfind("Default__", 0) == 0) continue;
+    out.push_back(o);
   }
   return out;
 }
+}  // namespace
+
+std::vector<uint32_t> FindInstancesOf(uint32_t cls) { return InstancesOf(cls, false); }
+std::vector<uint32_t> FindInstancesOfWithDefaults(uint32_t cls) { return InstancesOf(cls, true); }
 
 std::vector<uint32_t> FindInstancesOfRange(uint32_t cls, uint32_t first, uint32_t count, uint32_t* total) {
   std::vector<uint32_t> out;
@@ -467,10 +660,10 @@ std::vector<uint32_t> FindInstancesOfRange(uint32_t cls, uint32_t first, uint32_
   static std::unordered_map<uint64_t, bool> isSub;  // (cls, class) -> derives (classes are not freed while in use)
   std::lock_guard isSubLock(isSubMutex);
   if (isSub.size() > 65536) isSub.clear();
-  for (uint32_t raw : table) {
-    const uint32_t o = Swap(raw);
-    if (!o) continue;
-    const uint32_t c = ClassOf(o);
+  const std::vector<uint32_t> objs = TableObjects(table);
+  const std::vector<uint32_t> classes = FieldOfEach(objs, 52);   // COGBox-linux: batched (Read32Many)
+  for (size_t i = 0; i < objs.size(); ++i) {
+    const uint32_t o = objs[i], c = classes[i];
     if (!c) continue;
     const uint64_t key = (uint64_t(cls) << 32) | c;
     auto it = isSub.find(key);

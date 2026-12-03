@@ -338,6 +338,14 @@ std::vector<Option> make_options(Game g) {
                "screen's size; at 1440p, 4K and 5K on a smaller screen the game's own picture is sharpened and then resized, "
                "so it looks milder. On Steam Deck / Linux / Mac (Wine / Proton) it can make text and "
                "some textures look wrong (GitHub #59) - if so, turn it off.", 0), "presentsharpen");
+    // COGBox-linux: AMD FSR 1.0 (EASU + RCAS) for every enlarging to the window - the shared renderer's resize pass with
+    // --gow2_present_upscale_filter=fsr. Saved by index: 0 = Lanczos (as before), 1 = FSR 1.0.
+    add(choice("UpscaleFilter", "Upscaling filter", Tab::Graphics, PG, { "Lanczos", "AMD FSR 1.0" }, 0,
+               "How the picture is enlarged to your screen when the game draws fewer lines than the screen has (720p on a "
+               "1080p or 1440p screen, the upscaled 1080p / 768p / 900p): Lanczos (as before) or AMD FidelityFX FSR 1.0 - "
+               "edge-adaptive upscaling (EASU) followed by its sharpening (RCAS; Sharpening's strength, Medium if Off). "
+               "Any GPU, light on performance. Not a temporal upscaler: no effect when the game draws at your screen's size or above.",
+               0), "fsr1");
     add(choice("AAMode", "Anti-aliasing", Tab::Graphics, PG, { "Off", "SMAA (recommended)", "FSR (FSR 4 on RX 6000 or newer, FSR 3.1 otherwise)", "DLSS (NVIDIA RTX, experimental)", "(no longer offered)",   /* fsr049 */   /* 0.4.7: DLSS tested clean in G2/G3/GJ; 0.6.4 (Shagg 16 Nov, GitHub #345): experimental again - scene scaling in Gears 3 / Judgment */
                  "SMAA T2x (temporal)" }, 1,   /* Shagg 11-06: SMAA by default */
                "SMAA: light, sharp, any GPU. FSR: AMD's temporal anti-aliasing / upscaler for the 3D scene - FSR 4 on RX 6000 or "
@@ -847,11 +855,20 @@ bool cap_file(const Environment& e, const std::string& n) { return e.cap.file_ne
 // fsr049: FSR upscaling on Vulkan - the exe has the AMD FSR SDK 2.4 Vulkan upscaler (its switch's description, a long
 // literal, is searched: short names can be split by the compiler) and AMD's Vulkan loader + upscaler DLLs are there.
 bool fsr_vulkan(const Environment& e) {
+#ifdef COGBOX_WIN32_SHIM
+    // COGBox-linux: the native games carry AMD FSR 3.1 built for Linux (libamd_fidelityfx_vk.so in their lib folder)
+    if (e.native) return cap_exe(e, "AMD FSR 3.1 for Linux upscaling");
+#endif
     return cap_exe(e, "AMD FSR SDK 2.4 Vulkan upscaler") && cap_file(e, "amd_fidelityfx_loader_vk.dll") &&
            cap_file(e, "amd_fidelityfx_upscaler_vk.dll");
 }
 // Review: and the player turned "FSR on Vulkan (experimental)" on (--gow2_fsr_vulkan defaults to false)
-bool fsr_vulkan_on(const Settings& s, const Environment& e) { return s.b("FsrVulkan") && fsr_vulkan(e); }
+bool fsr_vulkan_on(const Settings& s, const Environment& e) {
+#ifdef COGBOX_WIN32_SHIM
+    if (e.native) return fsr_vulkan(e);   // COGBox-linux: no "FSR on Vulkan (experimental)" box natively - Vulkan is all there is
+#endif
+    return s.b("FsrVulkan") && fsr_vulkan(e);
+}
 int ultrawide_sharp_scale(Game g, const Settings& s, const Environment& e) {
     const Option* uw = find_option(g, "Ultrawide");   // as build_args' on(): only when Ultrawide is really sent
     const bool wide = uw && s.b("Ultrawide") && available(*uw, g, effective_version(g, s, e), s, e).ok;
@@ -1001,6 +1018,7 @@ bool framegen_choice_hidden(int index, const Environment& env) {
 
 // Notes/83: the game runs on Vulkan - chosen, or Proton / Wine's Automatic / Vulkan (as in the arguments below)
 bool runs_vulkan(const Settings& s, const Environment& env) {
+    if (env.native) return true;   // Linux port: the native build has only the Vulkan renderer
     if (env.mac) return false;   // r4 bug 1: never Vulkan on a Mac (CrossOver's Vulkan 1.2; the renderer needs 1.3)
     const int wapi = s.i("WineApi");
     // 0.6.8 (GitHub #443, Shagg 24 Nov): Automatic is DirectX 12 under Proton / Wine too (smoother than Vulkan on Steam
@@ -1020,6 +1038,11 @@ bool fg_vk_nvidia_warning(const Settings& s, const Environment& env) {
 
 Availability framegen_choice_available(int index, const Environment& env, bool vulkan) {
     Availability a;
+    if (env.native) {   // COGBox-linux: AMD FidelityFX and NVIDIA Streamline are Windows libraries (and the engine cap
+        a.ok = false;    // would still be halved for frames nobody generates)
+        a.why = "Native Linux build: frame generation isn't available (its AMD / NVIDIA libraries are Windows-only).";
+        return a;
+    }
     // GitHub #397: AMD FSR frame generation on a Ryzen 5 3500U's Vega 8 (2 GB of its own, Windows) - slow, late
     // controls, and the game ended (0xC0000409) inside AMD's library as the frame-generation context was made. Frame
     // generation needs spare GPU time and video memory that such graphics do not have (AMD lists RX 5000 and up), so
@@ -1106,6 +1129,8 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
             return no(not_yet(gi, f == "start" ? "its chapter list is coming" : "needs its chapter list"));
     } else if (f == "presentsharpen") {   // GitHub #496: the shared renderer's present RCAS
         if (!cap_exe(env, "gow2_present_sharpen")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "fsr1") {   // COGBox-linux: the resize pass's FSR 1 EASU (its cvar's description names it)
+        if (!cap_exe(env, "AMD FidelityFX FSR 1's edge-adaptive EASU")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "fpsdetails") {   // GitHub #516: 0.7.0 review - greyed for an exe without the details line
         if (!cap_exe(env, "gow2_fps_bar_details")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "loglevel") {   // docs/logging.md: the shared renderer's frame log (layer 0) marks an exe that has the switches
@@ -1237,7 +1262,7 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
             "Judgment trigger pulses for Xbox pads", "Gears 1 trigger pulses for Xbox pads"};
         if (!cap_rt(env, "Xbox impulse triggers: games that support it") || !cap_exe(env, k_pulses[gi]))
             return no(not_yet(gi, "needs its next build"));
-        if (env.wine) return no("Not under Proton / Wine.");
+        if (env.wine) return no(env.native ? "Not on Linux." : "Not under Proton / Wine.");
     } else if (f == "classicbuttons") {   // Shagg 24 Nov: Judgment only, through pad_remap (SDK patch 55)
         if (g != Game::Judgment) return no("Judgment only - the other games already use this layout.");
         if (!cap_rt(env, "pad_remap")) return no(not_yet(gi, "needs the next runtime (SDK patch 55)"));
@@ -1283,7 +1308,13 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "walkkey") {   // GitHub #125: SDK patch 60 (the 0.4.5 runtime)
         if (!cap_rt(env, "keybind_walk")) return no(not_yet(gi, "needs its next build (SDK patch 60)"));
     } else if (f == "vsync") {   // launcher patch 0155
+#ifdef COGBOX_WIN32_SHIM
+        // COGBox-linux: the native runtime has no DirectX 12 (so no d3d12_present_vsync) and the option was hidden as
+        // "needs its next build"; on Vulkan vsync is the present mode (IMMEDIATE switched off, below)
+        if (!cap_rt(env, "vulkan_allow_present_mode_immediate")) return no(not_yet(gi, "needs its next build"));
+#else
         if (!cap_rt(env, "d3d12_present_vsync")) return no(not_yet(gi, "needs its next build (SDK patch 37)"));
+#endif
     }
     return Availability();
 }
@@ -1516,6 +1547,8 @@ static int sharpening_level(Game g, Version ver, const Settings& s, const Enviro
     return o && v >= 1 && v <= 3 && can(g, o->feature, ver, env).ok ? v : 0;
 }
 
+static std::string native_why(const Environment& env, std::string why);   // COGBox-linux (below, beside wine_note)
+static std::string native_why(const Environment& env, std::string why);   // COGBox-linux (below, beside wine_note)
 Availability available(const Option& o, Game g, Version ver, const Settings& s, const Environment& env) {
     Availability a;
     if (!o.feature.empty()) a = can(g, o.feature, ver, env);
@@ -1535,7 +1568,7 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
     else if (o.id == "FrameGen" && runs_vulkan(s, env)) {   // job 521; notes/83: AMD FSR frame generation on Vulkan
         const Availability v = framegen_choice_available(1, env, true);
         if (!v.ok) { a.ok = false; a.why = "DirectX 12 only for now. " + v.why; return a; }
-    } else if (o.id == "FrameGen" && env.wine) { a.ok = false; a.why = env.mac ? "Not on a Mac (CrossOver)." : "Vulkan only on Proton / Wine."; return a; }
+    } else if (o.id == "FrameGen" && env.wine) { a.ok = false; a.why = env.mac ? "Not on a Mac (CrossOver)." : native_why(env, "Vulkan only on Proton / Wine."); return a; }
     else if (o.id == "FsrVulkan") on = runs_vulkan(s, env) && fsr_vulkan(env);      // review: opt-in, Vulkan builds with AMD's VK DLLs
     else if (o.id == "Sharpen" && sharpening_level(g, ver, s, env) > 0) {   // GitHub #496: the new option decides
         a.ok = false; a.why = "Set by Sharpening (AMD CAS)."; return a;
@@ -1557,7 +1590,10 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
     else if (o.id == "PeerIps") on = s.b("SystemLink");                              // GitHub #229
     else if (o.id == "Monitor") on = env.screen_count >= 2;                           // PS1 335
     else if (o.id == "AspectRatio") on = !s.b("Ultrawide");                          // 0.4.9: 4:3 not with ultrawide
-    else if (o.id == "WineApi") on = env.wine && s.i("Api") == 0;                     // Shagg 13:16, job 643
+    else if (o.id == "WineApi") on = env.wine && !env.native && s.i("Api") == 0;   // COGBox-linux: no such choice natively                     // Shagg 13:16, job 643
+    if ((o.id == "Api" || o.id == "WineApi") && env.native) {                          // Linux port
+        a.ok = false; a.why = "Native Linux build: it always runs on Vulkan."; return a;
+    }
     else if (o.id == "HDR" && env.wine && env.deck_lcd) {                            // proton049
         a.ok = false; a.why = "The Steam Deck LCD's screen has no HDR."; return a;
     }
@@ -1599,6 +1635,18 @@ int played_players(Game g, const Settings& s) {
     return std::max(0, std::min(s.i("Players"), max_local_players(g) - 1));
 }
 
+bool native_hidden(const Option& o, const Environment& env) {
+    if (!env.native) return false;
+    // GraphicsCard: the list comes from DXGI (Windows); on Linux the system picks the card (DRI_PRIME / prime-run) and
+    // the renderer takes the one with the most video memory, as Automatic does
+    static const char* const k_ids[] = { "Api", "WineApi", "FsrVulkan", "DlssModel", "FrameGen", "TriggerRumble",
+                                         "GraphicsCard" };
+    if (o.id == "SceneMode") return !fsr_vulkan(env);   // COGBox-linux: FSR 3.1's scene resolution, where the game has it
+    for (const char* id : k_ids)
+        if (o.id == id) return true;
+    return false;
+}
+
 std::vector<int> choice_order(const Option& o, size_t count) {
     std::vector<int> ord;
     for (int i = 0; i < static_cast<int>(count); i++) ord.push_back(i);
@@ -1607,6 +1655,10 @@ std::vector<int> choice_order(const Option& o, size_t count) {
     if (o.id == "WindowSize" && count == 7) ord = { 0, 1, 6, 2, 3, 4, 5 };   // GitHub #436: 1366 x 768 by size
     if (o.id == "AO" && count == 5) ord = { 0, 1 };   // 0.6.7: Off is back (GitHub #406); 26 Nov: On (XeGTAO) removed
     if (o.id == "AAMode" && count == 6) ord = { 0, 1, 2, 3, 5 };       // 0.6.6: choice 4 dropped
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the native games have neither FSR nor DLSS (Windows libraries), nor exclusive fullscreen
+    if (o.id == "AAMode" && count == 6) ord = { 0, 1, 2, 5 };   // FSR: AMD FSR 3.1 built for Linux (greyed where the game lacks it)
+    if (o.id == "Fullscreen" && count == 3) ord = { 0, 1 };
+#endif
     return ord;
 }
 
@@ -1646,9 +1698,33 @@ std::string tooltip_for(const Option& o, Game g, const Availability& a, const En
     return base;
 }
 
+// COGBox-linux: a native game under the native launcher - the Proton / Wine wording doesn't apply, say Linux instead
+static std::string native_why(const Environment& env, std::string why) {
+    if (!env.native) return why;
+    static const std::pair<const char*, const char*> k[] = {
+        {"Not under Proton / Wine in COGBox: ", "Native Linux build: "},
+        {"Not under Proton / Wine: the Linux desktop", "On Linux the desktop"},
+        {"Not under Proton / Wine.", "Not on Linux."},
+        {"Vulkan only on Proton / Wine.", "Native Linux build: Vulkan only."}};
+    for (const auto& r : k) {
+        const size_t at = why.find(r.first);
+        if (at != std::string::npos) why.replace(at, std::strlen(r.first), r.second);
+    }
+    return why;
+}
+
 // proton049: the line added under a row's description under Proton / Wine ("" on Windows and for other rows)
 std::string wine_note(const Option& o, const Environment& env) {
     if (!env.wine) return "";
+    if (env.native) {   // COGBox-linux: the Proton advice (NVAPI, Proton's HDR, launch options) is not about this build
+        if (o.id == "SystemLink" && env.low_port_start > 1000)
+            return "On Linux: other PCs can't join a game you host yet - the games host on port 1000, and Linux keeps the "
+                   "ports below 1024 for administrator programs (games on this PC work). To allow it: "
+                   "sudo sysctl net.ipv4.ip_unprivileged_port_start=1000";
+        if (o.id == "FrameCap" && env.steam_deck)
+            return "Steam Deck: 60 is the recommended limit. 40 on the LCD Deck (screen at 40 Hz) or 45 on the OLED Deck (screen at 45 Hz), set in Steam's Performance menu, saves battery and stays smooth. Leave Steam's own frame limit off when you use this one.";
+        return "";
+    }
     // 0.6.2 review: the notes below are about Proton; on a Mac (CrossOver, D3DMetal) these are untested
     if (env.mac && (o.id == "AAMode" || o.id == "HDR"))
         return "On a Mac (CrossOver): untested with D3DMetal. If the game doesn't start or looks wrong, use SMAA and leave HDR off.";
@@ -1670,10 +1746,17 @@ std::string wine_note(const Option& o, const Environment& env) {
 // proton049
 Availability wine_choice_available(const Option& o, int index, const Environment& env) {
     Availability a;
+#ifdef COGBOX_WIN32_SHIM
+    if (o.id == "AAMode" && index == 2 && env.native && !fsr_vulkan(env)) {   // COGBox-linux: FSR 3.1 for Linux
+        a.ok = false;
+        a.why = "Needs a newer native build (AMD FSR 3.1 for Linux).";
+        return a;
+    }
+#endif
     if (!env.wine) return a;   // Windows: nothing changes
     if (o.id == "Fullscreen" && index == 2) {
         a.ok = false;
-        a.why = "Not under Proton / Wine: the Linux desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used.";
+        a.why = native_why(env, "Not under Proton / Wine: the Linux desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used.");
     } else if (o.id == "FrameGen" && index == k_fgDropped) {   // review 20 Nov: a dropped choice is never available
         a.ok = false;
         a.why = "No longer offered.";
@@ -1682,7 +1765,7 @@ Availability wine_choice_available(const Option& o, int index, const Environment
         a.why = "Needs an NVIDIA RTX graphics card with NVIDIA's own driver.";
     } else if (o.id == "FrameGen" && framegen_is_dlss(index)) {
         a.ok = false;
-        a.why = "Not under Proton / Wine in COGBox: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux.";
+        a.why = native_why(env, "Not under Proton / Wine in COGBox: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux.");
     } else if (env.mac && ((o.id == "Api" && index == 1) || (o.id == "WineApi" && index == 1))) {
         // independent review (r4) bug 1: on a Mac Vulkan can't start (CrossOver offers Vulkan 1.2, the renderer needs 1.3,
         // GitHub #36 / #40), yet it could be picked - or arrive in a settings.ini copied from Windows
@@ -1883,6 +1966,13 @@ Settings Store::view(Game g, const Environment& env) const {
     // game fell back to when Intel's could not run).
     if (s.i("AAMode") == 4) s.set("AAMode", 1);
     if (s.i("FrameGen") == k_fgDropped) s.set("FrameGen", 1);
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: a native game's choices only (settings brought over from Windows / Proton)
+    if (env.native) {
+        if (s.i("AAMode") == 3 || (s.i("AAMode") == 2 && !fsr_vulkan(env))) s.set("AAMode", 1);   // DLSS (and FSR where the game lacks it) -> SMAA
+        if (s.i("Fullscreen") == 2) s.set("Fullscreen", 1);                // exclusive -> borderless, as it ran
+        if (s.i("FrameGen") != 0) s.set("FrameGen", 0);
+    }
+#endif
     // GitHub #443 / #403: 3 or 4 players (2 / 3) are no longer offered - the games stop at their two-profile limit
     if (s.i("Players") > 1) s.set("Players", 1);
     // 0.6.6: Ambient occlusion was Default / On. 0.6.7 (GitHub #406, Shagg 21 Nov): Off (0) is offered again, so a
@@ -2219,7 +2309,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // 0.4.5 (jobs 1198 / 1201): the window's own thread paints and presents the picture, not the game's renderer thread
     // (the presenter waited 0.5-1.4 ms per frame there): Gears 2 1440p 191 -> 195 fps, 1% low 150 -> 160.
     a.push_back("--host_present_from_non_ui_thread=false");
-    if (env.wine) notes.push_back("launcher: running under Wine / Proton");   // job 523
+    if (env.wine) notes.push_back(env.native ? "launcher: native Linux launcher" : "launcher: running under Wine / Proton");   // job 523
     // PS1 832-836: start at a chapter
     // 0.3.0: "Start at" removed (see the option list) - the game always opens at its own main menu.
     // PS1 837-842: render resolution ("Match my monitor" = scale 0 + native size; counts as 2x below)
@@ -2254,20 +2344,27 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // edge lines). Off sends nothing here, so a setting without it starts the game exactly as before.
     static const char* const k_cas[4] = { "", "0.25", "0.5", "0.8" };
     const int cas = sharpening_level(g, ver, s, env);
+    const Option* fsr1_opt = find_option(g, "UpscaleFilter");   // COGBox-linux: AMD FSR 1.0
+    const bool fsr1 = fsr1_opt && s.i("UpscaleFilter") == 1 && can(g, fsr1_opt->feature, ver, env).ok;
     if (true1080) {
         a.insert(a.end(), { "--gow2_renderer_resolution_scale=1", std::string("--") + k_nativeLines[gi] + "=" + std::to_string(lines),
                             "--gow2_renderer_edram_extended=true", "--gow2_present_native_size=true" });
         notes.push_back("launcher: " + std::to_string(lines) + "p - the game draws it itself");
+        // COGBox-linux: a screen with more lines than that (1080p on a 1920x1200 laptop) is still enlarged to the window
+        if (fsr1) {
+            a.push_back("--gow2_present_upscale_filter=fsr");
+            if (cas == 0) a.push_back("--gow2_present_sharpen=0.5");
+        }
         scale = 1;
     } else if (lines > 0) {   // 0.2.0 "1080p" (#436: also 768p / 900p without true lines): 720p drawn, upscaled to the window (Lanczos) and sharpened (RCAS)
         a.insert(a.end(), { "--gow2_renderer_resolution_scale=1", "--gow2_present_native_size=true",
-                            "--gow2_present_upscale_filter=lanczos" });
+                            fsr1 ? "--gow2_present_upscale_filter=fsr" : "--gow2_present_upscale_filter=lanczos" });
         // GitHub #59: Automatic sharpens except under Wine; On / Off are the player's
         // GitHub #496: Sharpening (AMD CAS) other than Off decides the strength here too
         const int sh = s.i("Sharpen");
         const bool sharpen = sh == 1 || (sh == 0 && !env.wine);
         if (cas > 0) a.push_back(std::string("--gow2_present_sharpen=") + k_cas[cas]);
-        else a.push_back(sharpen ? "--gow2_present_sharpen=0.5" : "--gow2_present_sharpen=0");
+        else a.push_back(sharpen || fsr1 ? "--gow2_present_sharpen=0.5" : "--gow2_present_sharpen=0");   // COGBox-linux: FSR 1.0 = EASU + RCAS
         if (env.wine && sh == 0 && cas == 0) notes.push_back("launcher: Wine / Proton - upscale sharpening off (Automatic; GitHub #59)");
         scale = 1;
     } else if (scale >= 5) { a.push_back("--gow2_renderer_resolution_scale=0"); a.push_back("--gow2_present_native_size=true"); scale = 2; }
@@ -2276,9 +2373,14 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // 0.7.0 (research 27 Nov: AMD FSR 1 and Xenia resize first and sharpen at the size shown): with Sharpening on at 1x
         // the picture is resized to the window here (Lanczos, as the upscaled 1080p) and RCAS then runs at the window's
         // size, instead of sharpening the 720p image and letting the swap chain stretch it (milder, blurred again).
-        if (cas > 0 && scale == 1)
-            a.insert(a.end(), { "--gow2_present_native_size=true", "--gow2_present_upscale_filter=lanczos" });
+        if ((cas > 0 || fsr1) && scale == 1)
+            a.insert(a.end(), { "--gow2_present_native_size=true",
+                                fsr1 ? "--gow2_present_upscale_filter=fsr" : "--gow2_present_upscale_filter=lanczos" });
+        // COGBox-linux: FSR 1.0 is EASU + RCAS - with Sharpening Off its RCAS runs at Medium
+        if (fsr1 && scale == 1 && cas == 0) a.push_back("--gow2_present_sharpen=0.5");
     }
+    if (fsr1 && scale != 1) notes.push_back("launcher: FSR 1.0 chosen - nothing to enlarge at this render resolution");
+    else if (fsr1) notes.push_back("launcher: AMD FSR 1.0 (EASU + RCAS) enlarges the picture to the window when it is bigger");
     // GitHub #496: every other render resolution. With --gow2_present_native_size (true 1080p / 768p / 900p, a saved
     // "Match my monitor", and since 27 Nov 1x with Sharpening on) the present resizes to the window first and sharpens
     // that; at 2x-4x it sharpens the game-size image, which the presenter then shrinks (milder). Native HDR sharpens in its encoder. FSR's own RCAS
@@ -2321,7 +2423,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         if (aa == 5 && ((g != Game::Gears2 && g != Game::Gears3) || !cap_exe(env, "smaa_t2x"))) {   // notes/80 s.7: ours, in the Gears 2 exe from 0.3.x
             notes.push_back("launcher: SMAA T2x is not in this game / build - SMAA instead"); aa = 1;
         }
-        if (aa >= 2 && aa <= 4 && !cap_file(env, need[aa])) {
+        if (aa >= 2 && aa <= 4 && !cap_file(env, need[aa]) && !(env.native && aa == 2 && fsr_vulkan(env))) {   // COGBox-linux: FSR 3.1 natively needs no DLL
             notes.push_back(std::string("launcher: ") + k_aaNames[aa] + " is not available for this game / build - SMAA instead"); aa = 1;
         }
         // 0.2.1 (GitHub #15, #3, #11): under Proton / Wine (Steam Deck, SteamOS, Linux) DirectX 12 ends the game a few
@@ -2332,9 +2434,10 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // GitHub #36 / #40), Vulkan on SteamOS / Linux (DirectX 12 there still being tested).
         // 0.7.0 (Shagg 29 Nov): DirectX 12 is the default everywhere (Automatic = DirectX 12 since 0.6.8), Vulkan experimental
         const int wapi = s.i("WineApi");
-        const bool wineDx = env.wine && (env.mac || (s.i("Api") == 0 && (wapi == 2 || wapi == 0)));   // r4 bug 1: a Mac is always DirectX 12; 0.6.8: Automatic = DirectX 12
+        const bool wineDx = env.wine && !env.native && (env.mac || (s.i("Api") == 0 && (wapi == 2 || wapi == 0)));   // r4 bug 1: a Mac is always DirectX 12; 0.6.8: Automatic = DirectX 12
         const bool vk = runs_vulkan(s, env);
-        if (env.mac) notes.push_back("launcher: Mac (CrossOver) - DirectX 12 (D3DMetal): Vulkan can't start there");
+        if (env.native) notes.push_back("launcher: native Linux build - Vulkan");
+        else if (env.mac) notes.push_back("launcher: Mac (CrossOver) - DirectX 12 (D3DMetal): Vulkan can't start there");
         else if (env.wine && s.i("Api") != 1) notes.push_back(wineDx ? (s.i("WineApi") == 0 ? "launcher: Proton / Wine - DirectX 12 (Automatic; if it closes at start the launcher moves this game to Vulkan)"
                                                                                 : "launcher: Proton / Wine - DirectX 12 (chosen in the launcher)")
                                                                : "launcher: Proton / Wine - Vulkan (Graphics API on Proton / Wine)");
@@ -2924,7 +3027,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // 0.6.2 (GitHub #304): the graphics card chosen on the Graphics tab, by its name. Automatic (empty) sends nothing, and so
     // does a card that is not in this PC any more (the game then picks the card itself). The game matches part of the name,
     // case-insensitively; the whole name is sent. Every game (the renderer is shared).
-    if (avail("GraphicsCard")) {
+    if (avail("GraphicsCard") && !env.native) {   // COGBox-linux: a Windows card name saved earlier is not passed on
         const Option* co = find_option(g, "GraphicsCard");
         const std::string card = co ? sanitize_text(*co, s.str("GraphicsCard")) : std::string();
         if (!card.empty()) {
@@ -3230,7 +3333,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             notes.push_back(std::string("launcher: frame pacing at the screen's exact rate ") + hz + " Hz");
         }
         if (vsync) {
-            a.push_back("--d3d12_present_vsync=true");
+            if (cap_rt(env, "d3d12_present_vsync")) a.push_back("--d3d12_present_vsync=true");   // COGBox-linux: not in the native runtime
             // 0.3.0 (Shagg 14:09, Gears 1 on Vulkan ran past its cap): the SDK's Vulkan presenter picks IMMEDIATE (no vsync)
             // whenever the driver offers it, and MAILBOX next - only FIFO waits for the screen. With vsync on, those two are
             // switched off so Vulkan gets FIFO like DirectX 12's vsync. (Runtime cvars; DirectX 12 ignores them.)

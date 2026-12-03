@@ -9,8 +9,11 @@
 #include <sstream>
 #include <system_error>
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 #include <windows.h>
+#endif
+#ifdef COGBOX_WIN32_SHIM
+#include <sys/utsname.h>
 #endif
 
 namespace proton {
@@ -230,6 +233,18 @@ bool looks_unix(const std::string &s) { return !s.empty() && (s[0] == '/' || s =
 std::string to_wine(const std::string &input, const std::string &home)
 {
     std::string s = clean_pasted(input);
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the launcher is a Linux program - a Linux path is the path to use
+    if (s.size() >= 2 && std::isalpha((unsigned char)s[0]) && s[1] == ':') return cogbox_posix_path(s);
+    if (!looks_unix(s)) return "";
+    if (s[0] == '~') {
+        if (home.empty()) return "";
+        s = home + s.substr(1);
+    }
+    std::string u;
+    for (char c : s) if (!(c == '/' && !u.empty() && u.back() == '/')) u += c;
+    if (u.size() > 1 && u.back() == '/') u.pop_back();
+    return u;
+#endif
     if (s.size() >= 2 && std::isalpha((unsigned char)s[0]) && s[1] == ':') {   // already a Windows path
         for (char &c : s) if (c == '/') c = '\\';
         return s;
@@ -424,7 +439,7 @@ bool quick_candidate(const std::filesystem::path &p, bool isDir)
 }
 #endif  // PROTON_DETECT_ONLY
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 // ---- this process (Windows / Wine) --------------------------------------------------------------------------------------
 static std::wstring wide(const std::string &s)
 {
@@ -463,6 +478,26 @@ static bool read_unix(const std::string &unixPath, std::string &out)
 Info detect_here(const std::vector<std::string> &gpus)
 {
     Inputs in;
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: native on Linux - the same answers the launcher gets under Proton
+    {
+        struct utsname u;
+        if (uname(&u) == 0) { in.hostSystem = u.sysname; in.hostRelease = u.release; }
+        in.wineVersion = "native";   // "Linux" for every check that asks whether this is Linux
+        in.wineBuild = "COGBox-linux native";
+        in.zDrive = true;
+        in.env = env_var;
+        in.readUnix = [](const std::string &p, std::string &out) {
+            std::ifstream f(p, std::ios::binary);
+            if (!f) return false;
+            char b[8192];
+            f.read(b, sizeof b);
+            out.assign(b, (size_t)f.gcount());
+            return true;
+        };
+        in.gpus = gpus;
+        return detect(in);
+    }
+#endif
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
     typedef const char *(__cdecl * StrFn)();
     typedef void(__cdecl * HostFn)(const char **, const char **);

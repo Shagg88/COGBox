@@ -7,3 +7,7 @@
 build/
 Testing/
 __pycache__/
+
+# CMake user package registry made by the Linux build container (HOME = the repo)
+.cmake/
+linux/ffx_linux/.cache/

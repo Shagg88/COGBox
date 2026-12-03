@@ -18,6 +18,9 @@
 #include "imgui_internal.h"
 
 #include <windows.h>
+#ifdef COGBOX_WIN32_SHIM
+#include <sys/stat.h>
+#endif
 #include <shlobj.h>     // 0.2.0: desktop shortcuts
 #include <shobjidl.h>
 #include <objbase.h>
@@ -43,7 +46,11 @@ static const HelpTest k_helpTest[] = {
 
 // legal2-050: issues live in GitLab's tickets now, which can't be pre-filled from a link - the details go on the
 // clipboard and the new-ticket page opens; the player pastes them.
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: Linux problems go to the fork, not to Shagg's tickets
+static const char *const kTicketsUrl = "https://github.com/deadlynch/COGBox-linux/issues";
+#else
 static const char *const kTicketsUrl = "https://github.com/Shagg88/COGBox/issues";   // 0.6.0: GitHub (GitLab is the backup)
+#endif
 static void open_ticket(const std::string &title, const std::string &body)
 {
     SDL_SetClipboardText((title + "\n\n" + body).c_str());
@@ -60,13 +67,17 @@ void report_share(App &a, int g, const std::string &zip, const std::string &what
     const std::string title = std::string(d.name) + ": " + (what.empty() ? "describe the problem here" : what.substr(0, 80));
     const std::string body = std::string("**What happened:** \n\n**Where in the game (chapter / menu / loading):** \n\n**Does it happen every time?** \n\n---\n") +
         "Game: " + d.name + "\nCOGBox: " COGBOX_VERSION "\nGraphics: " + (gpus.empty() ? "unknown" : gpus) +
+#ifdef COGBOX_WIN32_SHIM
+        std::string("\nCOGBox-linux: native launcher and game") +
+#else
         (a.wine ? std::string(a.mac ? "\nmacOS / Wine: " : "\nLinux / Steam Deck: ") + proton::summary(a.proton) : std::string()) +   // proton049
+#endif
         (what.empty() ? "" : "\nThe launcher's reading: " + what) +
-        "\n\nPlease attach the report zip (" + zip.substr(zip.find_last_of('\\') + 1) + ") before you submit.\n";
+        "\n\nPlease attach the report zip (" + zip.substr(zip.find_last_of("\\/") + 1) + ") before you submit.\n";
     shell_select(zip);
     open_ticket(title, body);
     if (a.wine) set_message(a, "Report saved in COGBox's reports folder: " + shown_path(a, zip) + ". " + tr("A GitHub ticket page opened and the details are on the clipboard - paste them, attach the zip and submit."), false);   // proton049 path + legal2-050 GitHub
-    else set_message(a, "Report saved: " + zip.substr(zip.find_last_of('\\') + 1) + ". " + tr("A GitHub ticket page opened and the details are on the clipboard - paste them, attach the zip and submit."), false);
+    else set_message(a, "Report saved: " + zip.substr(zip.find_last_of("\\/") + 1) + ". " + tr("A GitHub ticket page opened and the details are on the clipboard - paste them, attach the zip and submit."), false);
 }
 
 // Shagg 31 Oct: the About tab's problem report (also after the experimental-settings prompt, main.cpp "reportexp")
@@ -173,9 +184,15 @@ static bool file_has(const std::string &path, const std::string &needle)
 
 static std::string runtime_dll(const std::string &exe)
 {
-    std::string dir = exe.substr(0, exe.find_last_of('\\'));
+    std::string dir = exe.substr(0, exe.find_last_of("\\/"));
     for (const char *n : { "rexruntimerd.dll", "rexruntime.dll" })
         if (file_exists(join(dir, n))) return join(dir, n);
+#ifdef COGBOX_WIN32_SHIM
+    // COGBox-linux: a native game's runtime is <game>\native\lib\librexruntime.so (port\gowN.exe links to native\gowN).
+    // Without it every runtime option (gamertag, online play, System Link...) was taken as missing and left out.
+    const std::string so = join(dir, "..\\native\\lib\\librexruntime.so");
+    if (file_exists(so)) return so;
+#endif
     return "";
 }
 
@@ -272,6 +289,13 @@ void env_refresh(App &a, int g)
     e.has_v2 = a.hasV2;
     e.wine = a.wine;   // job 523
     e.mac = a.mac;     // job 643
+    {   // Linux port: <game folder>\\native\\cogbox-native.sh (the native build play_start starts through Wine)
+        const std::string ex = !a.st[g].portExeTu.empty() ? a.st[g].portExeTu : a.st[g].portExeDisc;
+        const size_t s1 = ex.find_last_of("\\/");
+        const size_t s2 = s1 == std::string::npos ? std::string::npos : ex.substr(0, s1).find_last_of("\\/");
+        e.native = a.wine && !a.mac && s2 != std::string::npos &&
+                   file_exists(join(join(ex.substr(0, s2), "native"), "cogbox-native.sh"));
+    }
     e.steam_deck = a.proton.steamDeck;   // proton049
     e.low_port_start = a.proton.lowPortStart;   // 0.6.2 R4
     e.deck_lcd = a.proton.deckLcd;
@@ -362,13 +386,13 @@ void env_refresh(App &a, int g)
         if (exe.empty()) return false;
         auto it = m->find(name);
         if (it != m->end()) return it->second;
-        bool r = file_exists(join(exe.substr(0, exe.find_last_of('\\')), name));
+        bool r = file_exists(join(exe.substr(0, exe.find_last_of("\\/")), name));
         if (!r) { std::string shared = join(exe_dir(), "shared"); r = dir_exists(shared) && file_exists(join(shared, name)); }
         return (*m)[name] = r;
     };
     e.cap.file_product_has = [exe](const std::string &name, const std::string &text) {
         if (exe.empty()) return false;
-        std::string beside = join(exe.substr(0, exe.find_last_of('\\')), name);
+        std::string beside = join(exe.substr(0, exe.find_last_of("\\/")), name);
         if (file_exists(beside) && file_product_has(beside, text)) return true;
         std::string shared = join(join(exe_dir(), "shared"), name);
         return file_exists(shared) && file_product_has(shared, text);
@@ -1560,6 +1584,37 @@ static void lamp_line(int state, const std::string &text_en, const std::string &
 // 0.2.0: a shortcut on the player's desktop to CogBox.exe with these arguments (an existing one of the same name is replaced)
 static bool make_shortcut(const std::string &name, const std::string &args, const std::string &desc, std::string &err)
 {
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: a .desktop launcher on the desktop and in the applications menu
+    {
+        // the AppImage when started from one (its path stays valid), else this program
+        std::string exe;
+        if (const char *ai = getenv("APPIMAGE"); ai && *ai) exe = ai;
+        else {
+            wchar_t w[4096] = L"";
+            GetModuleFileNameW(nullptr, w, 4096);
+            exe = narrow(w);
+        }
+        std::string safe = name;
+        for (char &c : safe) if (strchr("\\/:*?\"<>|", c)) c = '-';
+        std::string icon = join(exe_dir(), "assets/cogbox-256.png");
+        if (!file_exists(icon)) icon = "applications-games";
+        const std::string text = "[Desktop Entry]\nType=Application\nName=" + name + "\nComment=" + desc + "\nExec=\"" + exe +
+                                 "\" " + args + "\nIcon=" + icon + "\nTerminal=false\nCategories=Game;\n";
+        const char *home = getenv("HOME");
+        const std::string apps = std::string(home ? home : "/tmp") + "/.local/share/applications";
+        make_dirs(apps);
+        std::string file = "cogbox-linux-" + safe + ".desktop";
+        for (char &c : file) if (c == ' ') c = '-';
+        bool ok = write_file(apps + "/" + file, text);
+        wchar_t desk[MAX_PATH] = L"";
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk)) && dir_exists(narrow(desk))) {
+            const std::string d = narrow(desk) + "/" + file;
+            if (write_file(d, text)) chmod(d.c_str(), 0755); else ok = false;
+        }
+        if (!ok) err = "the .desktop file couldn't be written";
+        return ok;
+    }
+#endif
     wchar_t desk[MAX_PATH] = L"";
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk))) { err = "no desktop folder"; return false; }
     const HRESULT ci = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -1818,7 +1873,7 @@ static void mods_tab(App &a, int g)
                     if (!left.empty()) {   // the program files not unpacked: the first 5 names, then how many more
                         msg += " Left out: ";
                         for (size_t i = 0; i < left.size() && i < 5; i++) {
-                            const size_t cut = left[i].find_last_of('\\');
+                            const size_t cut = left[i].find_last_of("\\/");
                             msg += (i ? ", " : "") + (cut == std::string::npos ? left[i] : left[i].substr(cut + 1));
                         }
                         if (left.size() > 5) msg += " and " + std::to_string(left.size() - 5) + " more";
@@ -1935,6 +1990,12 @@ static void about_tab(App &a, int g)
             ImGui::SameLine();
             if (small_button("Release page")) shell_open(update_page());
         }
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: no self-update and no RecompLauncher - new versions are the fork's AppImages
+    } else if (true) {
+        lamp_line(1, "COGBox " COGBOX_VERSION " (COGBox-linux) - new versions are on the fork's releases page.");
+        if (small_button("Releases")) shell_open("https://github.com/deadlynch/COGBox-linux/releases");
+        ImGui::SameLine();
+#endif
     } else if (update_managed_elsewhere()) {   // 0.7.0: RECOMPLAUNCHER=1 or a recompdata folder
         lamp_line(1, "COGBox " COGBOX_VERSION " - RecompLauncher keeps it up to date.");
         // safety audit: a player who left RecompLauncher still has its folder - say how to get COGBox's own updates back
@@ -1949,8 +2010,13 @@ static void about_tab(App &a, int g)
     // ---- proton049: LINUX / STEAM DECK - what COGBox found
     if (a.wine) {
         ui_section(a.proton.steamDeck ? "STEAM DECK" : a.mac ? "MAC (CROSSOVER)" : "LINUX");   // 0.6.2 review: not "LINUX" on a Mac
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the launcher and the games run natively (the Win32 layer only answers as Wine)
+        lamp_line(1, std::string("Native Linux build - no Wine or Proton") +
+                     (a.proton.distro.empty() ? std::string() : ", " + a.proton.distro) + (a.proton.gamescope ? ", Game Mode (gamescope)" : ""));
+#else
         lamp_line(a.proton.proton || a.mac ? 1 : 2, std::string(tr("Running through")) + " " + proton::summary(a.proton),
                   a.proton.proton || a.mac ? "" : "plain Wine: COGBox is tested with Steam's Proton (see the README's Linux and Steam Deck section)");
+#endif
         // 0.7.0 (Shagg): the "Use recommended Steam Deck / Proton settings" button is gone - the README lists them
     }
 
@@ -1998,7 +2064,12 @@ static void about_tab(App &a, int g)
     std::string exe = st.exe();
     // 0.2.0 (#3 / #7): name the file that is missing, so a screenshot says what's wrong
     lamp_line(exe.empty() ? 3 : 1, exe.empty() ? std::string("The port program is missing: expected ") + shown_path(a, join(join(game_root(g), *d.portTu ? d.portTu : d.portDisc), d.exeName)) +
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: port\gowN.exe is a link to the native game - name what really runs
+                                                     " - open the AppImage again to put the program files back." :
+                                                     "Native game: " + shown_path(a, std::filesystem::weakly_canonical(cogbox_fspath(exe)).string()));
+#else
                                                      " - unzip the release again, keeping its folders." : "Port: " + shown_path(a, exe));
+#endif
     // 0.2.0: downloadable content from the player's own console; one compact list under the copy
     const std::vector<DlcItem> &dl = dlc_list(g);
     int dupes = 0;
@@ -2074,9 +2145,14 @@ static void about_tab(App &a, int g)
     static const char *k_pinTip = "To pin one to the taskbar or Start, right-click the shortcut and choose Pin (Windows doesn't let programs do that themselves).";
     // 0.6.2 Proton / CrossOver review: under Wine a .lnk lands on Wine's own desktop inside the prefix / bottle, which the
     // player never sees - say how to get a one-game entry instead
-    if (a.wine && a.mac)
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the shortcut buttons below make .desktop launchers - no Wine advice
+    const bool wineShortcutNotes = false;
+#else
+    const bool wineShortcutNotes = a.wine;
+#endif
+    if (wineShortcutNotes && a.mac)
         ui_note(std::string("Desktop shortcuts: in CrossOver, use Run Command, add --play ") + d.key + " after CogBox.exe and choose Save Command as a Launcher - it starts this game straight away.");
-    else if (a.wine)
+    else if (wineShortcutNotes)
         ui_note(std::string("Desktop shortcuts: add CogBox.exe to Steam again and set its Launch Options to --play ") + d.key + " - it starts this game straight away.");
     else if (small_button("Desktop shortcut: COGBox")) {
         std::string err;
@@ -2193,7 +2269,7 @@ struct TabGroups { const char *heading[5]; const char *const *ids[5]; int column
 static const char *const k_dispScreen[] = { "Fullscreen", "WindowSize", "Monitor", "Ultrawide", "AspectRatio", "HideNotes", nullptr };
 static const char *const k_dispFrames[] = { "Vsync", "FrameCap", "FpsMode", nullptr };
 static const char *const k_dispPicture[] = { "HDR", "PaperWhite", "Peak", nullptr };
-static const char *const k_gfxQuality[] = { "GraphicsCard", "Api", "WineApi", "Preset", "Resolution", "AAMode", "DlssModel", "Sharpening", "Sharpen", "SceneMode", "FrameGen", nullptr };   // GitHub #496: Sharpening
+static const char *const k_gfxQuality[] = { "GraphicsCard", "Api", "WineApi", "Preset", "Resolution", "AAMode", "DlssModel", "Sharpening", "UpscaleFilter", "Sharpen", "SceneMode", "FrameGen", nullptr };   // GitHub #496: Sharpening
 static const char *const k_gfxDetail[] = { "Aniso", "Trilinear", "MipFade", "Pool", "TexCache", "DrawDist", "MeshLod", "ShadowDetail", "DynamicShadows", "AO", nullptr };
 static const char *const k_gfxCamera[] = { "MotionBlur", "DoF", "Bloom", "FilmGrain", "Shake", "ShakeWalk", "Fov", nullptr };
 static const char *const k_ctlPad[] = { "PadLayout", "ClassicButtons", "Vibration", "AdaptiveTriggers", "TriggerRumble", "PadPrompts", "PromptStyle", "DeadZoneL", "DeadZoneR", "LowLag", nullptr };
@@ -2352,6 +2428,7 @@ void page_draw(App &a, ImVec2 size)
             if (o.id == "WineApi" && !a.env[g].wine) continue;   // Shagg 13:16: Proton / Wine only
             if (o.id == "LogLevel") continue;   // docs/logging.md: in its own BUG REPORTS section (bug_report_section)
             if (o.hidden) continue;             // TODO 24 Nov item 4: kept for saved settings only (DofScale)
+            if (gs::native_hidden(o, a.env[g])) continue;   // COGBox-linux: never usable by a native game
             // SDK patch 117: a "Player N input" list for each player, only with 2 or more players (1 player: the game switches itself)
             if (o.id.compare(0, 12, "PlayerDevice") == 0 &&
                 !gs::available(o, (gs::Game)g, gs::effective_version((gs::Game)g, a.cur[g], a.env[g]), a.cur[g], a.env[g]).ok) continue;

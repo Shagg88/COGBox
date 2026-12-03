@@ -1,0 +1,10 @@
+# Imagem de build do COGBox Linux: Void glibc 2.41 / libstdc++ 14 / clang 21 (roda em distros com glibc >= 2.41).
+FROM ghcr.io/void-linux/void-glibc-full:latest
+RUN xbps-install -Syu xbps && xbps-install -Syu && \
+    xbps-install -y bash clang lld llvm cmake ninja git python3 pkg-config make \
+      libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXi-devel libXfixes-devel libXScrnSaver-devel \
+      libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols libdecor-devel \
+      pipewire-devel pulseaudio-devel alsa-lib-devel eudev-libudev-devel dbus-devel libdrm-devel \
+      libusb-devel liburing-devel zlib-devel DirectXShaderCompiler-devel cross-x86_64-w64-mingw32 \
+      SDL3-devel libcurl-devel openssl-devel squashfs-tools && \
+    xbps-remove -Oo -y || true

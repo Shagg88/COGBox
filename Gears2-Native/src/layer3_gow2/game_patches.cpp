@@ -29,6 +29,7 @@
 #include <rex/filesystem.h>   // rex::path_to_utf8 (#90 log)
 #include <rex/filesystem/vfs.h>
 #include <rex/logging/macros.h>
+#include <rex/memory/utils.h>  // Linux port: rex::memory::Protect (VirtualProtect / mprotect)
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
@@ -54,6 +55,8 @@
 #include <immintrin.h>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <xenos/win_compat.h>
 #endif
 
 #include <cctype>
@@ -1046,14 +1049,18 @@ static void Gow2WriteGuestFloat(rex::Runtime* runtime, uint32_t addr, float valu
   for (int i = 0; i < 4; ++i) old_bits = (old_bits << 8) | p[i];
   float old_value;
   std::memcpy(&old_value, &old_bits, 4);
-#ifdef _WIN32
-  DWORD old_protect = 0;
-  const bool lifted = VirtualProtect(p, 4, PAGE_READWRITE, &old_protect) != 0;
-#endif
+  // Linux port: rex::memory::Protect (VirtualProtect / mprotect). mprotect needs a page-aligned start, which the POSIX
+  // Protect does not do itself: without the write unlocked the store below faults (guest access violation, ultrawide).
+  const size_t page = rex::memory::page_size();
+  const uintptr_t first = reinterpret_cast<uintptr_t>(p) & ~uintptr_t(page - 1);
+  const size_t span = ((reinterpret_cast<uintptr_t>(p) + 4 - first) + page - 1) & ~(page - 1);
+  rex::memory::PageAccess old_access = rex::memory::PageAccess::kReadOnly;
+  if (!rex::memory::Protect(reinterpret_cast<void*>(first), span, rex::memory::PageAccess::kReadWrite, &old_access)) {
+    REXLOG_WARN("{}: {:08X} could not be unlocked - left at {}", what, addr, old_value);
+    return;
+  }
   for (int i = 0; i < 4; ++i) p[i] = uint8_t(bits >> (24 - 8 * i));
-#ifdef _WIN32
-  if (lifted) VirtualProtect(p, 4, old_protect, &old_protect);
-#endif
+  rex::memory::Protect(reinterpret_cast<void*>(first), span, old_access, nullptr);
   REXLOG_INFO("{}: {:08X} {} -> {}", what, addr, old_value, value);
 }
 
@@ -1192,7 +1199,11 @@ void Gow2LogBinkTracks(std::string_view guest_path, const std::filesystem::path*
   auto le32 = [](const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
   uint8_t h[256] = {};
   size_t got = 0;
+#ifdef _WIN32
   if (FILE* fp = _wfopen(host_path->c_str(), L"rb")) {
+#else
+  if (FILE* fp = std::fopen(host_path->c_str(), "rb")) {
+#endif
     got = std::fread(h, 1, sizeof(h), fp);
     std::fclose(fp);
   }

@@ -34,7 +34,7 @@ std::optional<SocialAccount> account_from(const json& j, bool need_token) {
     return a;
 }
 std::filesystem::path identity_file(const std::string& dir) {
-    return std::filesystem::path(widen(dir)) / L"identity.json";
+    return cogbox_fspath((dir)) / L"identity.json";
 }
 
 // 0.6.2 (GitHub #302 hardening): OneDrive, antivirus and backup tools hold a file open for a moment while they scan or
@@ -132,7 +132,7 @@ std::optional<SocialAccount> parse_claim(const std::string& body) {
 
 bool write_account_exclusive(const std::string& identity_dir_utf8, const SocialAccount& a) {
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(widen(identity_dir_utf8)), ec);
+    std::filesystem::create_directories(cogbox_fspath((identity_dir_utf8)), ec);
     const json j = { { "uuid", a.uuid }, { "token", a.token }, { "display_name", a.name },
                      { "discriminator", a.discriminator }, { "xuid", a.xuid } };
     // Created only when there is none (the games make theirs the same way, with fopen "wx"). 0.6.2 (GitHub #302): not
@@ -192,8 +192,8 @@ int account_file_age_seconds(const std::string& identity_dir_utf8) {
 
 bool account_dir_writable(const std::string& identity_dir_utf8) {
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(widen(identity_dir_utf8)), ec);
-    const std::filesystem::path probe = std::filesystem::path(widen(identity_dir_utf8)) / L"identity.write-test.tmp";
+    std::filesystem::create_directories(cogbox_fspath((identity_dir_utf8)), ec);
+    const std::filesystem::path probe = cogbox_fspath((identity_dir_utf8)) / L"identity.write-test.tmp";
     FILE* f = _wfopen(probe.c_str(), L"wb");
     if (!f) return false;
     const bool ok = std::fputs("x", f) >= 0;

@@ -22,7 +22,7 @@ std::string lower_bs(std::string s)
     return s;
 }
 bool ends_with(const std::string &s, const std::string &e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
-std::string base_of(const std::string &p) { size_t i = p.find_last_of('\\'); return i == std::string::npos ? p : p.substr(i + 1); }
+std::string base_of(const std::string &p) { size_t i = p.find_last_of("\\/"); return i == std::string::npos ? p : p.substr(i + 1); }
 
 }  // namespace
 
@@ -126,7 +126,7 @@ bool upgrade_settings_text(const std::string &in, std::string *out, bool *change
 }  // namespace cogbox
 
 // ---- Windows: the moves ----------------------------------------------------------------------------------------------
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 #include "app.h"
 
 #include <bcrypt.h>
@@ -253,7 +253,7 @@ void upgrade_cleanup_startup(App &a, const std::string &prevVersionIn)
                 for (const std::string &n : names) {
                     if (dest.empty()) dest = fresh_dir(root, "shadercache-from-" + prev);
                     const std::string to = join(join(dest, game_def(g).dir), n);
-                    make_dirs(to.substr(0, to.find_last_of('\\')));
+                    make_dirs(to.substr(0, to.find_last_of("\\/")));
                     if (MoveFileExW(widen(join(sd, n)).c_str(), widen(to).c_str(), MOVEFILE_COPY_ALLOWED)) { moved++; log += "  moved " + join(sd, n) + "\r\n"; }
                     else { log += "  couldn't move " + join(sd, n) + " (error " + std::to_string(GetLastError()) + ")\r\n"; allDone = false; }
                 }
@@ -294,7 +294,7 @@ void upgrade_cleanup_startup(App &a, const std::string &prevVersionIn)
                         if (!known_old_program(sha256_of(join(root, rel)), {})) { log += "kept (not a file COGBox shipped): " + rel + "\r\n"; continue; }
                         if (dest.empty()) dest = fresh_dir(root, "streamline-from-" + prev);
                         const std::string to = join(dest, rel);
-                        make_dirs(to.substr(0, to.find_last_of('\\')));
+                        make_dirs(to.substr(0, to.find_last_of("\\/")));
                         if (MoveFileExW(widen(join(root, rel)).c_str(), widen(to).c_str(), 0)) log += "moved: " + rel + " -> " + to + "\r\n";
                         else { log += "in use / couldn't move: " + rel + "\r\n"; allDone = false; }
                     }

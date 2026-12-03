@@ -1,11 +1,14 @@
 // COGBox - small helpers: UTF-8 <-> wide text, the launcher's folder, a plain ini file, running programs.
 #pragma once
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <map>
 #include <cstdint>
 
 std::wstring widen(const std::string &utf8);
+// COGBox-linux: a path for std::filesystem from the launcher's UTF-8 path (on Linux, '\\' and "Z:\\" become '/')
+std::filesystem::path cogbox_fspath(const std::string &utf8);
 std::string narrow(const std::wstring &w);
 
 // The folder CogBox.exe is in (no trailing backslash), as UTF-8 / wide.

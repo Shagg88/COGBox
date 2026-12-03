@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=COGBox-linux
+GenericName=Gears of War launcher
+Comment=Native Linux builds of the COGBox Gears of War recompilations
+Exec=AppRun %U
+Icon=cogbox-linux
+Categories=Game;
+Terminal=false
+StartupWMClass=COGBox

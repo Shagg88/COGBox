@@ -40,13 +40,24 @@ include(${GN_LAYER0_HOME}/cmake/rexglue.cmake)  # ONE copy (Gears 2's), shared b
 file(GLOB GN_LAYER0_SOURCES CONFIGURE_DEPENDS ${GN_LAYER0_DIR}/*.cpp ${GN_LAYER0_DIR}/renderer/*.cpp ${GN_LAYER0_DIR}/ui/*.cpp ${GN_LAYER0_DIR}/ui/input/*.cpp ${GN_LAYER0_DIR}/devtools/*.cpp)
 # The vendor-SDK wrappers are added below only when their SDK is there (job 052).
 list(FILTER GN_LAYER0_SOURCES EXCLUDE REGEX "(dlss|fsr)_upscaler\\.cpp$")
+# Linux port: the Windows-only developer tools are replaced by devtools/linux_devtools.cpp (and the other way round)
+if(WIN32)
+    list(FILTER GN_LAYER0_SOURCES EXCLUDE REGEX "devtools/linux_devtools\\.cpp$")
+else()
+    list(FILTER GN_LAYER0_SOURCES EXCLUDE REGEX "devtools/(crash_report|save_watch|system_report)\\.cpp$")
+endif()
 add_library(gn_layer0_xenos STATIC ${GN_LAYER0_SOURCES})
 target_include_directories(gn_layer0_xenos PUBLIC ${GN_LAYER0_DIR}/include)
 include(${GN_LAYER0_HOME}/cmake/gn_translator_id.cmake)  # 0.7.0: the DXBC store keyed by the translator
 gn_translator_id(gn_layer0_xenos ${GN_LAYER0_DIR})
 include(${GN_LAYER0_HOME}/cmake/spirv_opt.cmake)  # 0.6.1: SPIRV-Tools' optimiser for the Vulkan shader path
 gn_add_spirv_opt(gn_layer0_xenos ${GN_THIRD_PARTY})
+include(${GN_LAYER0_HOME}/cmake/fsr_linux.cmake)  # COGBox-linux: AMD FSR 3.1 on Linux
+gn_add_fsr_linux(gn_layer0_xenos ${GN_THIRD_PARTY} ${GN_LAYER0_DIR})
 target_include_directories(gn_layer0_xenos PRIVATE ${GN_THIRD_PARTY}/flip/src/cpp/tool)
+if(NOT WIN32)  # Linux port: stb_image / stb_image_write (public domain), as in Gears 2
+    target_include_directories(gn_layer0_xenos PRIVATE ${GN_THIRD_PARTY}/stb)
+endif()
 target_link_libraries(gn_layer0_xenos PUBLIC rex::runtime)
 set(GN_DEPS_THIRD_PARTY ${GN_THIRD_PARTY})
 include(${GN_LAYER0_HOME}/cmake/gn_deps.cmake)   # GN_DXC_DIR, GN_AGILITY_DIR (0.4.9)
@@ -178,11 +189,15 @@ add_custom_command(TARGET gow3 POST_BUILD
         ${GN_G2_DIR}/cogbox/licenses/PsychoV35-LICENSE.txt $<TARGET_FILE_DIR:gow3>/licenses/PsychoV35-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${GN_G2_DIR}/cogbox/licenses/RenoDX-Grading-LICENSE.txt $<TARGET_FILE_DIR:gow3>/licenses/RenoDX-Grading-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow3>
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${GN_G2_DIR}/assets/glyphs $<TARGET_FILE_DIR:gow3>/assets/glyphs
-    COMMENT "Copying dxcompiler.dll, dxil.dll, and assets/glyphs next to gow3.exe")
+    COMMENT "Copying the licenses and assets/glyphs next to gow3")
+if(WIN32)  # Linux port: DXC comes from libdxcompiler.so at run time
+    add_custom_command(TARGET gow3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${GN_DXC_DIR}/bin/x64/dxcompiler.dll ${GN_DXC_DIR}/bin/x64/dxil.dll $<TARGET_FILE_DIR:gow3>
+        COMMENT "Copying dxcompiler.dll and dxil.dll next to gow3.exe")
+endif()
 
 # Low input lag (Gears 2 patches 0135 / 0136): NVIDIA Reflex through NVAPI and AMD Anti-Lag 2 (header-only), built in
 # when Gears 2's third_party has them (read-only, never committed) - the same block as Gears 2's CMakeLists. Their code

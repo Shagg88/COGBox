@@ -64,6 +64,14 @@ REXCVAR_DEFINE_STRING(ue3_voice_language, "", "Gears2",
                       "empty = the game's language");
 REXCVAR_DEFINE_STRING(ue3_ini_bundle_dir, "GearGame\\CookedXenon", "Gears2",
                       "Folder of the Coalesced_*.bin config bundles, relative to the game data root");
+// Linux port: the bundle folder is written with Windows separators ("GearGame\\CookedXenon"); on the host file system
+// they must be '/' (guest-side comparisons keep the backslashes).
+static std::string HostRel(std::string s) {
+#ifndef _WIN32
+  for (char& c : s) if (c == '\\') c = '/';
+#endif
+  return s;
+}
 REXCVAR_DEFINE_BOOL(gow_main_menu_exit, true, "ui", "Add Exit Game to the main menu; restart");
 REXCVAR_DEFINE_BOOL(gow2_horde_bots, false, "Gears2",
                     "GitHub #237 (francoissubke-blip's tip, as Gears 3's --gow3_horde_bots): Back shows the scoreboard and, in "
@@ -1179,7 +1187,7 @@ void AddPackagePatch(rex::Runtime* runtime, std::map<std::string, std::filesyste
     return;
   }
   const std::string rel = REXCVAR_GET(ue3_ini_bundle_dir);
-  const fs::path dir = runtime->game_data_root() / fs::path(rel);
+  const fs::path dir = runtime->game_data_root() / fs::path(HostRel(rel));
   std::error_code ec;
   std::string real;
   for (const auto& e : ReadFolder(dir))
@@ -1233,7 +1241,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   AddVoiceLanguage(runtime->game_data_root(), &mods);  // GitHub #87
   // the mods' config fragments, merged into the config bundles, join the mods' files; the config edits below then edit
   // those merged copies
-  ue3::MergeModConfigFragments(runtime->game_data_root(), REXCVAR_GET(ue3_ini_bundle_dir),
+  ue3::MergeModConfigFragments(runtime->game_data_root(), HostRel(REXCVAR_GET(ue3_ini_bundle_dir)),
                                runtime->user_data_root() / "mod-config", mods);
   struct ModsAtEnd {
     rex::Runtime* rt; std::map<std::string, fs::path>* files; std::map<std::string, fs::path>* dirs;
@@ -1264,7 +1272,7 @@ void Ue3InstallConfigEditsIfRequested(rex::Runtime* runtime) {
   if (edits.empty() && !exit_menu && !binds) return;
   if (!edits.empty() || binds || exit_menu) EditTitleUpdateInis(runtime, edits, exit_menu);   // 0.2.1
   std::string rel = REXCVAR_GET(ue3_ini_bundle_dir);
-  const fs::path src_dir = runtime->game_data_root() / fs::path(rel);
+  const fs::path src_dir = runtime->game_data_root() / fs::path(HostRel(rel));
   const fs::path out_dir = runtime->user_data_root() / "ini-edits";
   std::error_code ec;
   if (!fs::is_directory(src_dir, ec)) {

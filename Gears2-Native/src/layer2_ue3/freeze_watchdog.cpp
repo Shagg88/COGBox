@@ -46,6 +46,10 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#ifndef _WIN32
+#include <sys/uio.h>
+#include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -89,8 +93,14 @@ bool Readable(const void* p, size_t n) {
   const auto* end = static_cast<const uint8_t*>(mi.BaseAddress) + mi.RegionSize;
   return static_cast<const uint8_t*>(p) + n <= end;
 #else
-  (void)p, (void)n;
-  return true;
+  // COGBox-linux: the first and last byte read through process_vm_readv, which fails (EFAULT) on a page that is not
+  // readable instead of faulting - it returned true, and a read of an uncommitted guest page then crashed the game
+  if (!p || n == 0) return false;
+  uint8_t b;
+  struct iovec l{&b, 1}, r{const_cast<void*>(p), 1};
+  if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != 1) return false;
+  r.iov_base = const_cast<uint8_t*>(static_cast<const uint8_t*>(p) + n - 1);
+  return process_vm_readv(getpid(), &l, 1, &r, 1, 0) == 1;
 #endif
 }
 

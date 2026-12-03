@@ -42,7 +42,7 @@ bool upgrade_settings_text(const std::string &in, std::string *out, bool *change
 
 }  // namespace cogbox
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(COGBOX_WIN32_SHIM)  // COGBox-linux: the launcher also builds these on Linux
 struct App;
 // Once per COGBox version, right after stale_cleanup_startup. Logs to logs\old-files.txt.
 void upgrade_cleanup_startup(App &a, const std::string &prevVersion);

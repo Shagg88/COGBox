@@ -27,6 +27,10 @@
 #include <rex/logging.h>
 #include <rex/ppc.h>
 #include <ue3/main_menu_exit.h>
+#ifndef _WIN32
+#include <sys/uio.h>
+#include <unistd.h>
+#endif
 
 namespace rex::glue {
 namespace {
@@ -46,7 +50,14 @@ bool IsMemoryReadable(const void* ptr, size_t size) {
   const uint8_t* region_end = static_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
   return (p + size <= region_end);
 #else
-  return true;
+  // COGBox-linux: the first and last byte read through process_vm_readv, which fails (EFAULT) on a page that is not
+  // readable instead of faulting - it returned true, and a read of an uncommitted guest page then crashed the game
+  if (!ptr || size == 0) return false;
+  uint8_t b;
+  struct iovec l{&b, 1}, r{const_cast<void*>(ptr), 1};
+  if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != 1) return false;
+  r.iov_base = const_cast<uint8_t*>(static_cast<const uint8_t*>(ptr) + size - 1);
+  return process_vm_readv(getpid(), &l, 1, &r, 1, 0) == 1;
 #endif
 }
 

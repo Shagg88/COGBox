@@ -1066,10 +1066,108 @@ float3 XeLanczosAt(uint2 o, float2 s) {
   }
   return clamp(acc / max(wsum, 1e-6), mn, mx);
 }
+// COGBox-linux: enlarging with AMD FidelityFX FSR 1's EASU (c1.x = 2; "Edge Adaptive Spatial Upsampling", MIT,
+// Copyright (c) AMD), written from the published algorithm (ffx_fsr1.h, FsrEasuF): a 12-tap window around the source
+// pixel; the local edge direction and length come from the luma of the four 2x2 quads, and a Lanczos-like kernel is
+// stretched along the edge, clamped to the nearest four pixels (no ringing). It runs on the display-encoded values, as
+// AMD asks (perceptual space). RCAS (kSharpenCs, --gow2_present_sharpen) then runs at the window's size: FSR 1.
+float3 XeEnc(int2 p) {
+  const uint v = XeLoad(p);
+  return float3(float(v & 0x3FFu), float((v >> 10u) & 0x3FFu), float((v >> 20u) & 0x3FFu)) * (1.0 / 1023.0);
+}
+float XeEasuLuma(float3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
+void XeEasuSet(inout float2 dir, inout float len, float w, float lA, float lB, float lC, float lD, float lE) {
+  // horizontal: B C D, vertical: A C E (C the centre)
+  const float dc = lD - lC, cb = lC - lB;
+  float lenX = max(abs(dc), abs(cb));
+  lenX = 1.0 / max(lenX, 1.0 / 65536.0);
+  const float dirX = lD - lB;
+  dir.x += dirX * w;
+  lenX = saturate(abs(dirX) * lenX);
+  len += lenX * lenX * w;
+  const float ec = lE - lC, ca = lC - lA;
+  float lenY = max(abs(ec), abs(ca));
+  lenY = 1.0 / max(lenY, 1.0 / 65536.0);
+  const float dirY = lE - lA;
+  dir.y += dirY * w;
+  lenY = saturate(abs(dirY) * lenY);
+  len += lenY * lenY * w;
+}
+void XeEasuTap(inout float3 acc, inout float wsum, float2 off, float2 dir, float2 len, float lob, float clp, float3 c) {
+  float2 v = float2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x);  // rotated to the edge
+  v *= len;                                                                           // anisotropic scale
+  const float d2 = min(v.x * v.x + v.y * v.y, clp);
+  float wB = (2.0 / 5.0) * d2 - 1.0;  // base window
+  float wA = lob * d2 - 1.0;          // the lobe
+  wB *= wB;
+  wA *= wA;
+  wB = (25.0 / 16.0) * wB - (25.0 / 16.0 - 1.0);
+  const float w = wB * wA;
+  acc += c * w;
+  wsum += w;
+}
+float3 XeEasuAt(uint2 o, float2 s) {
+  const float2 pp0 = (float2(o) + 0.5) * s - 0.5;
+  const float2 fp = floor(pp0);
+  const float2 pp = pp0 - fp;
+  const int2 f0 = int2(fp);
+  //    b c
+  //  e f g h
+  //  i j k l
+  //    n o
+  const float3 bC = XeEnc(f0 + int2(0, -1)), cC = XeEnc(f0 + int2(1, -1));
+  const float3 eC = XeEnc(f0 + int2(-1, 0)), fC = XeEnc(f0), gC = XeEnc(f0 + int2(1, 0)), hC = XeEnc(f0 + int2(2, 0));
+  const float3 iC = XeEnc(f0 + int2(-1, 1)), jC = XeEnc(f0 + int2(0, 1)), kC = XeEnc(f0 + int2(1, 1)), lC = XeEnc(f0 + int2(2, 1));
+  const float3 nC = XeEnc(f0 + int2(0, 2)), oC = XeEnc(f0 + int2(1, 2));
+  const float bL = XeEasuLuma(bC), cL = XeEasuLuma(cC), eL = XeEasuLuma(eC), fL = XeEasuLuma(fC), gL = XeEasuLuma(gC),
+              hL = XeEasuLuma(hC), iL = XeEasuLuma(iC), jL = XeEasuLuma(jC), kL = XeEasuLuma(kC), lL = XeEasuLuma(lC),
+              nL = XeEasuLuma(nC), oL = XeEasuLuma(oC);
+  // direction and length, bilinearly weighted from the four quads (f g j k centres)
+  float2 dir = float2(0.0, 0.0);
+  float len = 0.0;
+  XeEasuSet(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);
+  XeEasuSet(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);
+  XeEasuSet(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);
+  XeEasuSet(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
+  const float2 dir2 = dir * dir;
+  float dirR = dir2.x + dir2.y;
+  const bool zro = dirR < 1.0 / 32768.0;
+  dirR = zro ? 1.0 : rsqrt(dirR);
+  dir.x = zro ? 1.0 : dir.x;
+  dir *= dirR;
+  len = len * 0.5;
+  len *= len;
+  const float stretch = (dir.x * dir.x + dir.y * dir.y) / max(abs(dir.x), abs(dir.y));
+  const float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+  const float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+  const float clp = 1.0 / lob;
+  const float3 mn4 = min(min(fC, gC), min(jC, kC)), mx4 = max(max(fC, gC), max(jC, kC));
+  float3 acc = float3(0.0, 0.0, 0.0);
+  float wsum = 0.0;
+  XeEasuTap(acc, wsum, float2(0.0, -1.0) - pp, dir, len2, lob, clp, bC);
+  XeEasuTap(acc, wsum, float2(1.0, -1.0) - pp, dir, len2, lob, clp, cC);
+  XeEasuTap(acc, wsum, float2(-1.0, 1.0) - pp, dir, len2, lob, clp, iC);
+  XeEasuTap(acc, wsum, float2(0.0, 1.0) - pp, dir, len2, lob, clp, jC);
+  XeEasuTap(acc, wsum, float2(0.0, 0.0) - pp, dir, len2, lob, clp, fC);
+  XeEasuTap(acc, wsum, float2(-1.0, 0.0) - pp, dir, len2, lob, clp, eC);
+  XeEasuTap(acc, wsum, float2(1.0, 1.0) - pp, dir, len2, lob, clp, kC);
+  XeEasuTap(acc, wsum, float2(2.0, 1.0) - pp, dir, len2, lob, clp, lC);
+  XeEasuTap(acc, wsum, float2(2.0, 0.0) - pp, dir, len2, lob, clp, hC);
+  XeEasuTap(acc, wsum, float2(1.0, 0.0) - pp, dir, len2, lob, clp, gC);
+  XeEasuTap(acc, wsum, float2(1.0, 2.0) - pp, dir, len2, lob, clp, oC);
+  XeEasuTap(acc, wsum, float2(0.0, 2.0) - pp, dir, len2, lob, clp, nC);
+  return min(mx4, max(mn4, acc / max(wsum, 1e-6)));
+}
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (id.x >= c0.z || id.y >= c0.w) return;
   const float2 s = float2(c0.xy) / float2(c0.zw);  // source pixels per output pixel
+  if (c1.x == 2u && s.x < 1.0 && s.y < 1.0) {
+    const float3 e = XeEasuAt(id.xy, s);   // display-encoded already
+    const uint3 qe = uint3(clamp(floor(saturate(e) * 1023.0 + 0.5), 0.0, 1023.0));
+    xe_out[id.xy] = qe.x | (qe.y << 10u) | (qe.z << 20u) | (XeLoad(int2((float2(id.xy) + 0.5) * s)) & 0xC0000000u);
+    return;
+  }
   if (c1.x == 1u && s.x < 1.0 && s.y < 1.0) {
     const float3 l = XeLanczosAt(id.xy, s);
     const uint3 ql = uint3(clamp(floor(XeToEncoded(saturate(l)) * 1023.0 + 0.5), 0.0, 1023.0));

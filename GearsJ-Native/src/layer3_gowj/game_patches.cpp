@@ -11,6 +11,7 @@
 #include <rex/cvar.h>
 #include <rex/filesystem/vfs.h>
 #include <rex/logging/macros.h>
+#include <rex/memory/utils.h>  // Linux port: rex::memory::Protect
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
@@ -816,17 +817,17 @@ struct WaitStreak {
   uint32_t write_seq = 0;
 };
 void SleepStep(WaitStreak& w, uint32_t quick_steps) {
-#ifdef _WIN32
-  if (QpcNow() - w.last_qpc > QpcFrequency() / 5000) w.count = 0;
+  // COGBox-linux: the same on every platform (the Linux build only paused, so a GPU-bound game spun a whole core in
+  // this wait - 85% of Gears 3's render thread on a Radeon 680M, CPU power an APU's GPU could have used). The clock is
+  // std::chrono's; XenosWaitGuestWrite sleeps on a futex there (win_compat.h WaitOnAddress).
+  const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch()).count());
+  if (now - w.last_qpc > 200) w.count = 0;   // steps under 200 us apart: the same wait
   if (++w.count <= quick_steps) Pause32();
   else XenosWaitGuestWrite(w.write_seq, 1);  // sampled before the preceding guest completion check
   w.write_seq = XenosGuestWriteSeq();
-  w.last_qpc = QpcNow();
-#else
-  (void)w;
-  (void)quick_steps;
-  Pause32();
-#endif
+  w.last_qpc = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 }  // namespace
 
@@ -1318,13 +1319,18 @@ void GowjApplyUltrawideIfRequested(rex::Runtime* runtime) {
       REXLOG_WARN("gowj_ultrawide: aspect float {:08X} is {}, not 16:9 - not changed", addr, old_value);
       continue;
     }
-    DWORD old_protect = 0;
-    if (!VirtualProtect(p, 4, PAGE_READWRITE, &old_protect)) {
+    // Linux port: rex::memory::Protect (VirtualProtect / mprotect) instead of VirtualProtect. mprotect needs a
+    // page-aligned start, which the POSIX Protect does not do itself (EINVAL: the float was left at 16:9)
+    const size_t page = rex::memory::page_size();
+    const uintptr_t first = reinterpret_cast<uintptr_t>(p) & ~uintptr_t(page - 1);
+    const size_t span = ((reinterpret_cast<uintptr_t>(p) + 4 - first) + page - 1) & ~(page - 1);
+    rex::memory::PageAccess old_access = rex::memory::PageAccess::kReadOnly;
+    if (!rex::memory::Protect(reinterpret_cast<void*>(first), span, rex::memory::PageAccess::kReadWrite, &old_access)) {
       REXLOG_WARN("gowj_ultrawide: aspect float {:08X} could not be unlocked - not changed", addr);
       continue;
     }
     for (int i = 0; i < 4; ++i) p[i] = uint8_t(bits >> (24 - 8 * i));
-    VirtualProtect(p, 4, old_protect, &old_protect);
+    rex::memory::Protect(reinterpret_cast<void*>(first), span, old_access, nullptr);
     REXLOG_INFO("gowj_ultrawide: aspect float {:08X} {} -> {}", addr, old_value, value);
   }
   const bool a = rex::cvar::SetFlagByName("gow2_present_frame_aspect", "true");

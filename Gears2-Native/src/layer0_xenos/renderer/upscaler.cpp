@@ -12,7 +12,7 @@ namespace xenos::renderer::upscale {
 #if defined(GN_HAVE_DLSS)
 std::unique_ptr<Upscaler> CreateDlssUpscaler();  // dlss_upscaler.cpp
 #endif
-#if defined(GN_HAVE_FSR)
+#if defined(GN_HAVE_FSR) || defined(GN_HAVE_FSR_LINUX)
 std::unique_ptr<Upscaler> CreateFsrUpscaler();   // fsr_upscaler.cpp
 #endif
 
@@ -348,7 +348,7 @@ std::unique_ptr<Upscaler> CreateUpscaler(Kind kind) {
 #if defined(GN_HAVE_DLSS)
   if (kind == Kind::kDlss) return CreateDlssUpscaler();
 #endif
-#if defined(GN_HAVE_FSR)
+#if defined(GN_HAVE_FSR) || defined(GN_HAVE_FSR_LINUX)
   if (kind == Kind::kFsr) return CreateFsrUpscaler();
 #endif
   (void)kind;
@@ -360,7 +360,7 @@ bool BuiltIn(Kind kind) {
 #if defined(GN_HAVE_DLSS)
   if (kind == Kind::kDlss) return true;
 #endif
-#if defined(GN_HAVE_FSR)
+#if defined(GN_HAVE_FSR) || defined(GN_HAVE_FSR_LINUX)
   if (kind == Kind::kFsr) return true;
 #endif
   (void)kind;

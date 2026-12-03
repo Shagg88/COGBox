@@ -24,7 +24,7 @@ index 0b4225c..31801d2 100644
    std::stack<float*> frames_unused_ = {};
    std::mutex frames_mutex_ = {};
 diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
-index 689ba1e..21f9cc0 100644
+index 689ba1e..fd24c3f 100644
 --- a/src/audio/sdl/sdl_audio_driver.cpp
 +++ b/src/audio/sdl/sdl_audio_driver.cpp
 @@ -148,6 +148,8 @@ SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* s
@@ -36,7 +36,15 @@ index 689ba1e..21f9cc0 100644
    silent_stop_ = true;
    if (silent_thread_.joinable()) silent_thread_.join();
    assert_true(frames_queued_.empty());
-@@ -310,7 +312,10 @@ void SDLAudioDriver::CheckNamedDevice() {
+@@ -251,6 +253,7 @@ bool SDLAudioDriver::OpenSdlOutput([[maybe_unused]] const char* driver) {
+     return fail();
+   }
+ 
++  health_last_callback_ms_.store(0);   // patch 145: a new stream has not been asked yet (no stale "stopped")
+   sdl_stream_.store(stream);
+   return true;
+ }
+@@ -310,7 +313,10 @@ void SDLAudioDriver::CheckNamedDevice() {
  }
  
  void SDLAudioDriver::CloseSdlOutput() {
@@ -48,7 +56,7 @@ index 689ba1e..21f9cc0 100644
    if (sdl_initialized_) {
      SDL_QuitSubSystem(SDL_INIT_AUDIO);
      sdl_initialized_ = false;
-@@ -390,7 +395,77 @@ void SDLAudioDriver::SilentSinkLoop(bool allow_retry) {
+@@ -390,7 +396,77 @@ void SDLAudioDriver::SilentSinkLoop(bool allow_retry) {
    }
  }
  
@@ -74,7 +82,7 @@ index 689ba1e..21f9cc0 100644
 +    size_t queued = 0;
 +    {
 +      std::lock_guard<std::mutex> frames_lock(frames_mutex_);
-+      queued = queued;
++      queued = frames_queued_.size();
 +    }
 +    const int64_t ls = health_last_submit_ms_.load(), lc = health_last_callback_ms_.load();
 +    // the game side: frames stop coming (its audio thread waits on the semaphore the callback releases, or stalled)
@@ -126,7 +134,7 @@ index 689ba1e..21f9cc0 100644
    if (REXCVAR_GET(audio_force_silent)) {
      StartSilentSink(false);
      return true;
-@@ -463,10 +538,16 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+@@ -463,10 +539,16 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
      std::unique_lock<std::mutex> guard(frames_mutex_);
      frames_queued_.push(output_frame);
      PROFILE_BUFFER_QUEUE_DEPTH(static_cast<int64_t>(frames_queued_.size()));
@@ -143,7 +151,7 @@ index 689ba1e..21f9cc0 100644
    // The silent sink first (it may be in the middle of opening SDL), then the SDL stream.
    silent_stop_ = true;
    if (silent_thread_.joinable()) silent_thread_.join();
-@@ -490,6 +571,8 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+@@ -490,6 +572,8 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
      return;
    }
    const auto driver = static_cast<SDLAudioDriver*>(userdata);
@@ -152,7 +160,7 @@ index 689ba1e..21f9cc0 100644
    const int sample_count =
        static_cast<int>(channel_samples_ * std::max<uint8_t>(driver->sdl_device_channels_, 1));
    const int len = static_cast<int>(sizeof(float) * sample_count);
-@@ -510,6 +593,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+@@ -510,6 +594,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
      static uint32_t sdl_callback_count = 0;
      std::unique_lock<std::mutex> guard(driver->frames_mutex_);
      if (driver->frames_queued_.empty()) {
@@ -160,7 +168,7 @@ index 689ba1e..21f9cc0 100644
        if (sdl_callback_count < 10) {
          REXAPU_DEBUG("SDLCallback: no frames queued (silence)");
          sdl_callback_count++;
-@@ -517,6 +601,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+@@ -517,6 +602,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
        std::memset(data, 0, len);
        if (!SDL_PutAudioStreamData(stream, data, len)) {
          REXAPU_ERROR("SDL_PutAudioStreamData() failed while filling silence: {}", SDL_GetError());
@@ -168,7 +176,7 @@ index 689ba1e..21f9cc0 100644
          break;
        }
        additional_amount -= len;
-@@ -552,6 +637,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
+@@ -552,6 +638,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
        }
        if (!SDL_PutAudioStreamData(stream, data, len)) {
          REXAPU_ERROR("SDL_PutAudioStreamData() failed: {}", SDL_GetError());

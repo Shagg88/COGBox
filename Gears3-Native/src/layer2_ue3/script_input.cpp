@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -23,7 +24,9 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 REXCVAR_DEFINE_STRING(cogbox_input_script, "", "COGBox",
                       "Developer mode: a text file of timed controller events played into player 1's controller "
@@ -520,7 +523,11 @@ void Ue3InstallScriptInputIfRequested(rex::Runtime* runtime, uint32_t names_var,
         if (note.verb == "log" || note.verb == "quit") REXLOG_INFO("script_input: {:.1f} s {}{}", note.at, note.verb, note.text);
         if (note.verb == "quit") {
           rex::FlushLogging();
+#ifdef _WIN32
           TerminateProcess(GetCurrentProcess(), 0);
+#else
+          std::_Exit(0);  // Linux port
+#endif
         }
         if (note.verb != "log" && note.verb != "quit")
           std::thread([note] { RunAction(note.verb, note.text); }).detach();

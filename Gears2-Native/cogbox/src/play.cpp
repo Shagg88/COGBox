@@ -12,6 +12,12 @@
 #include "crash_hints.h"   // GitHub #456: out of memory read from the log
 
 #include <windows.h>
+#ifdef COGBOX_WIN32_SHIM
+#include <spawn.h>
+#include <sys/wait.h>
+#include <cerrno>
+extern char **environ;
+#endif
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -269,6 +275,7 @@ static void write_menu_file(App &a, int g, gs::Version ver, const std::string &l
         if (o.kind == gs::Kind::Text) continue;   // 0.4.8: typed in the launcher only (the in-game menu has no text field)
         if (o.id == "Version") continue;          // 0.6.6: one version (the title update) - nothing to choose
         if (o.hidden) continue;                   // TODO 24 Nov item 4: kept for saved settings only (DofScale)
+        if (gs::native_hidden(o, a.env[g])) continue;   // COGBox-linux: never usable by a native game
         gs::Availability av = gs::available(o, G, ver, a.cur[g], a.env[g]);
         double v = a.cur[g].has(o.id) ? a.cur[g].f(o.id) : o.def;
         if (o.id == "Players") v = gs::played_players(G, a.cur[g]);   // GitHub #443: the count this play has (a saved 4 in Gears 3: 2)
@@ -437,7 +444,11 @@ void play_start(App &a, int g, bool prepare)
             if (!now.empty() && was != now) {
                 ask(a, "coldprep", g, tr("Prepare the shaders first?"),
                     std::string(tr(was.empty() ? "The shaders haven't been prepared for this PC yet."
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: no Proton / Wine natively
+                                               : a.wine ? "Your graphics driver, graphics card or Graphics API has changed since the shaders were prepared."
+#else
                                                : a.wine ? "Your graphics driver, graphics card, Graphics API, COGBox or Proton / Wine version has changed since the shaders were prepared."
+#endif
                                                         : "Your graphics driver, graphics card or Graphics API has changed since the shaders were prepared."   /* (also after a COGBox update; the translated text is kept) */)) +
                         " " + tr("Without them, the first minutes of play stutter while the graphics driver builds them.") + "\n\n" +
                         tr("Prepare all shaders now? It takes a few minutes, once; the game opens to build them, closes, then starts again to play."),
@@ -608,7 +619,89 @@ void play_start(App &a, int g, bool prepare)
         }
         envBlock.push_back(L'\0');
     }
-    std::wstring dir = widen(exe.substr(0, exe.find_last_of('\\')));
+    // Linux port: under Proton / Wine, a native Linux build of the game in <game folder>\native (cogbox-native.sh, the
+    // native gow2 beside it) runs instead of the exe, started through Wine's own __wine_unix_spawnvp (ntdll) - no Wine
+    // in between. Windows paths (Z:\...) in the arguments become Linux paths. Without that folder nothing changes.
+    if (a.env[g].wine && !a.env[g].mac) {
+        const std::string gameDir = exe.substr(0, exe.substr(0, exe.find_last_of("\\/")).find_last_of("\\/"));
+        const std::string natWin = join(join(gameDir, "native"), "cogbox-native.sh");
+        typedef LONG(__cdecl * spawnvp_t)(char *const argv[], int wait);
+        HMODULE nt = GetModuleHandleA("ntdll.dll");
+        spawnvp_t spawn = nt ? (spawnvp_t)(void *)GetProcAddress(nt, "__wine_unix_spawnvp") : nullptr;
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: a Linux program starts the native build itself
+        if (!spawn) spawn = [](char *const argv[], int wait) -> LONG {
+            pid_t pid = 0;
+            if (posix_spawn(&pid, argv[0], nullptr, nullptr, argv, environ) != 0) return -1;
+            if (!wait) return 0;
+            int st = 0;
+            while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+            return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        };
+#endif
+        if (file_exists(natWin) && spawn) {
+            auto unixPath = [](std::string s) {   // Z:\home\x -> /home/x (each ';'-separated part); other text as is
+                std::string out;
+                size_t i = 0;
+                while (i <= s.size()) {
+                    size_t j = s.find(';', i);
+                    if (j == std::string::npos) j = s.size();
+                    std::string part = s.substr(i, j - i);
+                    if (part.size() >= 3 && (part[0] == 'Z' || part[0] == 'z') && part[1] == ':' && (part[2] == '\\' || part[2] == '/')) {
+                        part = part.substr(2);
+                        for (char &c : part) if (c == '\\') c = '/';
+                    }
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the launcher's own Linux paths can still hold '\\' from Windows-style joins
+                    else if (!part.empty() && part[0] == '/') for (char &c : part) if (c == '\\') c = '/';
+#endif
+                    out += (out.empty() && i == 0 ? "" : ";") + part;
+                    i = j + 1;
+                }
+                return out;
+            };
+            struct Spawn { spawnvp_t fn; std::vector<std::string> argv; };
+            auto *sp = new Spawn{spawn, {}};
+            sp->argv.push_back(unixPath(natWin));
+            for (std::string s : args) {
+                s.erase(std::remove(s.begin(), s.end(), '"'), s.end());
+                const size_t eq = s.find('=');
+                if (eq != std::string::npos) s = s.substr(0, eq + 1) + unixPath(s.substr(eq + 1));
+                sp->argv.push_back(s);
+            }
+            std::string line = "launcher: native Linux build " + natWin + " (__wine_unix_spawnvp)";
+            append_line(join(logDir, "args.txt"), line);
+            HANDLE th = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+                    auto *s = static_cast<Spawn *>(p);
+                    std::vector<char *> v;
+                    for (std::string &x : s->argv) v.push_back(x.data());
+                    v.push_back(nullptr);
+                    const LONG st = s->fn(v.data(), 1);
+                    delete s;
+                    return st == 0 ? 0u : 1u;
+                }, sp, 0, nullptr);
+            if (!th) {
+                delete sp;
+                set_message(a, std::string(d.name) + " (native) couldn't be started.", true);
+                return;
+            }
+            a.run.proc = th;
+            a.run.native = true;
+            a.run.game = g;
+            a.run.started = unix_now();
+            a.run.logDir = logDir;
+            a.run.exe = natWin;
+            a.run.prepare = prepare;
+            a.run.logLevel = logLevel;
+            a.run.autoWineDx = false;
+            a.run.joinCode = prepare ? std::string() : joinCode;
+            if (prepare) return;
+            a.ini.seti("LastPlayed", d.key, a.run.started);
+            a.ini.save();
+            a.playWasMax = (SDL_GetWindowFlags(a.win) & SDL_WINDOW_MAXIMIZED) != 0;
+            SDL_MinimizeWindow(a.win);
+            return;
+        }
+    }
+    std::wstring dir = widen(exe.substr(0, exe.find_last_of("\\/")));
     STARTUPINFOW si = {};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi = {};
@@ -687,8 +780,9 @@ void play_poll(App &a)
     }
     if (!a.run.proc || WaitForSingleObject(a.run.proc, 0) != WAIT_OBJECT_0) return;
     DWORD code = 0;
-    bool known = GetExitCodeProcess(a.run.proc, &code) != 0;
-    a.raisePid = GetProcessId(a.run.proc);   // review 0.4.5: the closing game's windows don't count as "another program"
+    bool known = a.run.native ? GetExitCodeThread(a.run.proc, &code) != 0 : GetExitCodeProcess(a.run.proc, &code) != 0;
+    a.raisePid = a.run.native ? 0 : GetProcessId(a.run.proc);
+    a.run.native = false;   // review 0.4.5: the closing game's windows don't count as "another program"
     CloseHandle(a.run.proc);
     a.run.proc = nullptr;
     achievements_tab_reload();   // achievements part 4: its new unlocks
@@ -981,7 +1075,7 @@ bool make_report(App &a, int g, const std::string &session, const std::string &w
         files.push_back({ "launcher/padlog.txt", join(exe_dir(), "padlog.txt"), true });   // COGBOX_PADLOG=1 (front.cpp), when there
     }
     files.push_back({ "settings.ini", join(exe_dir(), "settings.ini"), true });
-    std::string sys = "Game: " + std::string(d.name) + "\r\nSession: " + session.substr(session.find_last_of('\\') + 1) + "\r\n";
+    std::string sys = "Game: " + std::string(d.name) + "\r\nSession: " + session.substr(session.find_last_of("\\/") + 1) + "\r\n";
     if (!what.empty()) sys += "What happened (the launcher's reading): " + what + "\r\n";
     sys += "COGBox: " COGBOX_VERSION "\r\nPort: " + st.exe() + "\r\n\r\n" + report_system_text(displays_text()) + "\r\n";
     for (const std::string &l : proton::report_lines(a.proton)) sys += l + "\r\n";   // proton049: Proton / Wine version, Steam Deck model

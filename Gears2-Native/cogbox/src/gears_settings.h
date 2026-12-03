@@ -92,6 +92,7 @@ struct Environment {
     bool has_avx2 = true;           // PS1 207-210 GearsCpu.HasAvx2
     bool has_v2 = true;             // 0.7.0: x86-64-v2 (SSE4.2), the level the games are built for
     bool wine = false;              // job 523: Wine / Proton (Linux, Steam Deck)
+    bool native = false;            // Linux port: a native Linux build of this game (<game>\\native) runs instead - Vulkan only
     bool mac = false;               // job 643: Wine on a Mac (CrossOver) - DirectX 12 (D3DMetal) by default
     // proton049: a Steam Deck under Proton (proton.h) and its LCD model (no HDR screen). Both false on Windows.
     bool steam_deck = false;
@@ -188,6 +189,9 @@ bool dlss_fg_present(const Environment& env);
 constexpr int k_fgDropped = 7;
 inline bool framegen_is_dlss(int index) { return index >= 2 && index <= 6; }
 bool framegen_choice_hidden(int index, const Environment& env);
+// COGBox-linux: options a native Linux game can never use (DirectX 12, AMD / NVIDIA Windows libraries, Windows-only
+// controller APIs) - not listed in the launcher or the in-game menu, instead of greyed for good.
+bool native_hidden(const Option& o, const Environment& env);
 // Notes/83: on Vulkan only 1 (AMD, experimental) - with AMD's Vulkan DLLs, the exe's support and SDK patch 69.
 Availability framegen_choice_available(int index, const Environment& env, bool vulkan = false);
 // Notes/83: the game will run on Vulkan (Graphics API, or Proton / Wine's choice).

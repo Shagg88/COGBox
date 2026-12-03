@@ -1,0 +1,44 @@
+#!/bin/bash
+# COGBox-linux AppImage: the COGBox launcher and the native Gears games (1, 2, 3 and Judgment), 100% Linux.
+# The launcher keeps everything beside itself (settings, saves, installed games), and an AppImage is read-only, so the
+# program files are copied once per version into a writable folder and run from there:
+#   COGBOX_HOME, else the COGBox folder the AppImage is put in, else ~/.local/share/COGBox-linux. An existing COGBox
+#   folder works (put the AppImage in it, or COGBOX_HOME=~/Games/COGBox):
+#   the Windows build there keeps working through Proton - its game exes are never replaced.
+# A new version replaces the program files and keeps the player's (saves, settings, installed games, edited options).
+HERE="$(dirname "$(readlink -f "$0")")"
+SRC="$HERE/usr/share/cogbox"
+# the folder to use: COGBOX_HOME; else the COGBox folder the AppImage sits in (one with CogBox.ini / CogBox.exe beside
+# it: the player's existing install, games and saves); else ~/.local/share/COGBox-linux
+BESIDE="$(dirname "$(readlink -f "${APPIMAGE:-$0}")")"
+if [ -n "${COGBOX_HOME:-}" ]; then DATA="$COGBOX_HOME"
+elif [ -f "$BESIDE/CogBox.ini" ] || [ -f "$BESIDE/CogBox.exe" ]; then DATA="$BESIDE"
+else DATA="${XDG_DATA_HOME:-$HOME/.local/share}/COGBox-linux"; fi
+VER="$(cat "$SRC/VERSION")"
+mkdir -p "$DATA" || { echo "COGBox-linux: can't create $DATA" >&2; exit 1; }
+if [ "$(cat "$DATA/.cogbox-linux-version" 2>/dev/null)" != "$VER" ]; then
+  echo "COGBox-linux $VER: installing the program files in $DATA"
+  # everything but the game-exe folders (port*), the player's option files kept when present. Staged first, then each
+  # file replaced by a new one (cp --remove-destination): the launcher or a game may be running from the old files,
+  # and writing into a running program or library fails or breaks it; folders are merged, never removed.
+  STAGE="$DATA/.cogbox-update"
+  rm -rf "$STAGE" && mkdir -p "$STAGE" &&
+  tar -C "$SRC" --exclude='./Gears*/port*' --exclude='./Judgment/port*' \
+      $(cd "$SRC" && find . -name native-extra-args.txt -printf '%p\n' | while read -r f; do
+          [ -f "$DATA/$f" ] && printf -- "--exclude=%s " "$f"; done) -cf - . | tar -C "$STAGE" -xf - &&
+    cp -a --remove-destination "$STAGE/." "$DATA/" ||
+    { echo "COGBox-linux: copying the program to $DATA failed" >&2; rm -rf "$STAGE"; exit 1; }
+  rm -rf "$STAGE"
+  # port/gowN.exe -> the native binary, only where no game exe is there yet (a Proton install keeps its own)
+  for link in "$SRC"/Gears*/port*/*.exe "$SRC"/Judgment/port*/*.exe; do
+    rel="${link#$SRC/}"
+    [ -e "$DATA/$rel" ] || [ -L "$DATA/$rel" ] || { mkdir -p "$DATA/$(dirname "$rel")" && cp -a "$link" "$DATA/$rel"; }
+  done
+  echo "$VER" > "$DATA/.cogbox-linux-version"
+fi
+# as bibliotecas do launcher (SDL3 + libdecor) a cada início, não só numa versão nova: um hotfix com a mesma versão
+# (ex.: libdecor, que faltava no NixOS) chega a quem já tinha instalado. São poucos MB.
+mkdir -p "$DATA/.lib" && cp -a --remove-destination "$HERE/usr/lib/." "$DATA/.lib/"
+export LD_LIBRARY_PATH="$DATA/.lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cd "$DATA"
+exec "$DATA/CogBox" "$@"

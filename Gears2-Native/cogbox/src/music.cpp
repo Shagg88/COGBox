@@ -306,6 +306,10 @@ bool music_has_source(const App &a, int g) { return g >= 0 && g < G_COUNT && req
 
 bool music_any_source(const App &a)
 {
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the XMA decoder is Windows FFmpeg (avcodec-63.dll) - no launcher music natively, no button
+    (void)a;
+    return false;
+#endif
     for (int g = 0; g < G_COUNT; g++) if (game_in_library(a.st[g]) && music_has_source(a, g)) return true;
     return false;
 }
