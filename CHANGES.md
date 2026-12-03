@@ -28,9 +28,10 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
 - **Problem reports take the right session**: each start gets its own log folder (two in the same second shared one), and
   a Prepare all shaders run is marked, so "Report a problem" / "Collect logs" take the last real play.
 - **Vulkan device loss named after a crash (#550)**: the "graphics card lost" hint only knew the D3D12 messages.
-- **Faster high-resolution rendering (experimental, #551)**: fremanhl21's scaled-resolve and EDRAM transfer shortcuts
-  (13 switches), measured on Gears 2 at 4K on DirectX 12 (GTX 1660 Ti) at about 48 -> 98 fps together with the #536
-  fix. Off by default: Graphics -> "Faster high-resolution rendering" turns them all on. Thanks fremanhl21.
+- **Faster rendering above 1x render scale (#551)**: fremanhl21's scaled-resolve and EDRAM transfer shortcuts (13
+  switches) with the fused scaled resolve and a 32 MB scaled window, on by default in all four games. Measured on
+  Gears 2 at 4K on DirectX 12 (GTX 1660 Ti): about 48 -> 98 fps together with the #536 fix. Each switch stays as a way
+  back (`--gow2_renderer_<name>=false`). Thanks fremanhl21.
 
 Contributions merged (thanks to everyone who sent them):
 
