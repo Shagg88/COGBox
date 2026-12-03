@@ -1939,7 +1939,7 @@ uint32_t ShaderCache::AdoptLater(double budget_ms) {
       } else {
         // GetImpl's steps for a game shader, in its order
         ++stats_.lookups;
-        if (!j.tess) SaveUcode(j.hash, j.is_vertex, j.dwords.data(), j.dwords.size());
+        if (!j.tess || (!j.is_vertex && j.tess == 1)) SaveUcode(j.hash, j.is_vertex, j.dwords.data(), j.dwords.size());  // #536
         if (!j.is_vertex && j.tess == 1) NoteNoAlpha(j.hash);
         NoteSlowTranslate(j.hash, j.is_vertex, d->ms, j.dwords.size(), "recipe (background)", spirv ? "DXBC->SPIR-V" : "DXBC");
         later_ms_ += d->ms;  // (review r070) background time, not added to stats_ (the renderer's own, in HITCH lines)
@@ -2588,7 +2588,8 @@ const GuestShader& ShaderCache::GetImpl(uint64_t ucode_hash, const uint32_t* dwo
     }
     return *it->second;
   }
-  if (!warm && !hlsl_path && !tess_quad_segments) SaveUcode(ucode_hash, is_vertex, dwords, dword_count);
+  // #536: also the no-alpha pixel variant (1) - the warm-up rebuilds it only from saved ucode
+  if (!warm && !hlsl_path && (!tess_quad_segments || (!is_vertex && tess_quad_segments == 1))) SaveUcode(ucode_hash, is_vertex, dwords, dword_count);
   if (!warm && !is_vertex && tess_quad_segments == 1 && !precreating_) NoteNoAlpha(ucode_hash);
   auto s = std::make_unique<GuestShader>();
   s->noat_note = precreating_;

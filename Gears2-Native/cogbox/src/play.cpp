@@ -447,9 +447,15 @@ void play_start(App &a, int g, bool prepare)
         }
     }
     // this play's own folder: the log, the arguments, any crash report
-    std::string logDir = join(game_logs_dir(g), now_stamp());
+    // 0.7.2 (review of 0.7.1): two starts in the same second (a failed D3D12 start retried on Vulkan, Prepare then Play)
+    // shared one folder - each start gets its own (-2, -3 ...), and a Prepare run is marked so "Report a problem"
+    // takes the last real play
+    const std::string stamp = now_stamp();
+    std::string logDir = join(game_logs_dir(g), stamp);
+    for (int n = 2; n < 100 && dir_exists(logDir); ++n) logDir = join(game_logs_dir(g), stamp + "-" + std::to_string(n));
     make_dirs(logDir);
     write_file(join(logDir, "args.txt"), "launcher: preparing the start (COGBox " COGBOX_VERSION ")\r\n");
+    if (prepare) write_file(join(logDir, "prepare-run.txt"), "Prepare all shaders\r\n");
     const Uint64 prep0 = SDL_GetTicks();   // 0.5.0: how long the start took to prepare (the Gears 2 / 3 / J key-cap hang)   // 0.5.0 review: shows how far a stuck start got
     // P0-2: a real fail-fast (__fastfail, 0xC0000409) ends the game before any handler of its own runs. Windows Error
     // Reporting's LocalDumps writes a minidump for it - asked for this exe, into this play's folder. HKCU (no admin).
@@ -710,6 +716,9 @@ void play_poll(App &a)
         sscanf(prog.c_str(), "%llu %llu %31s %llu %llu", &pDone, &pTotal, pState, &pSecs, &pLeft);
         const bool deferred = !strcmp(pState, "deferred");
         const bool done = !strcmp(pState, "done") || deferred;
+        // 0.7.2 (#536): " partial " = every pipeline it could build is built, but the 5th field's count of recorded ones
+        // had a shader that is not saved yet - not "ready", and no prepared-for.txt (the question at Play stays).
+        const bool partial = !strcmp(pState, "partial");
         append_line(join(a.run.logDir, "args.txt"), "launcher: prepare all shaders ended after " + std::to_string(secs) + " s, exit code " +
                                                         (known ? hex32(code) : std::string("unknown")) + ", progress " + prog);
         const bool thenPlay = a.prepThenPlay[g];
@@ -721,6 +730,12 @@ void play_poll(App &a)
         if (done && deferred && known && code == 0)
             append_line(join(a.run.logDir, "args.txt"), "launcher: prepared, " + std::to_string(pLeft) +
                                                             " pipeline(s) left in the graphics driver - built on the next play (GitHub #443)");
+        if (partial && known && code == 0 && thenPlay) {   // 0.7.2: asked at Play - the game starts anyway
+            refresh_games(a, false);
+            a.coldPrepOk[g] = true;
+            play_start(a, g);
+            return;
+        }
         if (done && known && code == 0 && thenPlay) {   // 0.6.5: asked at Play - the game starts now
             refresh_games(a, false);
             a.coldPrepOk[g] = true;
@@ -738,6 +753,13 @@ void play_poll(App &a)
                 std::string(d.name) + "'s shaders are ready (" + std::to_string(secs / 60) + " min " + std::to_string(secs % 60) +
                 " s). Chapters will now start without building them. Do this again after a graphics driver update or a new "
                 "COGBox release.", { "OK" });
+        else if (partial && known && code == 0)
+            ask(a, "info", g, "Shaders partly prepared",
+                trf("{1}: {2} pipelines were prepared ({3} min {4} s). {5} recorded ones could not be prepared yet, because "
+                    "their shaders are saved the first time the game draws them. Play the areas you want once, then "
+                    "prepare again.",
+                    { d.name, std::to_string(pTotal), std::to_string(secs / 60), std::to_string(secs % 60), std::to_string(pLeft) }),
+                { "OK" });
         else if ((known && code == 0) || (known && code == 0xC0B05709))   // job 666: 0xC0B05709 = the Stop button
             set_message(a, "Preparing shaders stopped before the end - what was built so far is kept.", false);
         else
@@ -842,7 +864,9 @@ void play_poll(App &a)
     }
     std::string log;
     if (read_file(join(a.run.logDir, d.logName), log, 64u << 20) &&
-        (log.find("DEVICE_REMOVED") != std::string::npos || log.find("DEVICE_HUNG") != std::string::npos || log.find("DXGI_ERROR_DEVICE") != std::string::npos))
+        (log.find("DEVICE_REMOVED") != std::string::npos || log.find("DEVICE_HUNG") != std::string::npos || log.find("DXGI_ERROR_DEVICE") != std::string::npos ||
+         log.find("VK_ERROR_DEVICE_LOST") != std::string::npos || log.find("(VkResult -4)") != std::string::npos ||
+         log.find("did not finish within 10 s (hang)") != std::string::npos))   // 0.7.2 (#550): Vulkan's device loss / hang
         what += "; its log mentions the graphics card being lost (a driver reset, or an overheating / overclocked card)";
     // 0.4.6 (GitHub #183): a crash early on, right after the runtime warned that the title update is for another
     // version of the game (its base signature doesn't match the game's default.xex), most likely comes from that
@@ -880,17 +904,30 @@ void play_answer(App &a, const Modal &m)
     } else if (m.answer == 1) open_folder(a, dir);
 }
 
+// 0.7.2: "<stamp>" or "<stamp>-<n>" (two starts in one second); a newer play beats a newer Prepare run
+static bool session_newer(const std::string &x, const std::string &y)
+{
+    if (y.empty()) return true;
+    const std::string xs = x.substr(0, 15), ys = y.substr(0, 15);
+    if (xs != ys) return xs > ys;
+    const int xn = x.size() > 16 ? atoi(x.c_str() + 16) : 1, yn = y.size() > 16 ? atoi(y.c_str() + 16) : 1;
+    return xn > yn;
+}
 std::string newest_session(int g)
 {
-    std::string best;
+    std::string best, bestPrep;
     WIN32_FIND_DATAW fd;
     HANDLE f = FindFirstFileW(widen(join(game_logs_dir(g), "*")).c_str(), &fd);
     if (f == INVALID_HANDLE_VALUE) return "";
     do {
         std::string n = narrow(fd.cFileName);
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n.size() == 15 && n[8] == '-' && n > best) best = n;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n.size() < 15 || n[8] != '-') continue;
+        if (n.size() > 15 && (n[15] != '-' || n.size() > 18)) continue;
+        if (file_exists(join(join(game_logs_dir(g), n), "prepare-run.txt"))) { if (session_newer(n, bestPrep)) bestPrep = n; }
+        else if (session_newer(n, best)) best = n;
     } while (FindNextFileW(f, &fd));
     FindClose(f);
+    if (best.empty()) best = bestPrep;
     return best.empty() ? "" : join(game_logs_dir(g), best);
 }
 

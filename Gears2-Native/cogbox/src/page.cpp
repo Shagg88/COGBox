@@ -393,7 +393,7 @@ bool settings_save(App &a, int prefer)
     // 0.6.6 (review #20): a failed write leaves the pages unsaved, so the next save (and the one on exit) tries again
     if (!ok) for (int g = 0; g < G_COUNT; g++) if (was[g]) a.dirty[g] = true;
     if (!ok) set_message(a, "The settings couldn't be saved - is the COGBox folder read-only?", true);
-    a.saves++;   // 0.6.3 r48: the controller layout's Undo lasts until a save
+    if (ok) a.saves++;   // 0.6.3 r48: the controller layout's Undo lasts until a save (0.7.2: a failed one keeps it)
     return ok;
 }
 
@@ -701,7 +701,7 @@ static void prepare_section(App &a, int g)
         const float f = total ? std::min(1.0f, float(double(done) / double(total))) : 0.0f;
         const std::string what = tr(!strcmp(state, "reading") ? "reading the game's packages and building"
                                     : !strcmp(state, "saving") ? "saving"
-                                    : (!strcmp(state, "done") || !strcmp(state, "deferred")) ? "done" : "building");   // GitHub #499 (PR #503)
+                                    : (!strcmp(state, "done") || !strcmp(state, "deferred") || !strcmp(state, "partial")) ? "done" : "building");   // GitHub #499 (PR #503)
         char line[200];
         snprintf(line, sizeof line, "%s - %llu of %llu (%d%%), %llu min %02llu s", what.c_str(), (unsigned long long)done,
                  (unsigned long long)total, int(f * 100.0f), (unsigned long long)(secs / 60), (unsigned long long)(secs % 60));

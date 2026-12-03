@@ -1,5 +1,34 @@
 # COGBox changes
 
+## 0.7.2
+
+Fixes from the 0.7.1 reports and a full code review of 0.7.1.
+
+- **Shader preparation covers the pipelines you have played (#536, also confirmed in #551)**: a pixel shader drawn only
+  as its no-alpha-test variant (most of them - 0.7.1 draws pixel shaders that way by default) never had its code saved,
+  so the start-up warm-up and Prepare all shaders skipped about 90% of `pipelines.list` as "shader not ready" (our
+  0.7.1 smoke runs: Gears 1 278 of 292, Gears 2 321 of 332, Gears 3 369 of 387, Judgment 528 of 555; fremanhl21's
+  patched build: 234 of 234 variants warmed, 0 skipped). The variant's code is now saved in both places it is first
+  translated. The cache is kept (no new wipe): one play saves what was missing. Thanks fremanhl21.
+- **Prepare all shaders reports what it could not prepare**: it ended with "done" (and "library saved") even when most
+  records were skipped; it now ends as "partial" with the count, and the launcher says so ("Shaders partly prepared")
+  instead of "ready" (only for records whose shader was never saved - one play fixes those). "library saved" is only logged when the pipeline library is on.
+- **Vulkan: Prepare all shaders writes the pipeline cache** (when the pipeline library is on): the process ended before
+  the save at shutdown ever ran.
+- **The pipeline worker settings work again**: `--gow2_renderer_pipeline_threads` (both APIs) and `_thread_priority`
+  (DirectX 12) were only read when the pipeline library was on, which 0.7.1 turned off.
+- **`pipelines.list` survives a hard exit**: a torn last record was skipped but new records were appended after it,
+  shifting every later record on the next start. The file is cut back to its last whole record first; a list of another
+  layout that cannot be moved aside is no longer appended to.
+- **Save import never replaces progress with a partial file**: a staged file that failed to write (disk full) was still
+  picked up and moved over the saves in use. A failed write - including one that shows only when the file is closed - now
+  stops the import before anything is moved.
+- **Reset all settings** only reports success when `settings.ini` was written (otherwise every page stays unsaved and is
+  written at the next save); a failed save keeps the controller layout's Undo.
+- **Problem reports take the right session**: each start gets its own log folder (two in the same second shared one), and
+  a Prepare all shaders run is marked, so "Report a problem" / "Collect logs" take the last real play.
+- **Vulkan device loss named after a crash (#550)**: the "graphics card lost" hint only knew the D3D12 messages.
+
 ## 0.7.1
 
 Hotfix for the stutter reports after 0.7.0 (#519, #522): the texture pool, a full shader cache reset, and the shader

@@ -85,6 +85,19 @@ release - the same release - for a smooth game: players on different versions ca
 other, or fall out of sync. Update with the launcher's "new version" notice or from the release page.
 
 
+New in 0.7.2
+------------
+- Prepare all shaders and the start-up warm-up now build almost all the pipelines you have played (#536): most pixel
+  shaders were never saved, so about 90% of recorded pipelines were skipped. Play once after updating so the missing
+  shaders are saved; from then on starts and Prepare cover them.
+- Prepare all shaders says honestly when some recorded pipelines could not be prepared yet ("partly prepared").
+- Importing saves never replaces your progress with a partly written copy (a disk-full or write error now stops the
+  import and leaves your saves as they were).
+- Reset all settings only says done when the settings file was written.
+- "Report a problem" takes your last real play, not a later Prepare all shaders run, and two starts in the same second
+  no longer share one log folder.
+- A Vulkan crash that lost the graphics card is now named as such after the game closes (#550).
+
 New in 0.7.1 (hotfix)
 ---------------------
 - Much less stutter while playing (#519, #522): Texture memory Large (256 MB) is now the default in all four games,

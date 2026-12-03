@@ -946,6 +946,13 @@ class VulkanBackend final : public Backend {
     return pipelines_[handle]->failed.load() ? 0 : handle;
   }
   uint64_t PipelineMisses() const override { return pipeline_misses_; }
+  // 0.7.2 (review of 0.7.1): Prepare all shaders ends the process with std::_Exit, so the save at shutdown never ran
+  // on Vulkan (the base class's SavePipelinesNow is empty) - the pipeline cache is written here and waited for.
+  void SavePipelinesNow() override {
+    if (cache_thread_.joinable()) cache_thread_.join();
+    MaybeSaveCache(true);
+    if (cache_thread_.joinable()) cache_thread_.join();
+  }
   uint64_t PipelineFillsLeft() override {  // 0.6.5
     std::lock_guard<std::mutex> lock(job_mutex_);
     return fills_left_;

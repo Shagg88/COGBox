@@ -72,7 +72,9 @@ bool write_file(const fs::path &p, const std::string &data) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    return f && (data.empty() || f.write(data.data(), std::streamsize(data.size()))) && bool(f.flush());
+    if (!f || (!data.empty() && !f.write(data.data(), std::streamsize(data.size()))) || !f.flush()) return false;
+    f.close();   // 0.7.2: a write error that shows only when the file is closed also counts
+    return !f.fail();
 }
 bool package_magic(const fs::path &p) {
     std::ifstream f(p, std::ios::binary);
@@ -122,6 +124,9 @@ struct Work {
     int tmp_n = 0;
     uint64_t seen = 0;
     bool capped = false;
+    // 0.7.2 (review of 0.7.1): a staged file or save that failed to write - and could not be removed again - must not be
+    // imported: the stage is read back by listing its folders, which would take the partial copy over good progress
+    bool stage_failed = false;
     bool loose_top = false;         // import_misplaced: files right in the source folder are packages the player dropped there
     std::vector<std::string> taken_settings;
     // to-do list 25 Nov: list_profiles' dry scan (nothing staged, what is found is noted per profile) / import's filter
@@ -182,7 +187,12 @@ void put_setting(Work &w, uint32_t id, const std::string &data, const std::strin
         note_once(w, "Game progress was found in more than one profile; the first one found is imported.");
         return;
     }
-    if (write_file(w.stage / "settings" / nm, data)) w.taken_settings.push_back(nm);
+    const fs::path out = w.stage / "settings" / nm;
+    if (write_file(out, data)) { w.taken_settings.push_back(nm); return; }
+    std::error_code ec;
+    fs::remove(out, ec);
+    if (ec || there(out)) w.stage_failed = true;   // a partial file stays in the stage
+    note_once(w, std::string("Game progress ") + nm + " from " + from + " could not be written - left out.");
 }
 void take_gpd(Work &w, const fs::path &gpd) {
     std::string b;
@@ -226,6 +236,7 @@ void take_package(Work &w, const fs::path &file) {
         } else {
             std::error_code ec;
             fs::remove_all(out, ec);  // (our own work folder)
+            if (ec || there(out)) w.stage_failed = true;   // 0.7.2: a partial unpack stays in the stage
             note_once(w, "The save package " + name_of(file) + " could not be unpacked: " + err);
         }
         return;
@@ -253,6 +264,7 @@ void take_title_dir(Work &w, const fs::path &dir) {
         if (!copy_tree(e.path(), to)) {
             std::error_code ec;
             fs::remove_all(to, ec);  // (our own work folder)
+            if (ec || there(to)) w.stage_failed = true;   // 0.7.2: a partial copy stays in the stage
             note_once(w, "The save " + n + " could not be read completely - left out.");
         }
     });
@@ -556,6 +568,11 @@ static bool import_from(const fs::path &source, uint32_t title_id, const fs::pat
     if (!made_stage) { r.error = "The game's saves folder could not be written to."; return false; }
     scan(w, source, 0, true);
     if (w.capped) note_once(w, "The search stopped after " + std::to_string(kMaxEntries) + " files and folders - choose the content folder itself, not a whole drive.");
+    if (w.stage_failed) {   // 0.7.2: nothing is moved - the saves in use stay exactly as they were
+        r.error = "Some saves could not be copied completely (is the disk full?). Nothing was imported - your current "
+                  "saves are unchanged. The partial copies are in " + name_of(w.stage) + " in the saves folder.";
+        return false;
+    }
     std::vector<fs::path> saves, settings;
     each_entry(w.stage / "saves", [&](const fs::directory_entry &e) { if (is_folder(e.path()) && has_files(e.path())) saves.push_back(e.path()); });
     each_entry(w.stage / "settings", [&](const fs::directory_entry &e) { if (is_plain_file(e.path())) settings.push_back(e.path()); });

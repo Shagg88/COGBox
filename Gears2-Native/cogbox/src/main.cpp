@@ -334,8 +334,10 @@ static void answered(App &a)
         if (file_exists(p)) MoveFileExW(widen(p).c_str(), widen(p + ".before-reset-" + now_stamp()).c_str(), MOVEFILE_REPLACE_EXISTING);
         a.store.reset();
         for (int i = 0; i < G_COUNT; i++) { a.cur[i] = a.store.view((gs::Game)i, a.env[i]); a.dirty[i] = false; }
-        settings_save(a);
-        set_message(a, "Every setting is back to its default.", false);
+        // 0.7.2 (review of 0.7.1): "back to its default" only when the file was written; otherwise every page stays
+        // unsaved, so the next save (and the one on exit) writes the defaults - settings_save names the failure
+        if (settings_save(a)) set_message(a, "Every setting is back to its default.", false);
+        else for (int i = 0; i < G_COUNT; i++) a.dirty[i] = true;
     }
     startup_notices(a);   // 0.2.0: the next start-up notice, if any
 }

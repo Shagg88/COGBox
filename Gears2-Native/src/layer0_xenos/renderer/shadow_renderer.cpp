@@ -444,14 +444,16 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     options.const_dirty_span = REXCVAR_GET(gow2_renderer_const_dirty_span);  // upload049
     options.sampler_frame_heaps = REXCVAR_GET(gow2_renderer_sampler_frame_heaps);  // perf071
     options.destroy_no_drain = REXCVAR_GET(gow2_renderer_destroy_no_drain);  // perf072
+    // 0.7.2: the pipeline workers' count and priority apply with or without the saved library (0.7.1 turned the
+    // library off by default, and these two were read only inside its switch - so they did nothing)
+    options.pipeline_threads = REXCVAR_GET(gow2_renderer_pipeline_threads);            // patch 0056
+    options.pipeline_thread_priority = REXCVAR_GET(gow2_renderer_pipeline_thread_priority);  // patch 0162
     if (REXCVAR_GET(gow2_renderer_pipeline_library)) {  // notes/64: next to our compiled shaders
       std::filesystem::path dir = rex::to_path(REXCVAR_GET(gow2_shader_cache_dir));  // UTF-8 (#177)
       if (dir.empty()) dir = std::filesystem::current_path() / "out" / "shader-cache";
       options.pipeline_library_path = dir / "pipelines-d3d12.bin";
       options.pipeline_save_background = REXCVAR_GET(gow2_renderer_pipeline_save_background);  // patch 0010
       options.pipeline_load_async = REXCVAR_GET(gow2_renderer_pipeline_load_async);
-      options.pipeline_threads = REXCVAR_GET(gow2_renderer_pipeline_threads);            // patch 0056
-      options.pipeline_thread_priority = REXCVAR_GET(gow2_renderer_pipeline_thread_priority);  // patch 0162
       options.pipeline_save_seconds = REXCVAR_GET(gow2_renderer_pipeline_save_seconds);  // patch 0056
     }
     options.warm_workers = uint32_t(std::max(1, REXCVAR_GET(gow2_renderer_shader_prebuild_workers)));  // patch 0069
@@ -12757,6 +12759,8 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const std::filesystem::path path = cache_->Dir() / "pipelines.list";
     std::vector<PipelineRecord> records;
     bool header_ok = false;
+    uint64_t physical = 0;  // 0.7.2: whole records in the file, duplicates included
+    bool read_to_end = false;  // 0.7.2 (review): the loop ended at the end of the file, not on a read error
     {
       std::ifstream f(path, std::ios::binary);
       uint32_t hdr[3] = {};
@@ -12766,23 +12770,58 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         PipelineRecord r;
         uint64_t adopted = 0;
         while (f.read(reinterpret_cast<char*>(&r), sizeof(r))) {  // a torn last record (a hard exit) is ignored
+          ++physical;
           adopted += AdoptOldRecord(r) ? 1 : 0;
           if (recorded_.insert(PipelineRecordKey(r)).second) records.push_back(r);
         }
+        read_to_end = f.eof();
         if (adopted)
           REXLOG_INFO("gow2_renderer: recorded pipelines: {} records from before the no-alpha-test pixel shaders are read "
                       "as that variant (0.6.6)", adopted);
       }
     }
     std::error_code ec;
-    if (!header_ok && std::filesystem::exists(path, ec)) {  // another layout: moved aside, never deleted
+    bool list_writable = true;  // 0.7.2: false when the file could not be repaired or moved - nothing is appended
+    if (header_ok) {
+      // 0.7.2 (review of 0.7.1): a torn last record (a hard exit while writing) was skipped by the reader, but new
+      // records were then appended after it - every later record read shifted by those bytes on the next start. The
+      // file is cut back to its last whole record before anything is appended.
+      // (review) only the torn tail's bytes are cut, measured at this moment - never whole records another running
+      // instance may have appended since the read
+      const uint64_t size = std::filesystem::file_size(path, ec);
+      const uint64_t head = 3 * sizeof(uint32_t);
+      const uint64_t whole = (!ec && size >= head) ? size - (size - head) % sizeof(PipelineRecord) : size;
+      if (!read_to_end) {
+        list_writable = false;
+        REXLOG_WARN("gow2_renderer: recorded pipelines: {} could not be read to the end - no new records this run",
+                    path.string());
+      } else if (!ec && size > whole) {
+        std::filesystem::resize_file(path, whole, ec);
+        if (ec) {
+          list_writable = false;
+          REXLOG_WARN("gow2_renderer: recorded pipelines: {} ends in a torn record and could not be cut back ({}) - "
+                      "no new records this run", path.string(), ec.message());
+        } else {
+          REXLOG_INFO("gow2_renderer: recorded pipelines: a torn last record ({} bytes) cut off", size - whole);
+        }
+      } else if (ec) {
+        list_writable = false;
+      }
+    } else if (std::filesystem::exists(path, ec)) {  // another layout: moved aside, never deleted
       std::filesystem::path old = path;
       old += ".old";
       std::filesystem::rename(path, old, ec);
-      REXLOG_INFO("gow2_renderer: recorded pipelines: {} has another layout - moved to {}", path.string(), old.string());
+      if (ec) {  // 0.7.2: a new header must not be appended behind the other layout
+        list_writable = false;
+        REXLOG_WARN("gow2_renderer: recorded pipelines: {} has another layout and could not be moved ({}) - no new "
+                    "records this run", path.string(), ec.message());
+      } else {
+        REXLOG_INFO("gow2_renderer: recorded pipelines: {} has another layout - moved to {}", path.string(), old.string());
+      }
     }
     // Queue the recorded set (start-up backlog).
     uint64_t queued = 0, known = 0, no_shader = 0, no_gs = 0;
+    uint64_t not_saved = 0;  // 0.7.2: of no_shader, those whose shader code was never saved (#536) - a play saves it
     if (REXCVAR_GET(gow2_renderer_pipeline_precreate) && !records.empty()) {
       for (const auto& r : records) RememberHdrPipeline(r);
       QueueHdrPipelines();
@@ -12800,6 +12839,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         }
         if (!vsg || !vsg->ready() || ((r.flags & 1) && (!psg || !psg->ready()))) {
           ++no_shader;
+          if (!vsg || ((r.flags & 1) && !psg)) ++not_saved;
           continue;
         }
         if (dxil_twin_on_ && psg && vsg->dxbc != psg->dxbc) {  // a DXBC / DXIL pair (a PCSS shader, notes/80 s.16): the draw builds it with the twin
@@ -12824,7 +12864,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (!rec_waiting_.empty())
         REXLOG_INFO("gow2_renderer: recorded pipelines: {} wait for a shader that is still being converted", rec_waiting_.size());
     }
-    if (REXCVAR_GET(gow2_renderer_pipeline_record)) {
+    if (REXCVAR_GET(gow2_renderer_pipeline_record) && list_writable) {
       // PR #43 (legoliamneeson): written by a background thread, so a new pipeline never waits on the disk here.
       // The same bytes in the same order as before (the header first, then each record), so the file and the recipe
       // packs that read it are unchanged.
@@ -12840,7 +12880,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                 "already made, {} skipped (shader not ready{}), {} skipped (no GS) ({:.0f} ms){}",
                 records.size(), path.string(), queued, known, no_shader, cache_->Dxbc() ? "" : " - HLSL path: still compiling",
                 no_gs, MsSince(t0), pipeline_list_ ? "; recording new ones" : "");
-    if (REXCVAR_GET(gow2_renderer_prepare_only)) PrepareAndExit(queued, records.size());
+    if (REXCVAR_GET(gow2_renderer_prepare_only)) PrepareAndExit(queued, records.size(), not_saved);
     // 0.7.1 (Canary PipelineCache::InitializeShaderStorage, blocking): the saved pipelines are made now, on every
     // worker, before the game goes on - not as a backlog competing with the game while it is played.
     if (queued && REXCVAR_GET(gow2_renderer_precreate_wait)) {
@@ -12905,7 +12945,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   }
   // Patch 0061 ("Preparing shaders"): wait for the start-up backlog, save the library, report, exit. The progress file
   // (one line: "<done> <total> <state> <seconds>") is what the launcher's progress window reads.
-  [[noreturn]] void PrepareAndExit(uint64_t queued, size_t recorded) {
+  // 0.7.2 (#536 / #551 review): records whose shader code was never saved end it as "partial" with that count as a
+  // fifth field - not "done", which the launcher shows as everything ready. (Shaders that failed or are built another
+  // way do not count: playing again would not change them.)
+  [[noreturn]] void PrepareAndExit(uint64_t queued, size_t recorded, uint64_t skipped) {
     const std::filesystem::path prog = cache_->Dir() / "prepare-progress.txt";
     const auto t0 = std::chrono::steady_clock::now();
     auto write = [&](uint64_t done, const char* state) {
@@ -12928,13 +12971,23 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       write(queued, "optimising");
       while (backend_->PipelineFillsLeft()) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
-    write(queued, "saving");
-    backend_->SavePipelinesNow();
+    const bool library = REXCVAR_GET(gow2_renderer_pipeline_library);
+    if (library) {
+      write(queued, "saving");
+      backend_->SavePipelinesNow();
+    }
     const gpu::BackendStats& bs = backend_->Stats();
-    REXLOG_INFO("gow2_renderer: preparing shaders: done - {} pipelines in {:.1f} s ({} built by the driver, {:.0f} ms "
-                "driver time in all; {} loaded from the saved library); library saved",
-                queued, MsSince(t0) / 1000.0, bs.pipelines_built_async, bs.pipeline_async_ms, bs.pipelines_loaded_async);
-    write(queued, "done");
+    REXLOG_INFO("gow2_renderer: preparing shaders: {} - {} pipelines in {:.1f} s ({} built by the driver, {:.0f} ms "
+                "driver time in all; {} loaded from the saved library); {} of {} recorded skipped (shader not saved "
+                "yet){}",
+                skipped ? "partial" : "done", queued, MsSince(t0) / 1000.0, bs.pipelines_built_async, bs.pipeline_async_ms,
+                bs.pipelines_loaded_async, skipped, recorded, library ? "; library saved" : "");
+    if (skipped) {
+      std::ofstream f(prog, std::ios::trunc);
+      f << queued << ' ' << queued << " partial " << uint64_t(MsSince(t0) / 1000.0) << ' ' << skipped << '\n';
+    } else {
+      write(queued, "done");
+    }
     std::fflush(nullptr);
     std::_Exit(0);  // the title never starts; nothing else of the process needs a clean shutdown
   }
