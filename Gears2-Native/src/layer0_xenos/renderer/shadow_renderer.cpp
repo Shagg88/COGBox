@@ -16512,6 +16512,16 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
                   double(bs.index_buffer_bytes) / 1048576.0, bs.index_buffer_draws - b0.index_buffer_draws,
                   ts.content_unchanged, ts.pages_hashed, ts.volatile_reloads, ts.pages_skipped, ts.evictions, double(ts.evicted_bytes) / 1048576.0,
                   REXCVAR_GET(gow2_renderer_texture_cache_mb));
+      {  // 0.7.2 (measure first): the cost of the eviction passes over the texture cap, when there were any
+        static uint64_t last_passes = 0;
+        if (ts.evict_passes != last_passes) {
+          last_passes = ts.evict_passes;
+          REXLOG_INFO("gow2_renderer: texture cap evictions: {} pass(es) so far, {:.2f} ms in all, worst {:.2f} ms; "
+                      "entries sorted per pass: {:.0f} on average, {} at most",
+                      ts.evict_passes, ts.evict_ms, ts.evict_ms_max,
+                      ts.evict_passes ? double(ts.evict_scanned) / double(ts.evict_passes) : 0.0, ts.evict_scan_max);
+        }
+      }
       {  // patch 0087: texture rules - totals when they change
         static uint64_t last_tail = 0, last_grad = 0;
         if (ts.packed_tail_at_base != last_tail || ts.grad_exp_bias_loads != last_grad) {

@@ -1820,10 +1820,25 @@ void TextureCache::EndFrame(uint64_t frame) {
   const uint64_t target = cap_bytes_ / 10 * 9;
   FreeUnusedPacks(target);  // 0.6.4 (#341): pack textures nothing shows go first
   if (stats_.host_bytes <= target) return;
+  const auto evict_t0 = std::chrono::steady_clock::now();   // 0.7.2: measured (see TextureCacheStats::evict_ms)
+  struct EvictTimer {
+    TextureCacheStats& s;
+    std::chrono::steady_clock::time_point t0;
+    size_t scanned = 0;
+    ~EvictTimer() {
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      ++s.evict_passes;
+      s.evict_scanned += scanned;
+      s.evict_scan_max = std::max<uint64_t>(s.evict_scan_max, scanned);
+      s.evict_ms += ms;
+      s.evict_ms_max = std::max(s.evict_ms_max, ms);
+    }
+  } evict_timer{stats_, evict_t0};
   std::vector<std::pair<uint64_t, const Key*>> old;
   for (const auto& [key, e] : entries_)
     if (e->texture && e->last_used + 1 < frame) old.push_back({e->last_used, &key});
   std::sort(old.begin(), old.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+  evict_timer.scanned = old.size();
   std::vector<Key> evict;
   uint64_t bytes = stats_.host_bytes;
   std::unordered_map<uint64_t, uint32_t> refs_left;  // a shared pack texture is freed with its last entry

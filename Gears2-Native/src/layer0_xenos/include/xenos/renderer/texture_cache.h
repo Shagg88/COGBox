@@ -77,6 +77,10 @@ struct TextureCacheStats {
   // upl-n108: re-checks whose written pages all hashed the same as before (no reload), pages hashed for them, and
   // textures evicted by the host-memory cap.
   uint64_t content_unchanged = 0, pages_hashed = 0, evictions = 0, evicted_bytes = 0;
+  // 0.7.2 (measure first): the eviction passes over the cap - how many, entries sorted per pass (the pass sorts every
+  // entry not used this frame), and their time on the render thread (total / worst).
+  uint64_t evict_passes = 0, evict_scanned = 0, evict_scan_max = 0;
+  double evict_ms = 0.0, evict_ms_max = 0.0;
   uint64_t verify_reloads = 0;  // --gow2_renderer_texture_verify_frames: changes the page watch missed
   uint64_t pages_skipped = 0, volatile_reloads = 0;  // upl-n109: pages not hashed / reloads of volatile textures
   // Takeover T2: pages our resolves wrote on the GPU - kept (not re-uploaded from CPU bytes), counted as changed - and
