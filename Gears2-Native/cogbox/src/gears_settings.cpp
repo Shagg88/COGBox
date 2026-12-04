@@ -1274,8 +1274,9 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (g != Game::Gears1) return no("Gears 1 only - the other games have the lobby's own bots.");
         if (!cap_exe(env, "GitHub #308: Versus (Warzone, Execution, Assassination)")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "hordeopen") {   // GitHub #558
-        if (g != Game::Gears3) return no("Gears 3 only.");
-        if (!cap_exe(env, "GitHub #558: a public Horde match you host keeps its free slots open")) return no(not_yet(gi, "needs its next build"));
+        if (g != Game::Gears3 && g != Game::Judgment) return no("Gears 3 and Judgment only.");   // 0.7.3: Judgment's Survival / Overwhelm
+        if (!cap_exe(env, g == Game::Gears3 ? "GitHub #558: a public Horde match you host keeps its free slots open"
+                                            : "gowj_horde_open_session")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "hordebots") {   // GitHub #89 (Gears 3), #237 (Gears 2)
         if (g != Game::Gears3 && g != Game::Gears2) return no("Gears 2 and 3 only.");
         if (!cap_exe(env, g == Game::Gears2 ? "gow2_horde_bots" : "gow3_horde_bots")) return no(not_yet(gi, "needs its next build"));
@@ -2492,6 +2493,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         if (avail("VersusBotsDiffLocust") && s.i("VersusBotsDiffLocust") > 0)
             a.push_back("--ue3_bots_difficulty_locust=" + std::to_string(s.i("VersusBotsDiffLocust") - 1));
     }
+    if (isGJ && avail("HordeOpenSession") && on("HordeOpenSession")) a.push_back("--gowj_horde_open_session=true");   // 0.7.3 (#558 for Judgment)
     if (isG3) {
         if (scale > 1) a.push_back("--gow2_renderer_resolution_scale_threshold=1120");
 

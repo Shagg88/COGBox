@@ -943,7 +943,6 @@ Loading shaders = Chargement des shaders
 # GitHub #105 (machine-made translation, please check)
 Depth of field at the render resolution = Profondeur de champ à la résolution de rendu
 Gears 3: its depth of field (the blur in front of and behind what you look at) is drawn at the render resolution instead of the console's 720p enlarged. Only when the render resolution is above 720p. = Gears 3 : sa profondeur de champ (le flou devant et derrière ce que vous regardez) est dessinée à la résolution de rendu au lieu des 720p de la console agrandis. Seulement si la résolution de rendu dépasse 720p.
-Gears 3 only. = Gears 3 uniquement.
 # GitHub #174 (machine-made translation, please check)
 Original unlock rules = Règles de déblocage d'origine
 On: Insane difficulty unlocks only after you finish the campaign, as in the original game. Off: Insane can be chosen from the start. Achievements work as usual. = Activé : la difficulté Démentiel ne se débloque qu'après avoir terminé la campagne, comme dans le jeu d'origine. Désactivé : Démentiel peut être choisi dès le début. Les succès fonctionnent normalement.

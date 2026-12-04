@@ -943,7 +943,6 @@ Loading shaders = Carregando shaders
 # GitHub #105 (machine-made translation, please check)
 Depth of field at the render resolution = Profundidade de campo na resolução de renderização
 Gears 3: its depth of field (the blur in front of and behind what you look at) is drawn at the render resolution instead of the console's 720p enlarged. Only when the render resolution is above 720p. = Gears 3: a profundidade de campo (o desfoque na frente e atrás do que você olha) é desenhada na resolução de renderização em vez dos 720p do console ampliados. Só quando a resolução de renderização passa de 720p.
-Gears 3 only. = Só Gears 3.
 # GitHub #174 (machine-made translation, please check)
 Original unlock rules = Regras de desbloqueio originais
 On: Insane difficulty unlocks only after you finish the campaign, as in the original game. Off: Insane can be chosen from the start. Achievements work as usual. = Ligado: a dificuldade Insano só é desbloqueada depois de terminar a campanha, como no jogo original. Desligado: Insano pode ser escolhida desde o início. As conquistas funcionam normalmente.

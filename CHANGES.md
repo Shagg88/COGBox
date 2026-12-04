@@ -9,6 +9,9 @@
 - **Proton / Linux: DirectX 12 that keeps closing at start moves to Vulkan sooner** (#542, RX 9070 XT): when Automatic
   DirectX 12 drew a few frames and then closed with exit code 3 within 30 s, the launcher kept it on DirectX 12 (it did
   start). The second such start in a row now moves the game to Vulkan, as one that never started does.
+- **Judgment: a public Survival / Overwhelm match you host stays open (experimental)** (the Gears 3 option of #558, not
+  yet tested in game): Judgment shrank a hosted public co-op session to the players already in it, as Gears 3 did with
+  Horde. Settings > Gameplay > "Public Horde stays open" is now offered for Judgment too (`--gowj_horde_open_session`).
 
 ## 0.7.2
 
