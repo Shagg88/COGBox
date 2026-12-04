@@ -1,0 +1,189 @@
+// Layer 3 (Gears of War 3): GitHub #544 - Versus bots: uneven teams and a difficulty per team. Our code (MIT).
+//
+// GearGameMP_Base.AddBot(TeamIdx, CharIdx) (from the player's own decompiled GearGame, job b2457) adds every Versus
+// bot: with TeamIdx -1 it asks GetForcedTeam (the smallest team), then gives the bot ONE difficulty for the match -
+// DifficultyLevels[RecBotDifficulty / SocialBotDifficulty / game setting 13]. Two options change that, in guest memory
+// only (the packages are never touched):
+//  --ue3_bots_cog=N           the first N bots added join team 0 (COG), the rest team 1 (Locust); -1 = the game's own
+//  --ue3_bots_difficulty_cog / _locust = 0-3 (Casual, Normal, Hardcore, Insane); -1 = the game's own setting
+// How: the function gets a longer bytecode (SDK patch 148, ReplaceUe3FunctionScript). Each changed statement's first
+// bytes become a jump to a new statement appended after the old code, which jumps back:
+//  - `TeamIdx = GetForcedTeam(Bot, 0)` -> `TeamIdx = (BotIndex < N) ? 0 : 1`
+//  - each `GearPRI(...).Difficulty = DifficultyLevels[<setting>]` -> `... = DifficultyLevels[(TeamIdx == 0) ? cog :
+//    locust]`, where a team left at -1 keeps the original <setting> expression.
+// Every piece is found by its shape (EX_ tokens around object references that are taken from the function itself), so
+// the same code serves Gears 2 (4-byte references in memory) and Judgment; nothing is changed when a shape is missing.
+// Training Grounds' and ranked matches' own difficulty statements (DifficultyLevels[1], [Length - 1]) are left alone.
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+#include <rex/kernel/xam/net/ue3_script.h>
+
+REXCVAR_DEFINE_INT32(ue3_bots_cog, -1, "Gears3",
+                     "GitHub #544: Versus - the first N bots join COG (team 0), the rest Locust. -1 = the game's own "
+                     "team balance");
+REXCVAR_DEFINE_INT32(ue3_bots_difficulty_cog, -1, "Gears3",
+                     "GitHub #544: Versus - COG bots' difficulty 0-3 (Casual, Normal, Hardcore, Insane); -1 = the game's");
+REXCVAR_DEFINE_INT32(ue3_bots_difficulty_locust, -1, "Gears3",
+                     "GitHub #544: Versus - Locust bots' difficulty 0-3 (Casual, Normal, Hardcore, Insane); -1 = the game's");
+
+namespace {
+
+constexpr uint32_t kRef = 8;  // object references in memory (Gears 3 / Judgment); Gears 2: 4
+constexpr uint8_t kLocal = 0x00, kInstance = 0x01, kJump = 0x06, kJumpIfNot = 0x07, kLet = 0x0F, kDynEl = 0x10,
+                  kLetBool = 0x14, kEndParms = 0x16, kIntConst = 0x1D, kIntZero = 0x25, kTrue = 0x27,
+                  kIntConstByte = 0x2C, kBoolVar = 0x2D, kPrimCast = 0x38, kByteToInt = 0x3A, kConditional = 0x45,
+                  kEnd = 0x53, kLessIntInt = 0x96, kEqualIntInt = 0x9A;
+
+uint16_t Be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
+void PutBe16(std::vector<uint8_t>& v, uint32_t x) { v.push_back(uint8_t(x >> 8)); v.push_back(uint8_t(x)); }
+
+struct Plan {
+  // `if !(TeamIdx == -1) goto teams_end`, then `TeamIdx = GetForcedTeam(...)` = [teams_at, teams_end)
+  uint32_t team_ref = 0, teams_at = 0, teams_end = 0;
+  uint32_t bot_ref = 0;  // BotIndex: the (BotIndex)++ right before `bSkipForcedTeamCallHack = true`
+  struct Site { uint32_t start, dynel, index, array; };  // Let .. 10 <index> 01 <DifficultyLevels> 06 <end>
+  std::vector<Site> sites;
+  uint32_t diff_end = 0;
+};
+
+bool FindPlan(const uint8_t* c, uint32_t n, Plan* out) {
+  Plan p;
+  // TeamIdx: 07 hh ll 9A 00 <TeamIdx> 1D FF FF FF FF 16, followed by the Let 0F 00 <TeamIdx> ...
+  for (uint32_t i = 0; i + 11 + 2 * kRef + 2 <= n; ++i) {
+    if (c[i] != kJumpIfNot || c[i + 3] != kEqualIntInt || c[i + 4] != kLocal) continue;
+    const uint32_t k = i + 5 + kRef;
+    if (c[k] != kIntConst || std::memcmp(c + k + 1, "\xFF\xFF\xFF\xFF", 4) != 0 || c[k + 5] != kEndParms) continue;
+    const uint32_t s = k + 6;
+    if (c[s] != kLet || c[s + 1] != kLocal || std::memcmp(c + s + 2, c + i + 5, kRef) != 0) continue;
+    const uint32_t end = Be16(c + i + 1);
+    if (end <= s || end > n) continue;
+    p.team_ref = i + 5;
+    p.teams_at = s;
+    p.teams_end = end;
+    break;
+  }
+  if (!p.teams_at) return false;
+  // BotIndex: <inc> 01 <BotIndex> 16 | 14 2D 01 <bSkipForcedTeamCallHack> 27
+  for (uint32_t i = 3 + kRef; i + 4 + kRef <= n; ++i) {
+    if (c[i] != kLetBool || c[i + 1] != kBoolVar || c[i + 2] != kInstance || c[i + 3 + kRef] != kTrue) continue;
+    if (c[i - 1] != kEndParms || c[i - 2 - kRef] != kInstance) continue;
+    p.bot_ref = i - 1 - kRef;
+    break;
+  }
+  // DifficultyLevels sites: 10 <index> 01 <D> 06 <end>, index = 00 <local> or 38 3A 01 <instance> (ByteToInt)
+  for (uint32_t a = 4 + kRef; a + kRef + 4 <= n; ++a) {
+    if (c[a] != kInstance || c[a + 1 + kRef] != kJump) continue;
+    uint32_t idx = 0;
+    if (c[a - 1 - kRef] == kLocal && c[a - 2 - kRef] == kDynEl) idx = a - 1 - kRef;
+    else if (c[a - 3 - kRef] == kPrimCast && c[a - 2 - kRef] == kByteToInt && c[a - 1 - kRef] == kInstance &&
+             c[a - 4 - kRef] == kDynEl)
+      idx = a - 3 - kRef;
+    if (!idx) continue;
+    const uint32_t end = Be16(c + a + 2 + kRef);
+    if (!p.sites.empty() && (end != p.diff_end || std::memcmp(c + a + 1, c + p.sites[0].array + 1, kRef) != 0))
+      continue;  // another array / another join point: not one of these
+    p.diff_end = end;
+    p.sites.push_back({0, idx - 1, idx, a});
+  }
+  // each site's statement start: the bytes before the 10 are the same Let + left side in every site
+  if (p.sites.size() >= 2) {
+    const uint32_t q0 = p.sites[0].dynel, q1 = p.sites[1].dynel;
+    uint32_t k = 0;
+    while (k < q0 && k < q1 && k < 256 && c[q0 - 1 - k] == c[q1 - 1 - k]) ++k;
+    while (k && c[q0 - k] != kLet) --k;  // the common part from its Let on
+    for (auto& s : p.sites) {
+      if (!k || s.dynel < k || std::memcmp(c + s.dynel - k, c + q0 - k, k) != 0) { p.sites.clear(); break; }
+      s.start = s.dynel - k;
+    }
+  } else {
+    p.sites.clear();
+  }
+  *out = p;
+  return true;
+}
+
+bool LooksLikeAddBot(const uint8_t* c, uint32_t n) {
+  Plan p;
+  return n > 64 && FindPlan(c, n, &p) && p.sites.size() >= 2;
+}
+
+}  // namespace
+
+void Gow3InstallVersusBotsIfRequested() {
+  const int cog = REXCVAR_GET(ue3_bots_cog);
+  const int dc = REXCVAR_GET(ue3_bots_difficulty_cog), dl = REXCVAR_GET(ue3_bots_difficulty_locust);
+  const bool teams = cog >= 0 && cog <= 9, diff = (dc >= 0 && dc <= 3) || (dl >= 0 && dl <= 3);
+  if (!teams && !diff) return;
+  std::thread([=] {
+    uint8_t* code = nullptr;
+    uint32_t n = 0;
+    for (int tries = 0; tries < 300 && !code; ++tries) {  // GearGame is loaded with the front end
+      code = rex::kernel::xam::net::FindUe3FunctionMatching("AddBot", LooksLikeAddBot, &n);
+      if (!code) std::this_thread::sleep_for(std::chrono::seconds(2));
+    }
+    Plan p;
+    if (!code || !FindPlan(code, n, &p)) {
+      REXLOG_WARN("versus_bots: GearGameMP_Base.AddBot not found as expected - bots unchanged (GitHub #544)");
+      return;
+    }
+    std::vector<uint8_t> v(code, code + n);  // the old code (it ends in EX_EndOfScript), then the new statements
+    std::vector<std::pair<uint32_t, uint32_t>> jumps;  // (statement, new statement)
+    const bool do_teams = teams && p.bot_ref;
+    if (do_teams) {
+      jumps.push_back({p.teams_at, uint32_t(v.size())});
+      // TeamIdx = (BotIndex < N) ? 0 : 1
+      v.push_back(kLet); v.push_back(kLocal); v.insert(v.end(), code + p.team_ref, code + p.team_ref + kRef);
+      v.push_back(kConditional);
+      v.push_back(kLessIntInt); v.push_back(kInstance); v.insert(v.end(), code + p.bot_ref, code + p.bot_ref + kRef);
+      v.push_back(kIntConstByte); v.push_back(uint8_t(cog)); v.push_back(kEndParms);
+      PutBe16(v, 1); v.push_back(kIntZero);
+      PutBe16(v, 2); v.push_back(kIntConstByte); v.push_back(1);
+      v.push_back(kJump); PutBe16(v, p.teams_end);
+    }
+    const bool do_diff = diff && !p.sites.empty();
+    if (do_diff) {
+      for (const auto& s : p.sites) {
+        jumps.push_back({s.start, uint32_t(v.size())});
+        v.insert(v.end(), code + s.start, code + s.index);  // Let, the left side, 10
+        // (TeamIdx == 0) ? cog : locust
+        v.push_back(kConditional);
+        v.push_back(kEqualIntInt); v.push_back(kLocal); v.insert(v.end(), code + p.team_ref, code + p.team_ref + kRef);
+        v.push_back(kIntZero); v.push_back(kEndParms);
+        for (int d : {dc, dl}) {
+          if (d >= 0 && d <= 3) { PutBe16(v, 2); v.push_back(kIntConstByte); v.push_back(uint8_t(d)); }
+          else { PutBe16(v, s.array - s.index); v.insert(v.end(), code + s.index, code + s.array); }
+        }
+        v.insert(v.end(), code + s.array, code + s.array + 1 + kRef);  // 01 <DifficultyLevels>
+        v.push_back(kJump); PutBe16(v, p.diff_end);
+      }
+    }
+    v.push_back(kEnd);
+    if (jumps.empty() || v.size() > 65535) {
+      REXLOG_WARN("versus_bots: nothing to change (BotIndex {}, {} difficulty statements)", p.bot_ref ? "found" : "missing",
+                  p.sites.size());
+      return;
+    }
+    // The new bytes start with the old code unchanged (the swap checks that); the jumps are written after it.
+    uint8_t* now = rex::kernel::xam::net::ReplaceUe3FunctionScript(code, v.data(), uint32_t(v.size()));
+    if (!now) {
+      REXLOG_WARN("versus_bots: AddBot's script could not be replaced - bots unchanged");
+      return;
+    }
+    for (const auto& [at, to] : jumps) {  // now the jumps, last: until here the function runs as before
+      now[at + 1] = uint8_t(to >> 8);
+      now[at + 2] = uint8_t(to);
+      std::atomic_thread_fence(std::memory_order_seq_cst);
+      now[at] = kJump;
+    }
+    REXLOG_INFO("versus_bots: AddBot changed (GitHub #544): teams {} (COG bots {}), difficulty COG {} / Locust {} at {} "
+                "statement(s) {:X}..",
+                do_teams ? "set" : "game's own", cog, dc, dl, p.sites.size(), p.sites.empty() ? 0u : p.sites[0].start);
+  }).detach();
+}

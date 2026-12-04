@@ -1,0 +1,107 @@
+diff --git a/include/rex/kernel/xam/net/ue3_script.h b/include/rex/kernel/xam/net/ue3_script.h
+index 5ae458d6..2f1e1869 100644
+--- a/include/rex/kernel/xam/net/ue3_script.h
++++ b/include/rex/kernel/xam/net/ue3_script.h
+@@ -35,4 +35,16 @@ std::optional<ScriptJump> FindRankedPopulationCall(const uint8_t* code, size_t n
+ // object, so call it from a worker thread. The bytes may be patched in place.
+ uint8_t* FindUe3Function(const char* name, uint32_t* count);
+ 
++// COGBox SDK patch 148 (GitHub #544): gives the script function whose bytecode is at `old_code` (as FindUe3Function
++// returned it) a longer bytecode: `count` bytes copied into new guest memory, then the function's Script array pointed
++// at them (the pointer first - the new bytes start with the old ones - then the size). The old bytes stay allocated.
++// The new code must start with the old code and end in EX_EndOfScript (53). Returns the new bytes, or nullptr (nothing
++// changed). Scans every object: worker thread.
++uint8_t* ReplaceUe3FunctionScript(const uint8_t* old_code, const uint8_t* code, uint32_t count);
++
++// Patch 148: like FindUe3Function, but the first function called `name` whose bytecode `accept` takes - several classes
++// can have a function of that name (GearGameMP_Base.AddBot, GearMatchData.AddBot, ...).
++uint8_t* FindUe3FunctionMatching(const char* name, bool (*accept)(const uint8_t* code, uint32_t count),
++                                 uint32_t* count);
++
+ }  // namespace rex::kernel::xam::net
+diff --git a/src/kernel/xam/xam_msg.cpp b/src/kernel/xam/xam_msg.cpp
+index 41c2eef8..b0d60190 100644
+--- a/src/kernel/xam/xam_msg.cpp
++++ b/src/kernel/xam/xam_msg.cpp
+@@ -13,6 +13,7 @@
+ #pragma GCC diagnostic ignored "-Wunused-parameter"
+ 
+ #include <ctime>
++#include <cstring>  // patch 148: memcmp
+ #include <rex/kernel/xam/private.h>
+ #include <rex/kernel/xboxkrnl/error.h>
+ #include <rex/logging.h>
+@@ -727,6 +728,73 @@ uint8_t* FindUe3Function(const char* name, uint32_t* count) {
+ }
+ }  // namespace net
+ 
++// COGBox SDK patch 148 (GitHub #544): a script function's bytecode replaced by a longer one (see ue3_script.h).
++namespace net {
++uint8_t* ReplaceUe3FunctionScript(const uint8_t* old_code, const uint8_t* code, uint32_t count) {
++#if REX_PLATFORM_WIN32 || defined(__linux__)  // where FindUe3Function's guest reads exist (Windows; the Linux tree)
++  if (!old_code || !code || count < 2 || count > 65535 || code[count - 1] != 0x53) return nullptr;
++  uint32_t gnames = 0, gengine = 0;
++  if (!Ue3Globals(&gnames, &gengine) || !g_ue3_objects) return nullptr;
++  uint32_t objects = g_ue3_objects, ocount = g_ue3_ocount;
++  if (g_ue3_objects_var) {
++    GuestRead32(g_ue3_objects_var, &objects);
++    GuestRead32(g_ue3_objects_var + 4, &ocount);
++  }
++  for (uint32_t i = 0; i < ocount; ++i) {
++    if ((i & 4095) == 4095) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    uint32_t o = 0, cls = 0;
++    if (!GuestRead32(objects + 4 * i, &o) || !o || !GuestRead32(o + 52, &cls)) continue;
++    if (Ue3ObjectName(gnames, cls) != "Function") continue;
++    for (uint32_t off : {kUe3Script(), 76u, 84u}) {  // the Script array, where Ue3Script finds it
++      uint32_t data = 0, num = 0;
++      if (!GuestRead32(o + off, &data) || !GuestRead32(o + off + 4, &num) || !data || !num) continue;
++      if (REX_KERNEL_MEMORY()->TranslateVirtual<const uint8_t*>(data) != old_code) continue;
++      if (count <= num || std::memcmp(code, old_code, num) != 0) return nullptr;  // must start with the old code
++      const uint32_t mem = REX_KERNEL_MEMORY()->SystemHeapAlloc(count);
++      if (!mem) return nullptr;
++      uint8_t* host = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(mem);
++      std::memcpy(host, code, count);
++      std::atomic_thread_fence(std::memory_order_seq_cst);
++      uint8_t* arr = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(o + off);
++      rex::memory::store_and_swap<uint32_t>(arr, mem);        // Data: the old code is its prefix
++      std::atomic_thread_fence(std::memory_order_seq_cst);
++      rex::memory::store_and_swap<uint32_t>(arr + 8, count);  // Max
++      rex::memory::store_and_swap<uint32_t>(arr + 4, count);  // Num
++      REXKRNL_INFO("COGBox patch 148: {} - script {} -> {} bytes", Ue3ObjectName(gnames, o), num, count);
++      return host;
++    }
++  }
++#else
++  (void)old_code; (void)code; (void)count;
++#endif
++  return nullptr;
++}
++
++uint8_t* FindUe3FunctionMatching(const char* name, bool (*accept)(const uint8_t* code, uint32_t count),
++                                 uint32_t* count) {
++#if REX_PLATFORM_WIN32 || defined(__linux__)
++  uint32_t gnames = 0, gengine = 0;
++  if (!accept || !Ue3Globals(&gnames, &gengine) || !g_ue3_objects) return nullptr;
++  uint32_t objects = g_ue3_objects, ocount = g_ue3_ocount;
++  if (g_ue3_objects_var) {
++    GuestRead32(g_ue3_objects_var, &objects);
++    GuestRead32(g_ue3_objects_var + 4, &ocount);
++  }
++  for (uint32_t i = 0; i < ocount; ++i) {
++    if ((i & 4095) == 4095) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    uint32_t o = 0, cls = 0, data = 0;
++    if (!GuestRead32(objects + 4 * i, &o) || !o || !GuestRead32(o + 52, &cls)) continue;
++    if (Ue3ObjectName(gnames, o) != name || Ue3ObjectName(gnames, cls) != "Function") continue;
++    if (uint8_t* code = Ue3Script(o, &data, count))
++      if (accept(code, *count)) return code;
++  }
++#else
++  (void)name; (void)accept; (void)count;
++#endif
++  return nullptr;
++}
++}  // namespace net
++
+ // COGBox: the main menu's "playing worldwide / in your region" numbers, from the master server every 30 s. Its own
+ // thread, as the object scan must stay off the game thread.
+ static void PopulationThread(uint32_t title) {

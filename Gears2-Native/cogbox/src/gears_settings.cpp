@@ -706,6 +706,21 @@ std::vector<Option> make_options(Game g) {
              "(they respawn every wave). It does nothing in Versus, in the lobbies or in someone else's game. For bots in Versus "
              "use the lobby's own bot setting.", 0),
         "hordebots");
+    // GitHub #544 (Gears 3): Versus bots - uneven teams and a difficulty per team (versus_bots.cpp, in the game's own
+    // AddBot). The lobby's bot count still decides how many bots there are.
+    add(choice("VersusBotsCog", "Versus bots on COG", Tab::Gameplay, OWN,
+               { "Game's own (even teams)", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }, 0,
+               "In a Versus match you host with bots: how many of the lobby's bots join COG; the rest join Locust. "
+               "Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2.", 0),
+        "versusbots");
+    add(choice("VersusBotsDiffCog", "COG bots' difficulty", Tab::Gameplay, OWN,
+               { "Game's own", "Casual", "Normal", "Hardcore", "Insane" }, 0,
+               "In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty.", 0),
+        "versusbots");
+    add(choice("VersusBotsDiffLocust", "Locust bots' difficulty", Tab::Gameplay, OWN,
+               { "Game's own", "Casual", "Normal", "Hardcore", "Insane" }, 0,
+               "In a Versus match you host: the difficulty of the bots on Locust. Game's own = the lobby's bot difficulty.", 0),
+        "versusbots");
     // GitHub #342 (Shagg 16 Nov: "the F keys are stupid"): the cheats you pick are simply on - no keys. The game applies
     // them whenever you have a body, again after every level start, checkpoint and respawn (ue3/auto_cheats.h), never in
     // Versus. The text shared by the four options' tips:
@@ -1222,6 +1237,9 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (g != Game::Gears3 && g != Game::Gears2 && g != Game::Judgment) return no(not_yet(gi));
         if (!cap_exe(env, "First-person camera (experimental): the game's own camera at eye level"))
             return no(not_yet(gi, "needs its next build"));
+    } else if (f == "versusbots") {   // GitHub #544
+        if (g != Game::Gears3) return no("Gears 3 only for now.");
+        if (!cap_exe(env, "ue3_bots_cog")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "hordebots") {   // GitHub #89 (Gears 3), #237 (Gears 2)
         if (g != Game::Gears3 && g != Game::Gears2) return no("Gears 2 and 3 only.");
         if (!cap_exe(env, g == Game::Gears2 ? "gow2_horde_bots" : "gow3_horde_bots")) return no(not_yet(gi, "needs its next build"));
@@ -2414,6 +2432,12 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     if (isG3) {
         if (scale > 1) a.push_back("--gow2_renderer_resolution_scale_threshold=1120");
 
+        if (avail("VersusBotsCog") && s.i("VersusBotsCog") > 0)   // GitHub #544: index 1 = 0 bots on COG
+            a.push_back("--ue3_bots_cog=" + std::to_string(s.i("VersusBotsCog") - 1));
+        if (avail("VersusBotsDiffCog") && s.i("VersusBotsDiffCog") > 0)
+            a.push_back("--ue3_bots_difficulty_cog=" + std::to_string(s.i("VersusBotsDiffCog") - 1));
+        if (avail("VersusBotsDiffLocust") && s.i("VersusBotsDiffLocust") > 0)
+            a.push_back("--ue3_bots_difficulty_locust=" + std::to_string(s.i("VersusBotsDiffLocust") - 1));
         if (avail("HordeBots") && on("HordeBots")) {
             a.push_back("--gow3_horde_bots=true");   // GitHub #89
             // 0.6.5 (Discord: four Horde bots all Marcus): bots added mid-match load the character they're named after

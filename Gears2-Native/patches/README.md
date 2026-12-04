@@ -451,3 +451,9 @@ Gears 3 and Judgment use the same runtime.
   before the game folder, on the host in `<--log_file's folder>\game-logs`; the launcher's report zip takes its
   `*.log` files. Nothing changes without --log_file. Apply in the SDK root (`git apply`) after 146 (upstream
   runtime.cpp, untouched by the earlier patches); `linux/setup-sdk.sh` applies it too.
+- `sdk-patch148-ue3-replace-script.diff` (0.7.2, GitHub #544): two helpers beside FindUe3Function (ue3_script.h):
+  `FindUe3FunctionMatching(name, accept)` - the first function of that name whose bytecode `accept` takes (several
+  classes share names such as AddBot) - and `ReplaceUe3FunctionScript(old, code, count)` - a script function given a
+  longer bytecode in new guest memory (the Script array's pointer first, then its size; the new code must start with the
+  old one and end in EX_EndOfScript). Gears 3's versus_bots.cpp appends statements this way. Apply after 147; the hunk
+  sits after FindUe3Function's namespace block, so it applies to the Windows SDK and to the Linux diff's xam_msg.cpp.
