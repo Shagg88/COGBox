@@ -2041,7 +2041,6 @@ Gears 2, Gears 3, Judgment: the jolt of the camera when something explodes near 
 Look acceleration = Nézetgyorsítás
 Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 és Judgment: ha a jobb kart teljesen kitéríted, a kamera egy pillanat múlva felgyorsul, ettől egyenetlen a célzás. Ki: minden karállásnál egyenletes sebességgel fordul (GitHub #543).
 Gears 1 has its own: Versus bots (Gears 1). = A Gears 1-nek saját van: Versus botok (Gears 1).
-Gears 2 only for now. = Egyelőre csak a Gears 2.
 Not in Gears 1 yet. = A Gears 1-ben még nincs.
 Gears 1 only - the other games have the lobby's own bots. = Csak a Gears 1 - a többi játékban a váró saját botjai vannak.
 Public Horde stays open (experimental) = A nyilvános Horde nyitva marad (kísérleti)

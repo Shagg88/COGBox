@@ -2129,7 +2129,6 @@ Gears 2, Gears 3, Judgment: the jolt of the camera when something explodes near 
 Look acceleration = Aceleración de la vista
 Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 y Judgment: al mantener el stick derecho al máximo, la cámara se acelera tras un momento, lo que hace que apuntar se sienta irregular. Desactivada gira a una velocidad constante para cada posición del stick (GitHub #543).
 Gears 1 has its own: Versus bots (Gears 1). = Gears 1 tiene los suyos: bots de Versus (Gears 1).
-Gears 2 only for now. = Por ahora solo Gears 2.
 Not in Gears 1 yet. = Todavía no en Gears 1.
 Gears 1 only - the other games have the lobby's own bots. = Solo Gears 1: los otros juegos tienen los bots del propio lobby.
 Public Horde stays open (experimental) = La Horda pública sigue abierta (experimental)
