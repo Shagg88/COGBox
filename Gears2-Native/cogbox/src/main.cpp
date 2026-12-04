@@ -999,7 +999,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     if (const char *t = getenv("COGBOX_PAGE")) {
         a.page = std::max(0, std::min(G_ALL - 1, atoi(t)));
         const char *c = strchr(t, ':');
-        a.tab = c ? std::max(0, std::min(kTabCount - 1, atoi(c + 1))) : 0;   // 0-5 gs::Tab, 6 SOCIAL, 7 MODS, 8 ABOUT, 9 COGBOX
+        a.tab = c ? std::max(0, std::min(kTabCount - 1, atoi(c + 1))) : 0;   // 0-5 gs::Tab, 6 SOCIAL, 7 MODS, 8 ABOUT
         a.screen = a.zoomTo = SCR_PAGE;
     }
     if (const char *t = getenv("COGBOX_FABRICATOR")) {   // test switch: only picks the screen and its tab

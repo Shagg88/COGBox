@@ -1976,8 +1976,62 @@ static void about_tab(App &a, int g)
     const GameDef &d = game_def(g);
     GameState &st = a.st[g];
     bool busy = a.job.state.load() == 1, running = a.run.proc != nullptr;
-    ui_columns([&](int side) {   // 0.6.5: YOUR COPY on the left, the rest on the right (0.7.3: COGBox's own on the COGBOX tab)
+    ui_columns([&](int side) {   // 0.6.5: COGBOX and YOUR COPY on the left, the rest on the right
     if (side != 1) {
+
+    // ---- COGBOX: the version and the update
+    ui_section("COGBOX");
+    std::string newer = update_newer();
+    if (!newer.empty()) {
+        lamp_line(2, "COGBox " + newer + " is out (this is " COGBOX_VERSION ").");
+        float p = 0; std::string err;
+        int s = update_install_state(&p, &err);
+        if (s == 1 || s == 2) ImGui::ProgressBar(p, ImVec2(g_rowX1 - ImGui::GetCursorScreenPos().x, 0), tr(s == 1 ? "Downloading..." : "Unpacking..."));
+        else if (s == 3) { static bool rs = false; if (!rs) { rs = true; if (update_restart()) a.quit = true; } else if (small_button("Restart COGBox")) { if (update_restart()) a.quit = true; } }   // 0.2.2: by itself
+        else {
+            if (s == -1) lamp_line(3, err);
+            if (small_button("Update")) {
+                if (running) set_message(a, "Close the game first.", true); else update_install_start(newer);
+            }
+            ImGui::SameLine();
+            if (small_button("Release page")) shell_open(update_page());
+        }
+#ifdef COGBOX_WIN32_SHIM   // 0.7.2 (Shagg): the native Linux build updates its AppImage itself (linux_stubs.cpp)
+    } else if (true) {
+        if (update_managed_elsewhere()) lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - RecompLauncher keeps it up to date.");
+        else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates is off.");
+        else if (!update_checked()) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates...");
+        else if (update_unreached()) lamp_line(2, "COGBox " COGBOX_VERSION " (native Linux) - couldn't check for updates (GitHub didn't answer).");
+        else lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - the latest version.");
+        if (small_button("Releases")) shell_open(update_page());
+        ImGui::SameLine();
+#endif
+    } else if (update_managed_elsewhere()) {   // 0.7.0: RECOMPLAUNCHER=1 or a recompdata folder
+        lamp_line(1, "COGBox " COGBOX_VERSION " - RecompLauncher keeps it up to date.");
+        // safety audit: a player who left RecompLauncher still has its folder - say how to get COGBox's own updates back
+        if (update_managed_by_folder()) lamp_line(1, "Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again.");
+    }
+    else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates is off.");
+    // 0.7.2 (review): a failed check no longer reads as "the latest"
+    else if (!update_checked()) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates...");
+    else if (update_unreached()) lamp_line(2, "COGBox " COGBOX_VERSION " - couldn't check for updates (no update server answered). The log has the details.");
+    else lamp_line(1, "COGBox " COGBOX_VERSION " - the latest version.");
+    // to-do list 25 Nov (Discord, first step): the community link the README has, in one place (no account, no SDK)
+    if (small_button("Discord community")) shell_open("https://discord.gg/Y6qGbzBKQZ");
+    ui_tip("The COGBox Discord: people to play with, help and news. Opens in your web browser.");
+
+    // ---- proton049: LINUX / STEAM DECK - what COGBox found
+    if (a.wine) {
+        ui_section(a.proton.steamDeck ? "STEAM DECK" : a.mac ? "MAC (CROSSOVER)" : "LINUX");   // 0.6.2 review: not "LINUX" on a Mac
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the launcher and the games run natively (the Win32 layer only answers as Wine)
+        lamp_line(1, std::string("Native Linux build - no Wine or Proton") +
+                     (a.proton.distro.empty() ? std::string() : ", " + a.proton.distro) + (a.proton.gamescope ? ", Game Mode (gamescope)" : ""));
+#else
+        lamp_line(a.proton.proton || a.mac ? 1 : 2, std::string(tr("Running through")) + " " + proton::summary(a.proton),
+                  a.proton.proton || a.mac ? "" : "plain Wine: COGBox is tested with Steam's Proton (see the README's Linux and Steam Deck section)");
+#endif
+        // 0.7.0 (Shagg): the "Use recommended Steam Deck / Proton settings" button is gone - the README lists them
+    }
 
     // ---- YOUR COPY: game files, title update, port (the folders are in the tooltips)
     ui_section("YOUR COPY");
@@ -2161,81 +2215,11 @@ static void about_tab(App &a, int g)
                                    "we need.")) + "\n" + list, { "Close" });
         }
     }
-
-    }
-    });
-}
-
-
-// 0.7.3 (Shagg 12:05: "the About tab is still cluttered and unorganized"): COGBox's own things - the version and the
-// update, Discord / GitHub, Linux / Steam Deck / Mac, the launcher's settings, reset, licences - moved off every game's
-// ABOUT tab onto their own COGBOX tab, so ABOUT shows only this game (its copy, DLC, folders, problem report).
-static void cogbox_tab(App &a, int g)
-{
-    bool running = a.run.proc != nullptr;
-    ui_columns([&](int side) {   // COGBOX and the system on the left, SETTINGS and LICENCES on the right
-    if (side != 1) {
-
-    // ---- COGBOX: the version and the update
-    ui_section("COGBOX");
-    std::string newer = update_newer();
-    if (!newer.empty()) {
-        lamp_line(2, "COGBox " + newer + " is out (this is " COGBOX_VERSION ").");
-        float p = 0; std::string err;
-        int s = update_install_state(&p, &err);
-        if (s == 1 || s == 2) ImGui::ProgressBar(p, ImVec2(g_rowX1 - ImGui::GetCursorScreenPos().x, 0), tr(s == 1 ? "Downloading..." : "Unpacking..."));
-        else if (s == 3) { static bool rs = false; if (!rs) { rs = true; if (update_restart()) a.quit = true; } else if (small_button("Restart COGBox")) { if (update_restart()) a.quit = true; } }   // 0.2.2: by itself
-        else {
-            if (s == -1) lamp_line(3, err);
-            if (small_button("Update")) {
-                if (running) set_message(a, "Close the game first.", true); else update_install_start(newer);
-            }
-            ImGui::SameLine();
-            if (small_button("Release page")) shell_open(update_page());
-        }
-#ifdef COGBOX_WIN32_SHIM   // 0.7.2 (Shagg): the native Linux build updates its AppImage itself (linux_stubs.cpp)
-    } else if (true) {
-        if (update_managed_elsewhere()) lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - RecompLauncher keeps it up to date.");
-        else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates is off.");
-        else if (!update_checked()) lamp_line(0, "COGBox " COGBOX_VERSION " (native Linux) - checking for updates...");
-        else if (update_unreached()) lamp_line(2, "COGBox " COGBOX_VERSION " (native Linux) - couldn't check for updates (GitHub didn't answer).");
-        else lamp_line(1, "COGBox " COGBOX_VERSION " (native Linux) - the latest version.");
-        if (small_button("Releases")) shell_open(update_page());
-        ImGui::SameLine();
-#endif
-    } else if (update_managed_elsewhere()) {   // 0.7.0: RECOMPLAUNCHER=1 or a recompdata folder
-        lamp_line(1, "COGBox " COGBOX_VERSION " - RecompLauncher keeps it up to date.");
-        // safety audit: a player who left RecompLauncher still has its folder - say how to get COGBox's own updates back
-        if (update_managed_by_folder()) lamp_line(1, "Not using RecompLauncher any more? Delete the recompdata folder beside CogBox.exe and COGBox updates itself again.");
-    }
-    else if (!a.ini.geti("Updates", "Check", 1)) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates is off.");
-    // 0.7.2 (review): a failed check no longer reads as "the latest"
-    else if (!update_checked()) lamp_line(0, "COGBox " COGBOX_VERSION " - checking for updates...");
-    else if (update_unreached()) lamp_line(2, "COGBox " COGBOX_VERSION " - couldn't check for updates (no update server answered). The log has the details.");
-    else lamp_line(1, "COGBox " COGBOX_VERSION " - the latest version.");
-    // to-do list 25 Nov (Discord, first step): the community link the README has, in one place (no account, no SDK)
-    if (small_button("Discord community")) shell_open("https://discord.gg/Y6qGbzBKQZ");
-    ui_tip("The COGBox Discord: people to play with, help and news. Opens in your web browser.");
     ImGui::SameLine();
     if (small_button("Open the tickets on GitHub")) shell_open(kTicketsUrl);
+    ImGui::SameLine();
+    if (small_button("Reset settings to defaults...")) ask(a, "reset", g, "Reset to defaults", "Put every setting of every game back to its default? Your saves are not touched.", { "Reset", "Cancel" });
 
-
-    // ---- proton049: LINUX / STEAM DECK - what COGBox found
-    if (a.wine) {
-        ui_section(a.proton.steamDeck ? "STEAM DECK" : a.mac ? "MAC (CROSSOVER)" : "LINUX");   // 0.6.2 review: not "LINUX" on a Mac
-#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the launcher and the games run natively (the Win32 layer only answers as Wine)
-        lamp_line(1, std::string("Native Linux build - no Wine or Proton") +
-                     (a.proton.distro.empty() ? std::string() : ", " + a.proton.distro) + (a.proton.gamescope ? ", Game Mode (gamescope)" : ""));
-#else
-        lamp_line(a.proton.proton || a.mac ? 1 : 2, std::string(tr("Running through")) + " " + proton::summary(a.proton),
-                  a.proton.proton || a.mac ? "" : "plain Wine: COGBox is tested with Steam's Proton (see the README's Linux and Steam Deck section)");
-#endif
-        // 0.7.0 (Shagg): the "Use recommended Steam Deck / Proton settings" button is gone - the README lists them
-    }
-
-
-    }
-    if (side != 0) {
     // ---- SETTINGS: COGBox's own (the explanations are tooltips on the labels)
     ui_section("SETTINGS");
     {   // 0.2.0: COGBox's language
@@ -2272,9 +2256,6 @@ static void cogbox_tab(App &a, int g)
     if (ImGui::Checkbox(tr("Ask before closing COGBox"), &askq)) { a.ini.seti("Launcher", "AskQuit", askq ? 1 : 0); a.ini.save(); }
     ui_tip("EXIT, Esc and Start on the library ask \"Close COGBox?\" first. Off: they close COGBox at once. While a game is running "
            "COGBox can't be closed from there either way.");
-
-    // 0.7.3 (Shagg 12:05, About tab clean-up): resets every game, so it sits with COGBox's own settings, not under PROBLEMS
-    if (small_button("Reset settings to defaults...")) ask(a, "reset", g, "Reset to defaults", "Put every setting of every game back to its default? Your saves are not touched.", { "Reset", "Cancel" });
 
     // ---- LICENCES (0.4.8): the third-party terms, and NVIDIA's attribution for DLSS / DLSS Frame Generation / Reflex
     // (NVIDIA RTX SDKs License 7.1(b): attribute the SDK in the application's about box)
@@ -2326,7 +2307,7 @@ static const TabGroups k_groups[6] = {   // one per gs::Tab, in its order
 
 // ---- the page --------------------------------------------------------------------------------------------------------
 // the tabs before SOCIAL are gs::Tab's, in its order (GitHub #425: AUDIO); app.h names the ones after (kTabSocial ...)
-static const char *k_tabs[] = { "DISPLAY", "GRAPHICS", "CONTROLS", "GAMEPLAY", "AUDIO", "ACHIEVEMENTS", "SOCIAL", "MODS", "ABOUT", "COGBOX" };
+static const char *k_tabs[] = { "DISPLAY", "GRAPHICS", "CONTROLS", "GAMEPLAY", "AUDIO", "ACHIEVEMENTS", "SOCIAL", "MODS", "ABOUT" };
 static const int k_tabCount = kTabCount;
 static const int k_tabSocial = kTabSocial;   // social step 3
 static const int k_tabMods = kTabMods;       // ABOUT is the last
@@ -2514,8 +2495,7 @@ void page_draw(App &a, ImVec2 size)
         }
     } else if (a.tab == k_tabSocial) social_tab(a, g, g_labelW, g_ctrlW, g_rowX1);   // social step 3
     else if (a.tab == k_tabMods) mods_tab(a, g);
-    else if (a.tab == kTabAbout) about_tab(a, g);
-    else cogbox_tab(a, g);   // 0.7.3: kTabCogbox
+    else about_tab(a, g);
     side_stop_fallback(a.modal.open);   // GitHub #479: left / right next to a greyed row
     ImGui::PopFont();
     ImGui::EndChild();
