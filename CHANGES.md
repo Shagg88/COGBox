@@ -130,9 +130,6 @@ Contributions merged (thanks to everyone who sent them):
 - **RecompLauncher**: `recomplauncher.json` now names the logs folders (COGBox's and each game's), so a crash report
   sent from RecompLauncher carries the newest log; adds an Open Mods Folder button for each game; and says what the
   Linux build needs (glibc 2.41, Vulkan 1.3). COGBox itself is unchanged.
-- **Vulkan: the picture is no longer rebuilt every frame**: the last step that puts the frame on screen rebuilt its
-  pipeline and waited for the previous frame on every frame (SDK patch 153, from Xenia Edge 5317a834 by has207).
-  Vulkan and the Linux build only; DirectX 12 is unchanged.
 
 ## 0.7.1
 
