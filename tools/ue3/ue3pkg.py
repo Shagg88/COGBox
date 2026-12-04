@@ -18,6 +18,10 @@ class Pkg:
         assert tag == 0x9E2A83C1, hex(tag)
         self.file_version = self.u16()
         self.licensee = self.u16()
+        # COGBox: big-endian, the u32 version is (licensee << 16) | engine version, so the first u16 read above is the
+        # licensee and this one is the engine version (374 Gears 1, 575 Gears 2, 828 Gears 3, 846 Judgment); the two
+        # attribute names are kept for the existing tools
+        self.engine_version = self.licensee
         self.header_size = self.u32()
         self.folder = self.fstring()
         self.package_flags = self.u32()
@@ -105,11 +109,17 @@ class Pkg:
             e["object_flags"] = self.u64()
             e["serial_size"] = self.i32()
             e["serial_offset"] = self.i32()
+            # COGBox: Gears of War 1 (UE3 374) still has the export's component map here (removed in version 543):
+            # a count, then per component its template name (FName) and export index
+            if self.engine_version < 543:
+                nc = self.i32()
+                self.pos += 12 * nc
             e["export_flags"] = self.u32()
             n = self.i32()
             self.pos += 4 * n
             self.pos += 16  # guid
-            e["package_flags"] = self.u32()
+            # COGBox: the export's package flags arrived in version 475 (UModel's FObjectExport); Gears 1 has none
+            e["package_flags"] = self.u32() if self.engine_version >= 475 else 0
             self.exports.append(e)
 
     def obj_name(self, index):

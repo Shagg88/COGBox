@@ -118,6 +118,8 @@ class Decoder:
         self.base = func.code_start
         self.wide = wide_script(func.pkg)
         self.memextra = 0  # COGBox: memory offset - file offset (jump targets are memory offsets)
+        # COGBox: Gears of War 1 (UE3 374): switch and context carry only a one-byte size, no field reference
+        self.old = getattr(func.pkg, "engine_version", 575) < 500
 
     # --- primitive reads
     def u8(self):
@@ -171,7 +173,7 @@ class Decoder:
             return self.native(t)
         if 0x60 <= t <= 0x6F:
             return self.native(((t - 0x60) << 8) | self.u8())
-        h = HANDLERS.get(t)
+        h = (OLD_HANDLERS.get(t) if self.old else None) or HANDLERS.get(t)
         if h is None:
             raise ValueError(f"unknown token 0x{t:02X} at code+0x{start:X}")
         return h(self)
@@ -215,7 +217,7 @@ def h_switch(d):
         d.obj()
         d.u8()
         return f"switch ({d.expr()})"
-    d.pos += SWITCH_EXTRA
+    d.pos += 1 if d.old else SWITCH_EXTRA
     return f"switch ({d.expr()})"
 
 
@@ -299,7 +301,7 @@ def h_context(d):
         d.obj()
         d.u8()
     else:
-        d.pos += CONTEXT_EXTRA
+        d.pos += 1 if d.old else CONTEXT_EXTRA
     c = d.expr()
     return f"{o}.{c}"
 
@@ -467,6 +469,8 @@ def h_unistr(d):
 
 def h_structmember(d):
     m, _ = d.obj()
+    if d.old:  # COGBox: Gears 1 - just the member, then the struct expression
+        return f"{d.expr()}.{m}"
     d.obj()  # owning struct
     d.u8()
     d.u8()
@@ -570,16 +574,22 @@ def h_conditional(d):
     return f"({c} ? {a} : {b})"
 
 
+def dyn_skip(d):
+    # COGBox: the u16 skip after a dynamic array came later than Gears 1 (UE3 374), which has none
+    if not d.old:
+        d.u16()
+
+
 def h_dynfind(d):
     a = d.expr()
-    d.u16()
+    dyn_skip(d)
     x = d.expr()
     return f"{a}.Find({x})"
 
 
 def h_dynfindstruct(d):
     a = d.expr()
-    d.u16()
+    dyn_skip(d)
     x = d.expr()
     y = d.expr()
     return f"{a}.Find({x}, {y})"
@@ -620,28 +630,28 @@ def h_end(d):
 
 def h_dynadd(d):
     a = d.expr()
-    d.u16()
+    dyn_skip(d)
     n = d.expr()
     return f"{a}.Add({n})"
 
 
 def h_dynadditem(d):
     a = d.expr()
-    d.u16()
+    dyn_skip(d)
     x = d.expr()
     return f"{a}.AddItem({x})"
 
 
 def h_dynremoveitem(d):
     a = d.expr()
-    d.u16()
+    dyn_skip(d)
     x = d.expr()
     return f"{a}.RemoveItem({x})"
 
 
 def h_dyninsertitem(d):
     a = d.expr()
-    d.u16()
+    dyn_skip(d)
     i = d.expr()
     x = d.expr()
     return f"{a}.InsertItem({i}, {x})"
@@ -676,6 +686,12 @@ HANDLERS = {
     0x4B: h_instdelegate, 0x51: h_interfacecontext, 0x52: h_interfacecast, 0x53: h_end,
     0x54: h_dynadd, 0x55: h_dynadditem, 0x56: h_dynremoveitem, 0x57: h_dyninsertitem,
     0x58: h_dyniter,
+}
+
+# COGBox: Gears of War 1 (UE3 374) numbers a few tokens differently (found from its own Engine package: SetCollision's
+# omitted third parameter is 0x50, where 575 has EX_EmptyParmValue 0x4A)
+OLD_HANDLERS = {
+    0x50: h_emptyparm,
 }
 
 
