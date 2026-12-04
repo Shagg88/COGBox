@@ -30,7 +30,7 @@ fi
 if [ "$WHAT" = game ] || [ "$WHAT" = all ]; then
   cd "$REPO/Gears2-Native"
   cmake -S . -B build/linux-tu6${BUILD_SUFFIX:-} -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
-    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
+    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$(ls -d "$SDK_INSTALL"/lib64/cmake/rexglue "$SDK_INSTALL"/lib/cmake/rexglue 2>/dev/null | head -1)" \
     -DGN_GAME_VERSION=tu6 -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
   # num clone novo o código gerado ainda não existe no configure: gera primeiro e configura de novo (como o build.ps1)
@@ -42,7 +42,7 @@ fi
 if [ "$WHAT" = gow1 ]; then
   cd "$REPO/Gears1-Native"
   cmake -S . -B build/linux${BUILD_SUFFIX:-} -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
-    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
+    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$(ls -d "$SDK_INSTALL"/lib64/cmake/rexglue "$SDK_INSTALL"/lib/cmake/rexglue 2>/dev/null | head -1)" \
     -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
   ninja -C build/linux${BUILD_SUFFIX:-} gow1_codegen
@@ -53,7 +53,7 @@ fi
 if [ "$WHAT" = gow3 ]; then
   cd "$REPO/Gears3-Native"
   cmake -S . -B build/linux-tu6${BUILD_SUFFIX:-} -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
-    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
+    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$(ls -d "$SDK_INSTALL"/lib64/cmake/rexglue "$SDK_INSTALL"/lib/cmake/rexglue 2>/dev/null | head -1)" \
     -DGN_GAME_VERSION=tu6 -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
   ninja -C build/linux-tu6${BUILD_SUFFIX:-} gow3_codegen
@@ -64,7 +64,7 @@ fi
 if [ "$WHAT" = gowj ]; then
   cd "$REPO/GearsJ-Native"
   cmake -S . -B build/linux${BUILD_SUFFIX:-} -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
-    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$SDK_INSTALL/lib/cmake/rexglue" \
+    -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH="$SDK_INSTALL" -Drexglue_DIR="$(ls -d "$SDK_INSTALL"/lib64/cmake/rexglue "$SDK_INSTALL"/lib/cmake/rexglue 2>/dev/null | head -1)" \
     -DGN_BUILD_TESTS=OFF "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" \
     -DCMAKE_EXE_LINKER_FLAGS=$LD -DCMAKE_SHARED_LINKER_FLAGS=$LD
   ninja -C build/linux${BUILD_SUFFIX:-} gowj_codegen
