@@ -41,6 +41,6 @@ cp "$REPO/Gears2-Native/cogbox/art/cogbox-256.png" "$A/cogbox-linux.png"
 ln -sf cogbox-linux.png "$A/.DirIcon"
 # binários sem símbolos e a squashfs, no container (llvm-strip, mksquashfs)
 podman run --rm -v "$W:$W:z" --userns=keep-id cogbox-void-build sh -c \
-  "llvm-strip --strip-unneeded $P/CogBox $P/Gears*/native/gow* $P/Gears*/native/lib/librex*.so 2>/dev/null;
+  "llvm-strip --strip-unneeded $P/CogBox $P/*/native/gow* $P/*/native/lib/librex*.so 2>/dev/null;
    rm -f $W/COGBox-linux.squashfs; mksquashfs $A $W/COGBox-linux.squashfs -root-owned -noappend -comp zstd -Xcompression-level 19 -quiet"
 du -sh "$A" "$W/COGBox-linux.squashfs"
