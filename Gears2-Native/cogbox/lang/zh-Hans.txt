@@ -2136,3 +2136,7 @@ In a public Horde match you host, the free places stay open so other players can
 Native Linux build available = 提供原生 Linux 版本
 You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = 你正在通过 Proton 或 Wine 运行 COGBox。COGBox 还有原生 Linux 版本（AppImage，实验性）：无需 Proton，并会自行更新。请从发布页面下载，设为可执行后启动。这里的游戏和存档不会被移动；请在新版本中添加一次游戏。
 Open the download page = 打开下载页面
+Ready to play - tested copy = 可以游玩 - 已测试的副本
+Ready to play - untested copy (it may work) = 可以游玩 - 未测试的副本（可能可用）
+Details = 详细信息
+Hide details = 隐藏详细信息

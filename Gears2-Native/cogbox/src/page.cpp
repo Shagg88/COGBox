@@ -1981,8 +1981,15 @@ static void about_tab(App &a, int g)
 
     // ---- YOUR COPY: game files, title update, port (the folders are in the tooltips)
     ui_section("YOUR COPY");
+    // 0.7.3 (About tab clean-up, step 2): one status line; the folders, versions and program file are behind Details
+    static bool showDetails[G_ALL] = {};
+    const bool untested = (!st.dataDir.empty() && !st.xexMatch && !st.xexConfirmed) || (!st.updateDir.empty() && !st.xexpMatch && !st.xexpConfirmed);
+    if (!st.dataDir.empty() && !st.updateDir.empty() && !st.exe().empty())
+        lamp_line(untested ? 2 : 1, untested ? "Ready to play - untested copy (it may work)" : "Ready to play - tested copy");
     if (st.dataDir.empty()) lamp_line(3, "Not added yet. Use Add your copy below (a disc image, a Games on Demand copy, or an extracted folder).");
-    else {
+    if (small_button(showDetails[g] ? "Hide details" : "Details")) showDetails[g] = !showDetails[g];
+    const bool det = showDetails[g] || st.dataDir.empty() || st.updateDir.empty() || st.exe().empty() || untested;   // problems always show
+    if (!st.dataDir.empty() && det) {
         // 0.4.6: the path and a two-word state on the line; the explanation is its tooltip
         lamp_line(st.xexMatch || st.xexConfirmed ? 1 : st.xexKnown ? 2 : 0,
                   std::string("Game files: ") + shown_path(a, st.dataDir) + (st.dataOwn ? "  (your own folder)" : "") +
@@ -1996,7 +2003,7 @@ static void about_tab(App &a, int g)
             ImGui::PopID();
         }
     }
-    {   // 0.6.1 (Shagg 13 Nov): the versions COGBox is tested with
+    if (det) {   // 0.6.1 (Shagg 13 Nov): the versions COGBox is tested with
         const int rd = reported_working_count(g, false), ru = reported_working_count(g, true);
         std::string t = "Tested with " + tested_disc_text(g) + " and " + tested_update_text(g);
         if (rd || ru) {
@@ -2010,7 +2017,7 @@ static void about_tab(App &a, int g)
     }
     if (st.updateDir.empty())
         lamp_line(2, std::string(d.updateName) + ": not added - required to play");   // title updates required (0.4.0)
-    else {
+    else if (det) {
         lamp_line(st.xexpMatch || st.xexpConfirmed ? 1 : 2, std::string(d.updateName) + ": " + shown_path(a, st.updateDir) +
                   (st.xexpMatch ? "" : st.xexpConfirmed ? "  -  confirmed works" : "  -  untested update"),
                   st.xexpMatch ? "" : st.xexpConfirmed ? "  -  an untested update you confirmed works" : "  -  an untested update: it may work, but problems are likely. Please don't report problems you get with it - use the expected update first");
@@ -2022,7 +2029,7 @@ static void about_tab(App &a, int g)
     }
     std::string exe = st.exe();
     // 0.2.0 (#3 / #7): name the file that is missing, so a screenshot says what's wrong
-    lamp_line(exe.empty() ? 3 : 1, exe.empty() ? std::string("The port program is missing: expected ") + shown_path(a, join(join(game_root(g), *d.portTu ? d.portTu : d.portDisc), d.exeName)) +
+    if (det) lamp_line(exe.empty() ? 3 : 1, exe.empty() ? std::string("The port program is missing: expected ") + shown_path(a, join(join(game_root(g), *d.portTu ? d.portTu : d.portDisc), d.exeName)) +
 #ifdef COGBOX_WIN32_SHIM   // COGBox-linux: port\gowN.exe is a link to the native game - name what really runs
                                                      " - open the AppImage again to put the program files back." :
                                                      "Native game: " + shown_path(a, std::filesystem::weakly_canonical(cogbox_fspath(exe)).string()));
