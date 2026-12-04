@@ -20,7 +20,8 @@ for p in "$HERE/../Gears2-Native/patches/sdk-patch146-local-player-online-xuid.d
          "$HERE/../Gears2-Native/patches/sdk-patch148-ue3-replace-script.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch149-session-write-stats-layout.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch151-audio-worker-health.diff" \
-         "$HERE/../Gears2-Native/patches/sdk-patch152-event-state-shadow-off.diff"; do
+         "$HERE/../Gears2-Native/patches/sdk-patch152-event-state-shadow-off.diff" \
+         "$HERE/../Gears2-Native/patches/sdk-patch153-vulkan-present-pipeline.diff"; do
   git apply --index --whitespace=nowarn "$p"
 done
 git submodule update --init --recursive   # os submódulos que o diff move de commit (catch2, imgui, sdl3, tracy, VMA)

@@ -481,3 +481,9 @@ Gears 3 and Judgment use the same runtime.
   sites ignore it; NtSetEvent only checks the status), so what differs is timing: 132's zero-timeout host wait in every
   Set / Reset, which 138 skips. The cause in the game's audio code is not proven; the Gears 2 mixer-wait timeout
   (game_patches.cpp, --gow2_audio_mixer_wait_ms) stays as the backstop.
+
+- `sdk-patch153-vulkan-present-pipeline.diff` (0.7.2, not built yet; after 152): Vulkan keeps the final present
+  pipeline. The paint step destroys that pipeline when its recorded swapchain format differs from the render pass's,
+  but the format was never recorded when the pipeline was made, so on Vulkan it was destroyed, rebuilt and waited for
+  (the previous paint's submission) on every frame. Two lines from Xenia Edge 5317a834 ("Fix the present pipeline being
+  rebuilt every frame", has207). D3D12 is unchanged.
