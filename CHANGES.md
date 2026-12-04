@@ -2,10 +2,12 @@
 
 ## 0.7.3 (in progress)
 
-- **Launcher: a COGBOX tab for COGBox's own things**: the version and the update, Discord and GitHub, the Linux /
-  Steam Deck / Mac status, COGBox's language and window settings, Reset settings (it resets every game) and the licences
-  moved off each game's ABOUT tab onto a new COGBOX tab (the last tab; LB / RB reach it). ABOUT now shows only this
-  game: your copy, its DLC, its folders and Report a problem.
+- **Launcher: one ABOUT tab, and COGBox's settings on a LAUNCHER tab**: ABOUT has your copy (status line, then the
+  folders and versions in full) and its DLC on the left; COGBox's version and update, Discord, GitHub and the Linux /
+  Steam Deck / Mac status on the right, above one TOOLS grid of equal buttons (Saves, Logs, Clear shaders, Report a
+  problem, the two desktop shortcuts, What to test, Licences and credits - the vendor credits are in that dialog now,
+  not on the page). Language, window, update check, ask before closing and Reset moved to a new LAUNCHER tab beside
+  the other settings tabs.
 - **Proton / Wine on Linux: COGBox says once that a native Linux build exists**: players running the Windows build
   through Proton or Wine on Linux get a one-time notice with a link to the release page (the native AppImage updates
   itself from then on). Nothing is switched or moved. Not shown on Windows or under CrossOver on a Mac (Wine's host
