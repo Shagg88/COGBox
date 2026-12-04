@@ -460,6 +460,14 @@ std::vector<Option> make_options(Game g) {
              "The moving shadows of characters and objects. Off: none at all - a large frame-rate gain where shadows slow the "
              "game down (weak graphics cards, Steam Deck), with a flatter look. The fixed shadows of the levels stay.", 0),
         "dynshadows");
+    // 0.7.3 (atlas, Gears 1's full decompile): Gears 1's engine reads [Engine.Engine] AllowShadowVolumes - its only
+    // shadow switch (it has no [SystemSettings]). Off writes it False. What it removes in play (stencil shadow volumes
+    // only, or more) is not checked yet: an A/B screenshot pair comes first.
+    if (g == Game::Gears1)
+        add(choice("G1Shadows", "Shadows (Gears 1)", Tab::Graphics, PG, { "Original", "Off" }, 0,
+                   "Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what "
+                   "it gains are not known yet.", 0),
+            "iniedit");
     // GitHub #113's "Character detail (LOD)" (SkeletalMeshLODBias) was removed in 0.6.0 (Shagg): Highest (-3) halved Gears 3's
     // frame rate (every character animated and skinned at full detail) for detail only seen far away. 0.7.0 (Shagg 29 Nov:
     // "Research LOD for 0.7.0, if it's too costly then we'll just leave it out"): back with ONE step only (-1, never
@@ -1229,7 +1237,7 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (g == Game::Gears1) return no("Gears 1: its bloom is drawn with the depth-of-field blur - Depth of field off softens it.");
     } else if (f == "dynshadows") {   // job b2397d: [SystemSettings] DynamicShadows=False - Gears 2 / 3 / Judgment
         // Gears 1 has no [SystemSettings]; its A/B added keys the game may not read and stayed inconclusive.
-        if (g == Game::Gears1) return no(not_yet(gi));
+        if (g == Game::Gears1) return no("Gears 1 has its own: Shadows (Gears 1).");
     } else if (f == "filmgrain") {
         if (g != Game::Judgment) return no("Judgment only.");
         if (!cap_exe(env, "gowj_no_film_grain")) return no(not_yet(gi, "needs its next build"));
@@ -1239,7 +1247,7 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "inifx") {   // motion blur, depth of field, lens flares: [SystemSettings] switches
         if (g == Game::Gears1) return no("Gears 1's engine (2006) has no setting for this.");
     } else if (f == "shadowdetail") {   // 0.6.4: [SystemSettings] shadow sizes (Gears 1's 2006 engine has none there)
-        if (g == Game::Gears1) return no("Gears 1's engine (2006) has no shadow-size setting.");
+        if (g == Game::Gears1) return no("Gears 1's engine (2006) has no shadow-size setting - see Shadows (Gears 1).");
     } else if (f == "meshlod") {   // 0.7.0: GitHub #113 again, one step
         if (g == Game::Gears1) return no("Gears 1's engine (2006) is not offered this (its character LOD was never tested).");
     } else if (f == "drawdist") {
@@ -2871,6 +2879,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // left alone (a scale only changes a key the game has).
         // Job b2397d (same route, Off vs on, draws per frame): Gears 2 -14%, Gears 3 -6% (Canary's patch alone -4%),
         // Judgment -27% - the games' own key, 'True' -> 'False' in every Coalesced file. Gears 3 also gets the patch.
+        if (isG1 && avail("G1Shadows") && s.i("G1Shadows") == 1)   // 0.7.3: Gears 1's own shadow switch (untested)
+            ini.push_back(ei + "|Engine.Engine|AllowShadowVolumes=False");
         if (!isG1 && avail("DynamicShadows") && !s.b("DynamicShadows")) {
             ini.push_back(ei + "|SystemSettings|DynamicShadows=False");
             if (isG3 && cap_exe(env, "gow3_patch_no_dynamic_shadows")) a.push_back("--gow3_patch_no_dynamic_shadows=true");

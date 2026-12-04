@@ -1677,7 +1677,7 @@ Gears 1 always runs with its Title Update 5. = Gears 1 始终使用其标题更�
 Gears 1's engine (2006) has no draw-distance setting. = Gears 1 的引擎(2006)没有绘制距离设置。
 Gears 1's engine (2006) has no mip-fade setting - its sharper textures already show at once. = Gears 1 的引擎(2006)没有 mip 淡入设置——其更清晰的纹理本来就会立即显示。
 Gears 1's engine (2006) has no setting for this. = Gears 1 的引擎(2006)没有此项设置。
-Gears 1's engine (2006) has no shadow-size setting. = Gears 1 的引擎(2006)没有阴影大小设置。
+Gears 1's engine (2006) has no shadow-size setting - see Shadows (Gears 1). = Gears 1 的引擎(2006)没有阴影大小设置 - 见 阴影 (Gears 1)。
 Gears 2 and 3 only. = 仅限 Gears 2 和 3。
 Gears 2 and Gears 3 only (their native HDR). = 仅限 Gears 2 和 Gears 3(它们的原生 HDR)。
 Gears 3 and Judgment only. = 仅限 Gears 3 和 Judgment。
@@ -2140,3 +2140,7 @@ Ready to play - tested copy = 可以游玩 - 已测试的副本
 Ready to play - untested copy (it may work) = 可以游玩 - 未测试的副本（可能可用）
 Details = 详细信息
 Hide details = 隐藏详细信息
+# 0.7.3: Gears 1 shadows (AllowShadowVolumes)
+Shadows (Gears 1) = 阴影 (Gears 1)
+Gears 1 has its own: Shadows (Gears 1). = Gears 1 有自己的设置：阴影 (Gears 1)。
+Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = 关闭会停用 Gears 1 的阴影体积 (其引擎自己的开关)。未测试:尚不清楚会去掉什么、能提升多少。

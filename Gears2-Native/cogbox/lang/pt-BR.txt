@@ -1674,7 +1674,7 @@ Gears 1 always runs with its Title Update 5. = O Gears 1 sempre roda com sua Tit
 Gears 1's engine (2006) has no draw-distance setting. = O motor do Gears 1 (2006) não tem ajuste de distância de desenho.
 Gears 1's engine (2006) has no mip-fade setting - its sharper textures already show at once. = O motor do Gears 1 (2006) não tem ajuste de transição de mips - as texturas mais nítidas já aparecem na hora.
 Gears 1's engine (2006) has no setting for this. = O motor do Gears 1 (2006) não tem um ajuste para isso.
-Gears 1's engine (2006) has no shadow-size setting. = O motor do Gears 1 (2006) não tem ajuste de tamanho das sombras.
+Gears 1's engine (2006) has no shadow-size setting - see Shadows (Gears 1). = O motor do Gears 1 (2006) não tem ajuste de tamanho das sombras - veja Sombras (Gears 1).
 Gears 2 and 3 only. = Apenas Gears 2 e 3.
 Gears 2 and Gears 3 only (their native HDR). = Apenas Gears 2 e Gears 3 (o HDR nativo deles).
 Gears 3 and Judgment only. = Apenas Gears 3 e Judgment.
@@ -2138,3 +2138,7 @@ Ready to play - tested copy = Pronto para jogar - cópia testada
 Ready to play - untested copy (it may work) = Pronto para jogar - cópia não testada (pode funcionar)
 Details = Detalhes
 Hide details = Ocultar detalhes
+# 0.7.3: Gears 1 shadows (AllowShadowVolumes)
+Shadows (Gears 1) = Sombras (Gears 1)
+Gears 1 has its own: Shadows (Gears 1). = O Gears 1 tem os seus: Sombras (Gears 1).
+Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = Desligado desativa os volumes de sombra do Gears 1 (a chave do próprio motor). Não testado: ainda não se sabe o que remove nem quanto ganha.

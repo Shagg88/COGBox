@@ -2,6 +2,9 @@
 
 ## 0.7.3 (in progress)
 
+- **Gears 1: a shadow switch** (new, Settings > Graphics > "Shadows (Gears 1)", untested): Off sets the engine's own
+  [Engine.Engine] AllowShadowVolumes to False. Gears 1 has none of the other games' shadow settings; what this one
+  removes and gains is still to be seen.
 - **Gears 1: Versus bots, players 3 / 4 and "Camera shake (explosions)" can work at last** (#308 / #403; needs the next
   runtime, SDK patch 155; not yet tested in game): the runtime's UE3 script helpers never found Gears 1's tables - its
   2006 engine stores names as 16-bit text in another place and keeps its object list before the name list - so these
