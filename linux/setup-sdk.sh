@@ -15,7 +15,8 @@ git checkout -q bd833a2a
 git submodule update --init --recursive
 git apply --index --whitespace=nowarn "$HERE/sdk/rexglue-sdk.diff"
 # 0.7.2: COGBox SDK patches written after the diff was made, in number order (the same files as on Windows)
-for p in "$HERE/../Gears2-Native/patches/sdk-patch146-local-player-online-xuid.diff"; do
+for p in "$HERE/../Gears2-Native/patches/sdk-patch146-local-player-online-xuid.diff" \
+         "$HERE/../Gears2-Native/patches/sdk-patch147-guest-game-logs.diff"; do
   git apply --index --whitespace=nowarn "$p"
 done
 git submodule update --init --recursive   # os submódulos que o diff move de commit (catch2, imgui, sdl3, tracy, VMA)

@@ -445,3 +445,9 @@ Gears 3 and Judgment use the same runtime.
   online XUID, their own) are converted to this run's key with a check (first copy `.pre-p146`), the rest adopted as
   in patch 106; player 1's key history is untouched. Apply in the SDK root (`git apply`) after 145. The Linux SDK
   setup (`linux/setup-sdk.sh`) applies it after `linux/sdk/rexglue-sdk.diff`.
+- `sdk-patch147-guest-game-logs.diff` (0.7.2, GitHub #507): the UE3 engine writes its own log (Launch.log, with the
+  message of a fatal appError) to D:\GearGame\Logs, which is read-only here, so the reason for a "fatal error" crash was
+  never written anywhere. That one guest directory (cvar `guest_logs_subdir`, empty = off) is now mounted writable
+  before the game folder, on the host in `<--log_file's folder>\game-logs`; the launcher's report zip takes its
+  `*.log` files. Nothing changes without --log_file. Apply in the SDK root (`git apply`) after 146 (upstream
+  runtime.cpp, untouched by the earlier patches); `linux/setup-sdk.sh` applies it too.

@@ -1060,6 +1060,16 @@ bool make_report(App &a, int g, const std::string &session, const std::string &w
         } while (FindNextFileW(f, &fd));
         FindClose(f);
     }
+    {   // 0.7.2 (SDK patch 147, GitHub #507): the game engine's own log (Launch.log), which the runtime now lets it write
+        HANDLE l = FindFirstFileW(widen(join(join(session, "game-logs"), "*.log")).c_str(), &fd);
+        if (l != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+                    files.push_back({ "session/game-logs/" + narrow(fd.cFileName), join(join(session, "game-logs"), narrow(fd.cFileName)), true });
+            } while (FindNextFileW(l, &fd));
+            FindClose(l);
+        }
+    }
     if (collect) {   // Shagg 23 Nov (docs/logging.md): the bug-report zip - the Everything level's screenshots too (newest 40)
         std::vector<std::string> shots;
         HANDLE s = FindFirstFileW(widen(join(join(session, "shots"), "*.png")).c_str(), &fd);

@@ -1,0 +1,54 @@
+diff --git a/src/system/runtime.cpp b/src/system/runtime.cpp
+index c10694c8..4d591dd1 100644
+--- a/src/system/runtime.cpp
++++ b/src/system/runtime.cpp
+@@ -15,6 +15,7 @@
+ #include <rex/filesystem/devices/null_device.h>
+ #include <rex/filesystem/vfs.h>
+ #include <rex/logging.h>
++#include <rex/logging/api.h>  // patch 147: log_file
+ #include <rex/perf/counter.h>
+ #include <rex/ppc/context.h>          // PPCFuncMapping
+ #include <rex/platform/exceptions.h>  // SEH exception support
+@@ -33,6 +34,13 @@ REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
+ REXCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
+ REXCVAR_DEFINE_STRING(cache_root, "", "Runtime", "Override shader cache path");
+ REXCVAR_DEFINE_STRING(metadata_root, "", "Runtime", "Override metadata path");
++// COGBox patch 147 (GitHub #507): Unreal Engine 3 games write their own log (Launch.log) into D:\GearGame\Logs - on the
++// console a debug-only folder; here the game folder is read-only, so the file is never made and the engine's last
++// words before a fatal error (appError) are lost. A writable folder is mounted over that one guest directory only, on
++// the host next to the session's log file (--log_file): <log folder>\game-logs. Off when empty, or with --log_file unset.
++REXCVAR_DEFINE_STRING(guest_logs_subdir, "GearGame\\Logs", "Runtime",
++                      "Guest directory (under game: / D:) mounted writable next to the log file (patch 147, "
++                      "GitHub #507: the UE3 engine's own Launch.log). Empty = off");
+ 
+ namespace rex {
+ 
+@@ -305,6 +313,27 @@ bool Runtime::SetupVfs() {
+ 
+   // Mount game_data_root as \Device\Harddisk0\Partition1
+   auto mount_path = "\\Device\\Harddisk0\\Partition1";
++  // COGBox patch 147: registered BEFORE Partition1 (the VFS takes the first device whose mount path matches, by whole
++  // path components - patch 132), so only <guest_logs_subdir> and below go to the writable host folder.
++  {
++    const std::string sub = REXCVAR_GET(guest_logs_subdir);
++    const std::string log_file = REXCVAR_GET(log_file);
++    if (!sub.empty() && !log_file.empty() && sub.find("..") == std::string::npos) {
++      std::error_code ec;
++      const auto host_dir = std::filesystem::absolute(std::filesystem::path(log_file), ec).parent_path() / "game-logs";
++      if (!ec) std::filesystem::create_directories(host_dir, ec);
++      std::string guest = std::string(mount_path) + "\\" + sub;
++      while (!guest.empty() && guest.back() == '\\') guest.pop_back();
++      auto logs = std::make_unique<rex::filesystem::HostPathDevice>(guest, host_dir, false);
++      if (!ec && logs->Initialize() && file_system_->RegisterDevice(std::move(logs))) {
++        REXSYS_INFO("Runtime::SetupVfs: game:\\{} is written to {} (patch 147: the game's own log)", sub,
++                    host_dir.string());
++      } else {
++        REXSYS_WARN("Runtime::SetupVfs: could not mount {} for the game's own log ({})", host_dir.string(),
++                    ec ? ec.message() : std::string("device"));
++      }
++    }
++  }
+   auto device = std::make_unique<rex::filesystem::HostPathDevice>(
+       mount_path, abs_game_root, !REXCVAR_GET(allow_game_relative_writes));
+   if (!device->Initialize()) {

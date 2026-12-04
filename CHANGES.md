@@ -47,6 +47,9 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   game after the game had already changed those bytes itself, the older result replaced them. Such pages now keep the
   game's bytes (the same fix as Xenia Edge; `--gow2_renderer_export_keep_cpu_newer=false` restores the old copy). The
   renderer summary counts them.
+- **The game's own crash message is kept (#507)**: when Unreal Engine hits a fatal error it writes the reason to its own
+  log (Launch.log), but the folder it uses is read-only here, so the reason was lost. The log is now written to
+  `game-logs` in the session's log folder, and "Report a problem" includes it.
 - **Gears 3 split screen keeps player 2's progress (#523)**: with online play on, every local player was given player
   1's online ID, so player 2's medals and stats went under player 1. Each player now has an ID of their own, and player
   2-4's existing saves are re-signed for it at start-up (a copy kept first) instead of being reset (runtime 087).
