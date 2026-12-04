@@ -121,6 +121,9 @@ class Gow3App : public rex::ReXApp {
     game_default("gow2_renderer_resolution_scale_threshold", "1120");
     //  - per-object motion vectors for DLSS / FSR (#147 / #150): on (Shagg 11-06, tested clean); Gears 1 keeps it off
     game_default("gow2_upscale_object_motion", "true");
+    //  - GitHub #526: menu / subtitle text stair-stepped at 2x (glyphs magnified with point sampling): linear magnification
+    //    of 8-bit / DXT4_5 textures at scale > 1 (job b2476b: 2x text = 720p text enlarged 2x2, threshold or not)
+    game_default("gow2_renderer_scaled_point_mag_linear", "true");
     //  - GitHub #212: the 1344-wide outdoor sun shadow map (pitch 1360) stays 1x - drawn at 2x its shadows were pixelated
     game_default("gow2_renderer_resolution_unscaled_pitches", "1360");
     //  - the upscalers' scene colour: Gears 3's lit scene is 10:10:10:2 UNORM (job 055), not 16-bit float as Gears 2's

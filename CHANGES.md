@@ -131,6 +131,10 @@ Contributions merged (thanks to everyone who sent them):
   download in your content, but each COGBox game keeps its content in its own folder and the runtime only listed the
   running game's. COGBox now shows Gears 3 the other games' content (SDK patch 154). You need the gold weapon download
   installed in COGBox's Gears 2.
+- **Gears 3: smooth text above 1x render scale** (#526): menu and subtitle letters were stair-stepped at 2x (and DLSS /
+  FSR on top): the game draws its text from a glyph texture with point sampling, which at 2x shows each texel as a
+  2x2 block. Above 1x, Gears 3 now magnifies those textures smoothly (`--gow2_renderer_scaled_point_mag_linear`); 1x
+  is unchanged.
 - **RecompLauncher**: `recomplauncher.json` now names the logs folders (COGBox's and each game's), so a crash report
   sent from RecompLauncher carries the newest log; adds an Open Mods Folder button for each game; and says what the
   Linux build needs (glibc 2.41, Vulkan 1.3). COGBox itself is unchanged.

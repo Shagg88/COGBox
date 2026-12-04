@@ -45,6 +45,12 @@ REXCVAR_DEFINE_INT32(gow2_renderer_force_aniso, 0, "Gears2",
                      "Anisotropic filtering at least this much (2, 4, 8 or 16) on filtered, mipmapped textures; 0 = the game's own");
 REXCVAR_DEFINE_BOOL(gow2_renderer_force_trilinear, false, "Gears2",
                     "Blend between mip levels (trilinear) on filtered, mipmapped textures the game samples with point mips");
+// GitHub #526: at a resolution scale above 1x, text sampled from an 8-bit / DXT4_5 texture with point magnification
+// (a glyph cache drawn 1:1 at 720p) shows every texel as a 2x2 block - stair-stepped letters. This makes such
+// magnification linear (scale > 1 only; minification and every other format unchanged). Gears 3 turns it on.
+REXCVAR_DEFINE_BOOL(gow2_renderer_scaled_point_mag_linear, false, "Gears2",
+                    "GitHub #526: with a resolution scale above 1x, 8-bit and DXT4_5 textures the game magnifies with point "
+                    "sampling (text) are magnified linearly, so letters are smooth instead of 2x2 blocks");
 REXCVAR_DEFINE_INT32(gow2_texture_cpu_threads, 0, "Gears2",
                      "0.5.1: threads for a big CPU-path texture level (0 = automatic, up to 8; 1 = one thread, as before)");
 REXCVAR_DEFINE_DOUBLE(gow2_renderer_texture_load_budget_ms, 0.0, "Gears2",
@@ -946,6 +952,16 @@ uint32_t TextureCache::Bind(const uint32_t* fetch, uint32_t slots_2d, uint32_t s
     const uint32_t dw3 = tf[3], dw4 = tf[4], dw5 = tf[5];
     sd.mag_linear = Bits(dw3, 19, 2) == 1;
     sd.min_linear = Bits(dw3, 21, 2) == 1;
+    if (!sd.mag_linear && scale_ > 1 && REXCVAR_GET(gow2_renderer_scaled_point_mag_linear)) {   // GitHub #526
+      const uint32_t fmt = Bits(tf[1], 0, 6);
+      if (fmt == 2 || fmt == 20) {   // k_8, k_DXT4_5
+        sd.mag_linear = true;
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true))
+          REXLOG_INFO("gow2_renderer: GitHub #526: point magnification of a format {} texture made linear at {}x "
+                      "(--gow2_renderer_scaled_point_mag_linear)", fmt, scale_);
+      }
+    }
     const uint32_t mip = Bits(dw3, 23, 2);
     sd.mip_linear = mip == 1;
     const uint32_t aniso = Bits(dw3, 25, 3);
