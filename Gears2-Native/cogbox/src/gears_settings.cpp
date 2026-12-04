@@ -1241,7 +1241,7 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (!cap_exe(env, "First-person camera (experimental): the game's own camera at eye level"))
             return no(not_yet(gi, "needs its next build"));
     } else if (f == "versusbots") {   // GitHub #544
-        if (g != Game::Gears3) return no("Gears 3 only for now.");
+        if (g != Game::Gears3 && g != Game::Judgment) return no("Gears 3 and Judgment only for now.");
         if (!cap_exe(env, "ue3_bots_cog")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "hordebots") {   // GitHub #89 (Gears 3), #237 (Gears 2)
         if (g != Game::Gears3 && g != Game::Gears2) return no("Gears 2 and 3 only.");
@@ -2432,15 +2432,17 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                                                           "--gowj_unlock_insane=true", "--gow1_unlock_insane=true" };
         a.push_back(k_unlock[gi]);
     }
-    if (isG3) {
-        if (scale > 1) a.push_back("--gow2_renderer_resolution_scale_threshold=1120");
-
+    if (isG3 || isGJ) {   // GitHub #544: Versus bots per team (the options are offered only where the exe has them)
         if (avail("VersusBotsCog") && s.i("VersusBotsCog") > 0)   // GitHub #544: index 1 = 0 bots on COG
             a.push_back("--ue3_bots_cog=" + std::to_string(s.i("VersusBotsCog") - 1));
         if (avail("VersusBotsDiffCog") && s.i("VersusBotsDiffCog") > 0)
             a.push_back("--ue3_bots_difficulty_cog=" + std::to_string(s.i("VersusBotsDiffCog") - 1));
         if (avail("VersusBotsDiffLocust") && s.i("VersusBotsDiffLocust") > 0)
             a.push_back("--ue3_bots_difficulty_locust=" + std::to_string(s.i("VersusBotsDiffLocust") - 1));
+    }
+    if (isG3) {
+        if (scale > 1) a.push_back("--gow2_renderer_resolution_scale_threshold=1120");
+
         if (avail("HordeBots") && on("HordeBots")) {
             a.push_back("--gow3_horde_bots=true");   // GitHub #89
             // 0.6.5 (Discord: four Horde bots all Marcus): bots added mid-match load the character they're named after

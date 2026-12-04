@@ -196,7 +196,10 @@ void Gow3InstallVersusBotsIfRequested() {
       bool versus = false;
       for (const auto& c : classes) {
         if (c == "GearGameHorde_Base" || c == "GearGameSiege_Base" || c == "GearGameWingman_Base" ||
-            c == "GearPartyGame_Base" || c == "GearPreGameLobbyGame_Base") { versus = false; break; }
+            c == "GearPartyGame_Base" || c == "GearPreGameLobbyGame_Base" || c == "GearGameFFA_Base") {
+          versus = false;  // (Judgment's free-for-all has a team per player)
+          break;
+        }
         if (c == "GearGameMP_Base") versus = true;
       }
       int32_t tg = -1;

@@ -47,6 +47,7 @@ void GowjApplyUltrawideIfRequested(rex::Runtime* runtime);  // game_patches.cpp:
 void GowjInstallFilmGrainSwitch(rex::Runtime* runtime);  // game_patches.cpp: --gowj_no_film_grain (Canary TU4, boma)
 void GowjInstallCheats();   // cheats.cpp: GitHub #264
 void GowjInstallFourPlayersIfRequested();  // four_players.cpp (GitHub #403: --ue3_four_local_players)
+void GowjInstallVersusBotsIfRequested();  // versus_bots.cpp (GitHub #544: --ue3_bots_cog / _difficulty_*)
 void GowjInstallFpsProbe();   // fps_probe.cpp: GitHub #405 / #413 (--fps_probe, --kismet_min_delay)
 void GowjInstallFirstPerson();  // first_person.cpp (--gowj_first_person: its hotkey, the object tables)
 
@@ -82,6 +83,7 @@ class GowjApp : public rex::ReXApp {
     GowjInstallFilmGrainSwitch(runtime());   // --gowj_no_film_grain
     GowjInstallCheats();                     // GitHub #264: --gowj_cheats, --ue3_hotkeys / --ue3_exec (cheats.cpp)
     GowjInstallFourPlayersIfRequested();  // GitHub #403
+    GowjInstallVersusBotsIfRequested();  // GitHub #544: Versus bots per team
     GowjInstallFpsProbe();     // GitHub #405 / #413: off unless --fps_probe / --kismet_min_delay
     GowjInstallFirstPerson();  // --gowj_first_person (the camera itself is set from the engine tick)
     Ue3InstallConfigEditsIfRequested(runtime());  // --ue3_ini_edits (job 050): before the game reads its config
