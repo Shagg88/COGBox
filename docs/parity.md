@@ -20,6 +20,7 @@ exists in that game)? If yes, port it (hook found and checked against that game'
 |---|---|---|---|
 | `option movie_voice_group` | G2 | G1 G3 J | #103 / #375: Gears 2's movies (Bink 1, 21 tracks = 5.1 + 3 per language x 5) play the Voice language. 28 Nov (job b2398t, every .bik header read): G1's story movies are Bink 1 with 11 tracks (5.1 + 5 single tracks - another layout); G3 / Judgment use Bink 2 (KB2a, *_LOC.bik), which this code does not read. Porting needs each game's track-to-language map, checked BY EAR (G2's own order was never confirmed - #375); not guessed |
 | `option movie_voice_order` | G2 | G1 G3 J | (with movie_voice_group) |
+| `option no_explosion_shake` | G2 | G1 G3 J | #546 (asked for Gears 2): GearExplosionActor.Explode's two camera-shake tests made jumps. Gears 3's GearExplosionActor.Explode has no such test (its explosion shake is started elsewhere, through ShakeParams - checked 4 Dec in the player's decompiled G3 script), so G3 / J need their own hook; Gears 1's explosions are WarExplosion. After 0.7.2 |
 
 ## On hold (Shagg)
 
@@ -202,6 +203,16 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `option playlist_names` | G3 | Names Gears 3's Forces of Nature Guardian playlist, which no shipped text names (PR #383); no such playlist in the others |
 | `option horde_bots` | G2 G3 | Bots in Horde (#89, #237). G1 has no Horde; Judgment's wave mode is Survival, not looked at for bots |
 | `option first_person_head_control` | G2 | A Gears 2 TEST switch ("for tests", c7eac701): which skeletal control hides the head in first person (empty = the game's NeckScale headshot pop, what players get). Not in the launcher. G3 / J hide the head their own way |
+| `hook AudioMixerWaitTimeout` | G2 | #554 backstop: a timeout on Gears 2's mixer wait (0x8296E944, no timeout on the console). The cause (patch 138) is fixed for all four by SDK patch 152; G3 / J have the same render-callback shape (J 0x82C35F08, G3 0x82B59430) but no report of lost sound - add there if one comes |
+| `hook AudioMixerWaitResult` | G2 | (with AudioMixerWaitTimeout) |
+| `option audio_mixer_wait_ms` | G2 | (with AudioMixerWaitTimeout) |
+| `option courtyard_loading_fix` | J | #556 (PR #557): Judgment's loading screen after Monroe Commons waits on a remote event of its own map change; no such stall in the others |
+| `option horde_open_session` | G3 | #558: Gears 3's GearPartyGame_Base shrinks a hosted public Horde session to the party. G1 has no Horde, Gears 2's Horde has no public matchmaking, Judgment has Survival (not looked at) |
+| `option ue3_bots_cog` | G2 G3 J | #544 Versus bots per team (the shared layer 2 module, AddBot). Gears 1 has no AddBot: its own `versus_bots` (#308) |
+| `option ue3_bots_difficulty_cog` | G2 G3 J | (with ue3_bots_cog) |
+| `option ue3_bots_difficulty_locust` | G2 G3 J | (with ue3_bots_cog) |
+| `option versus_bots` | G1 | #308: Gears 1's own Versus bots (WarAI_Drone spawned from GameInfo.StartBots); the other three have AddBot (`ue3_bots_*`) |
+| `option versus_bots_solo` | G1 | (with versus_bots) |
 
 ## Test checklist
 
@@ -271,3 +282,5 @@ fails when a `game_default()` switch is not listed here, so a new one gets revie
 | `ue3_ini_bundle_dir` | WarGame\Config\Xenon\Cooked |  |  |  |
 | `gow2_renderer_force_aniso` | 16 (only with `gow1_aniso16`) |  |  |  |
 | `gow2_renderer_force_trilinear` | true (only with `gow1_trilinear`) |  |  |  |
+| `gow2_renderer_skip_repeat_resolves` | true |  |  |  |
+| `gow2_renderer_scaled_point_mag_linear` |  |  | true |  |
