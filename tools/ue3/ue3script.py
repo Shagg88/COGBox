@@ -561,6 +561,8 @@ def h_delegatefunction(d):
 
 def h_delegateproperty(d):
     n = d.name()
+    if d.wide:  # COGBox: Gears 3 / Judgment also store the delegate property itself (validate trail, b2465d)
+        d.obj()
     return f"delegate {n}"
 
 
