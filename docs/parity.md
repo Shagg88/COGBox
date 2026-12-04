@@ -289,4 +289,4 @@ fails when a `game_default()` switch is not listed here, so a new one gets revie
 | `gow2_renderer_force_aniso` | 16 (only with `gow1_aniso16`) |  |  |  |
 | `gow2_renderer_force_trilinear` | true (only with `gow1_trilinear`) |  |  |  |
 | `gow2_renderer_skip_repeat_resolves` | true |  |  |  |
-| `gow2_renderer_scaled_point_mag_linear` |  |  | true |  |
+| `gow2_renderer_scaled_point_mag_linear` |  |  | true | true |

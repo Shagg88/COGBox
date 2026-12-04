@@ -134,6 +134,9 @@ class GowjApp : public rex::ReXApp {
     // not here. The decal offset raised to 0.01 as Gears 1 does (job 713), and - new for Judgment - those draws nudged
     // 2 float24 steps toward passing (job 712's switch, off in every other game).
     game_default("gow2_renderer_decal_min_bias", "0.01");
+    // GitHub #526 (as Gears 3): text magnified with point sampling looks like 2x2 blocks above 1x - job b2480: Judgment's
+    // title-screen "PRESS START" at 2x is exactly its 1x text enlarged; linear magnification of 8-bit / DXT4_5 textures
+    game_default("gow2_renderer_scaled_point_mag_linear", "true");
     game_default("gow2_renderer_overlay_depth_nudge", "2");
     game_default("gow2_renderer_resolution_scale_threshold", "1120");
     //  - per-object motion vectors for DLSS / FSR (#147 / #150): on (Shagg 11-06, tested clean); Gears 1 keeps it off

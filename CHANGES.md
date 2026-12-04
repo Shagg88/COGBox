@@ -122,10 +122,10 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   download in your content, but each COGBox game keeps its content in its own folder and the runtime only listed the
   running game's. COGBox now shows Gears 3 the other games' content (SDK patch 154). You need the gold weapon download
   installed in COGBox's Gears 2.
-- **Gears 3: smooth text above 1x render scale** (#526, not yet tested in game): menu and subtitle letters were stair-stepped at 2x (and DLSS /
-  FSR on top): the game draws its text from a glyph texture with point sampling, which at 2x shows each texel as a
-  2x2 block. Above 1x, Gears 3 now magnifies those textures smoothly (`--gow2_renderer_scaled_point_mag_linear`); 1x
-  is unchanged.
+- **Gears 3 and Judgment: smooth text above 1x render scale** (#526, not yet tested in game): menu and subtitle letters
+  were stair-stepped at 2x (and DLSS / FSR on top): the game draws its text from a glyph texture with point sampling,
+  which at 2x shows each texel as a 2x2 block. Above 1x, Gears 3 and Judgment (the same at 2x, job b2480) now magnify
+  those textures smoothly (`--gow2_renderer_scaled_point_mag_linear`); 1x is unchanged.
 - **Online lobbies hold up better** (master server): replacing a lobby happens in one step (no half-replaced lobby
   when two requests race), player counts are checked, a lobby survives a short loss of the signaling connection, and
   the search cache is kept when a change is refused. This is a server update: it reaches players when the server is
