@@ -118,6 +118,7 @@ class Decoder:
         self.base = func.code_start
         self.wide = wide_script(func.pkg)
         self.memextra = 0  # COGBox: memory offset - file offset (jump targets are memory offsets)
+        self.trail = []
         # COGBox: Gears of War 1 (UE3 374): switch and context carry only a one-byte size, no field reference
         self.old = getattr(func.pkg, "engine_version", 575) < 500
 
@@ -146,6 +147,9 @@ class Decoder:
         idx = self.i32()
         if self.wide:
             self.memextra += 4
+        if not (idx == 0 or 0 < idx <= len(self.p.exports) or 0 < -idx <= len(self.p.imports)):
+            raise IndexError(f"object reference {idx} outside the package (exports {len(self.p.exports)}, imports "
+                             f"{len(self.p.imports)}) after tokens {' '.join(f'{o:X}:{t:02X}' for o, t in self.trail[-12:])}")
         return self.p.obj_name(idx) if idx else "None", idx
 
     def name(self):
@@ -169,6 +173,7 @@ class Decoder:
     def expr(self):
         start = self.pos - self.base
         t = self.u8()
+        self.trail.append((start, t))  # COGBox: the tokens read so far (UE3_VALIDATE_TRACE)
         if t >= 0x70:
             return self.native(t)
         if 0x60 <= t <= 0x6F:
