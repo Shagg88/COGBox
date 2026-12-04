@@ -2388,6 +2388,13 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         a.push_back("--cogbox_ue3_gnames=8344D918");
         a.push_back("--cogbox_ue3_gengine=8343987C");
     }
+    // 0.7.3 (SDK patch 155, GitHub #308 / #403): Gears 1's GNames / GObjObjects variables, for the runtime's UE3 script
+    // helpers (Versus bots, players 3/4, explosion shake). Gated on the runtime having patch 155's switch, so an older
+    // runtime's command line stays exactly as before.
+    if (isG1 && cap_rt(env, "cogbox_ue3_gobjects")) {
+        a.push_back("--cogbox_ue3_gnames=82FED4F0");
+        a.push_back("--cogbox_ue3_gobjects=82FDD1C4");
+    }
     // 0.4.5 (jobs 1198 / 1201): the window's own thread paints and presents the picture, not the game's renderer thread
     // (the presenter waited 0.5-1.4 ms per frame there): Gears 2 1440p 191 -> 195 fps, 1% low 150 -> 160.
     a.push_back("--host_present_from_non_ui_thread=false");

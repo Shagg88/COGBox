@@ -1,0 +1,134 @@
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
+Subject: [PATCH] patch155 (GitHub #308 / #403): UE3 script helpers find Gears 1's names and objects (UTF-16 names, --cogbox_ue3_gobjects)
+
+diff --git a/src/kernel/xam/xam_msg.cpp b/src/kernel/xam/xam_msg.cpp
+--- a/src/kernel/xam/xam_msg.cpp
++++ b/src/kernel/xam/xam_msg.cpp
+@@ -62,6 +62,9 @@
+ REXCVAR_DEFINE_STRING(cogbox_ue3_gnames, "", "Network",
+                       "COGBox online play: a UE3 game's GNames variable (hex), to find script objects by name: the "
+                       "Gears 3 private match fixes (joinable pregame lobby) and the traces (Gears 3 TU6: 8344D918).");
++REXCVAR_DEFINE_STRING(cogbox_ue3_gobjects, "", "Network",
++                      "COGBox: a UE3 game's GObjObjects variable (hex) when it is not just after GNames (Gears 1: "
++                      "82FDD1C4, GNames 82FED4F0); empty = searched after GNames, then in the whole image");
+ REXCVAR_DEFINE_STRING(cogbox_ue3_gengine, "", "Network",
+                       "COGBox online play: a UE3 game's GEngine variable (hex), to reach the current game: the Gears 3 "
+                       "private match fixes (joinable pregame lobby) and the traces (Gears 3 TU6: 8343987C).");
+@@ -120,19 +123,40 @@
+   *out = rex::memory::load_and_swap<uint32_t>(h);
+   return true;
+ }
+-std::string Ue3Name(uint32_t gnames_var, uint32_t index) {
+-  uint32_t data = 0, count = 0, entry = 0;
+-  if (!GuestRead32(gnames_var, &data) || !GuestRead32(gnames_var + 4, &count) || index >= count) return {};
+-  if (!GuestRead32(data + 4 * index, &entry) || !entry) return {};
++// COGBox patch 155: FNameEntry text. Gears 2 / 3 / Judgment: ASCII at +8. Gears 1 (UE3 2006): UTF-16BE at +16
++// (+4 holds 64-bit flags; checked in the Gears 1 image: FName's string getter passes entry + 16 to the TCHAR FString
++// constructor). 0 = not known yet (both tried), 1 = ASCII +8, 2 = UTF-16BE +16; set once GNames is found.
++std::atomic<int> g_ue3_name_mode{0};
++std::string Ue3NameText(uint32_t entry, int mode) {
++  std::string n;
++  if (mode == 2) {
++    const uint8_t* h = REX_KERNEL_MEMORY()->TranslateVirtual(entry + 16);
++    if (!GuestReadable(h, 128)) return {};
++    for (int i = 0; i < 64; ++i) {
++      const uint16_t c = uint16_t(h[2 * i] << 8 | h[2 * i + 1]);
++      if (!c) break;
++      if (c < 32 || c > 126) return {};
++      n += char(c);
++    }
++    return n;
++  }
+   const uint8_t* h = REX_KERNEL_MEMORY()->TranslateVirtual(entry + 8);
+   if (!GuestReadable(h, 64)) return {};
+-  std::string n;
+   for (int i = 0; i < 64 && h[i]; ++i) {
+     if (h[i] < 32 || h[i] > 126) return {};
+     n += char(h[i]);
+   }
+   return n;
+ }
++std::string Ue3Name(uint32_t gnames_var, uint32_t index) {
++  uint32_t data = 0, count = 0, entry = 0;
++  if (!GuestRead32(gnames_var, &data) || !GuestRead32(gnames_var + 4, &count) || index >= count) return {};
++  if (!GuestRead32(data + 4 * index, &entry) || !entry) return {};
++  const int mode = g_ue3_name_mode.load(std::memory_order_relaxed);
++  if (mode) return Ue3NameText(entry, mode);
++  std::string n = Ue3NameText(entry, 1);   // still searching: either layout
++  return n.empty() ? Ue3NameText(entry, 2) : n;
++}
+ // The UTF-16BE FString {data, count, max} at `a`, as ASCII (others as '?').
+ std::string Ue3String(uint32_t a) {
+   uint32_t data = 0, count = 0;
+@@ -312,11 +336,25 @@
+         return gnames != 0;
+       });
+     }
++    if (gnames && !g_ue3_name_mode.load()) {   // COGBox patch 155: which FNameEntry layout this game has
++      uint32_t d = 0, e = 0;
++      if (GuestRead32(gnames, &d) && GuestRead32(d, &e) && e)
++        g_ue3_name_mode = Ue3NameText(e, 1) == "None" ? 1 : Ue3NameText(e, 2) == "None" ? 2 : 0;
++      REXKRNL_INFO("cogbox_online: UE3 name entries: {}", g_ue3_name_mode.load() == 2 ? "UTF-16 at +16 (UE3 2006)" :
++                   g_ue3_name_mode.load() == 1 ? "ASCII at +8" : "unknown");
++    }
+     uint32_t objects = 0, ocount = 0;
+-    for (uint32_t a = gnames + 12; gnames && !g_ue3_objects && a < gnames + 0x400; a += 4) {  // also with the launcher's addresses
++    std::vector<uint32_t> object_vars;   // COGBox patch 155: the cvar's variable first, then the usual window
++    try {
++      if (!REXCVAR_GET(cogbox_ue3_gobjects).empty())
++        object_vars.push_back(uint32_t(std::stoul(REXCVAR_GET(cogbox_ue3_gobjects), nullptr, 16)));
++    } catch (...) {
++    }
++    for (uint32_t a = gnames + 12; gnames && a < gnames + 0x400; a += 4) object_vars.push_back(a);
++    auto try_objects = [&](uint32_t a) -> bool {
+       uint32_t data = 0, count = 0, max = 0, first = 0;
+-      if (!GuestRead32(a, &data) || !GuestRead32(a + 4, &count) || !GuestRead32(a + 8, &max)) continue;
+-      if (count < 1000 || count > 4000000 || max < count || !GuestRead32(data, &first) || !first) continue;
++      if (!GuestRead32(a, &data) || !GuestRead32(a + 4, &count) || !GuestRead32(a + 8, &max)) return false;
++      if (count < 1000 || count > 4000000 || max < count || !GuestRead32(data, &first) || !first) return false;
+       int named = 0;  // GObjObjects: most of its first entries are named objects that know their own slot in it (+32)
+       for (uint32_t k = 0; k < 64; ++k) {
+         uint32_t o = 0, cls = 0, slot = 0;
+@@ -329,15 +367,21 @@
+           ++named;
+         }
+       }
+-      if (named < 48) continue;
+-      REXKRNL_INFO("cogbox_online: UE3 GObjObjects at {:08X} (GNames + {:X}), {} objects", a, a - gnames, count);
++      if (named < 48) return false;
++      REXKRNL_INFO("cogbox_online: UE3 GObjObjects at {:08X} (GNames {:+X}), {} objects", a, int64_t(a) - int64_t(gnames), count);
+       g_ue3_objects = data;
+       g_ue3_objects_var = a;   // COGBox trace: the list grows and moves; read it fresh
+       g_ue3_ocount = count;
+       objects = data;
+       ocount = count;
+-      break;
++      return true;
++    };
++    for (uint32_t a : object_vars) {
++      if (!gnames || g_ue3_objects) break;
++      if (try_objects(a)) break;
+     }
++    if (gnames && !g_ue3_objects)   // Gears 1: GObjObjects lies before GNames (0x1032C bytes) - the whole image, once per search
++      Ue3ScanWords(0x82000000u, 0x84000000u, [&](uint32_t a, uint32_t) { return try_objects(a); });
+     // the field shift: the GameEngine class's SuperField is the Engine class
+     for (uint32_t i = 0; objects && !gengine && i < ocount; ++i) {
+       uint32_t o = 0, cls = 0;
+@@ -515,7 +559,7 @@
+ 
+ // A function's script bytes (UStruct::Script at +76 / +80), or nullptr.
+ uint8_t* Ue3Script(uint32_t fn, uint32_t* data, uint32_t* count) {
+-  for (uint32_t off : {kUe3Script(), 76u, 84u}) {
++  for (uint32_t off : {kUe3Script(), 76u, 84u, 80u, 88u}) {
+     if (!fn || !GuestRead32(fn + off, data) || !GuestRead32(fn + off + 4, count) || !*data || !*count ||
+         *count > 65535) {
+       continue;
+@@ -766,7 +810,7 @@
+     uint32_t o = 0, cls = 0;
+     if (!GuestRead32(objects + 4 * i, &o) || !o || !GuestRead32(o + 52, &cls)) continue;
+     if (Ue3ObjectName(gnames, cls) != "Function") continue;
+-    for (uint32_t off : {kUe3Script(), 76u, 84u}) {  // the Script array, where Ue3Script finds it
++    for (uint32_t off : {kUe3Script(), 76u, 84u, 80u, 88u}) {  // the Script array, where Ue3Script finds it
+       uint32_t data = 0, num = 0;
+       if (!GuestRead32(o + off, &data) || !GuestRead32(o + off + 4, &num) || !data || !num) continue;
+       if (REX_KERNEL_MEMORY()->TranslateVirtual<const uint8_t*>(data) != old_code) continue;

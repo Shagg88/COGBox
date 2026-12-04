@@ -2,6 +2,11 @@
 
 ## 0.7.3 (in progress)
 
+- **Gears 1: Versus bots, players 3 / 4 and "Camera shake (explosions)" can work at last** (#308 / #403; needs the next
+  runtime, SDK patch 155; not yet tested in game): the runtime's UE3 script helpers never found Gears 1's tables - its
+  2006 engine stores names as 16-bit text in another place and keeps its object list before the name list - so these
+  three Gears 1 features silently changed nothing in 0.7.2 (the test log said "UE3 globals GNames 00000000"). The
+  launcher now tells a new runtime where Gears 1's two tables are.
 - **Launcher: one ABOUT tab, and COGBox's settings on a LAUNCHER tab**: ABOUT has your copy (status line, then the
   folders and versions in full) and its DLC on the left; COGBox's version and update, Discord, GitHub and the Linux /
   Steam Deck / Mac status on the right, above one TOOLS grid of equal buttons (Saves, Logs, Clear shaders, Report a

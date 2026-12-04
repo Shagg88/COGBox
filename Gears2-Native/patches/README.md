@@ -490,3 +490,16 @@ Gears 3 and Judgment use the same runtime.
   (TITLEID=user data root;..., passed by the launcher like patch 127's achievements): a request for another title lists
   that game's content from its folder (the player's own and the machine-wide content), title 0 adds every listed game.
   One log line per request says how many items came from where.
+
+
+- `sdk-patch155-ue3-g1-names.diff` (0.7.3, GitHub #308 / #403; NEEDS A NEW RUNTIME - not in runtime 090; after 154):
+  the UE3 helpers in xam_msg.cpp (FindUe3Function, FindUe3FunctionMatching, ReplaceUe3FunctionScript, the online
+  traces) never worked in Gears 1, so its Versus bots (#308), players 3/4 (#403) and explosion-shake option patched
+  nothing (the 0.7.2 test log: "UE3 globals GNames 00000000" every few seconds). Gears 1's 2006 engine keeps a name's
+  text as UTF-16 at +16 of its entry (Gears 2 / 3 / Judgment: ASCII at +8), and its GObjObjects variable lies before
+  GNames, where the search never looked. Names are now read in either layout (fixed and logged once GNames is found:
+  "UE3 name entries: ..."); new `--cogbox_ue3_gobjects` (hex variable; Gears 1: 82FDD1C4, with
+  `--cogbox_ue3_gnames=82FED4F0`), else GObjObjects is searched after GNames and then in the whole image; Script
+  offsets 80 / 88 join the candidates (Gears 1's is 84, already one). Nothing changes for the other games (their names
+  match the ASCII layout first). The launcher passes the two Gears 1 addresses only to a runtime that has the new
+  switch. Apply in the SDK root (`git apply`) after 154; `linux/setup-sdk.sh` applies it too.
