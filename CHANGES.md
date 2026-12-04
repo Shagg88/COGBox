@@ -115,6 +115,9 @@ Contributions merged (thanks to everyone who sent them):
   and you host one, the game shrank the session to the players already in it, so with one player nobody could find or
   join it. With `--gow3_horde_open_session` the free slots stay open.
 
+- **Depth of field without the blur, all four games** (#525): Settings > Graphics > Depth of field has a new choice,
+  "On - no blur": the game keeps its depth-of-field pass (and what the pass does to the picture) but the blur itself is
+  zero, so far and near objects stay sharp. "On" and "Off" are as before.
 - **Gears 2: explosions without the camera shake** (#546): Settings > Graphics > "Camera shake (explosions)" Off
   removes the jolt when a grenade, rocket, Boomer shot, mortar or barrel explodes near you.
 
