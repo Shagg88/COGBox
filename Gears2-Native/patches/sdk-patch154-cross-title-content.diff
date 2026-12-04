@@ -3,7 +3,7 @@ Subject: [PATCH] patch154 (GitHub #548): XContentCreateCrossTitleEnumerator list
 
 diff --git a/src/kernel/xam/xam_content_aggregate.cpp b/src/kernel/xam/xam_content_aggregate.cpp
 --- a/src/kernel/xam/xam_content_aggregate.cpp
-+++ b/src/kernel/xam/xam_content_aggregate.cpp	2026-12-04 07:18:21.360744397 -0800
++++ b/src/kernel/xam/xam_content_aggregate.cpp
 @@ -9,6 +9,14 @@
   * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
   */
