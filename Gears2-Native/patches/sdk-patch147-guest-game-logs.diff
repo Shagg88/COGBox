@@ -1,8 +1,13 @@
 diff --git a/src/system/runtime.cpp b/src/system/runtime.cpp
-index c10694c8..4d591dd1 100644
+index c10694c8..44de39d4 100644
 --- a/src/system/runtime.cpp
 +++ b/src/system/runtime.cpp
-@@ -15,6 +15,7 @@
+@@ -11,10 +11,12 @@
+ 
+ #include <rex/chrono/clock.h>
+ #include <rex/cvar.h>
++#include <rex/filesystem.h>  // patch 147: to_path
+ #include <rex/filesystem/devices/host_path_device.h>
  #include <rex/filesystem/devices/null_device.h>
  #include <rex/filesystem/vfs.h>
  #include <rex/logging.h>
@@ -10,7 +15,7 @@ index c10694c8..4d591dd1 100644
  #include <rex/perf/counter.h>
  #include <rex/ppc/context.h>          // PPCFuncMapping
  #include <rex/platform/exceptions.h>  // SEH exception support
-@@ -33,6 +34,13 @@ REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
+@@ -33,6 +35,13 @@ REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
  REXCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
  REXCVAR_DEFINE_STRING(cache_root, "", "Runtime", "Override shader cache path");
  REXCVAR_DEFINE_STRING(metadata_root, "", "Runtime", "Override metadata path");
@@ -24,27 +29,30 @@ index c10694c8..4d591dd1 100644
  
  namespace rex {
  
-@@ -305,6 +313,27 @@ bool Runtime::SetupVfs() {
+@@ -305,6 +314,30 @@ bool Runtime::SetupVfs() {
  
    // Mount game_data_root as \Device\Harddisk0\Partition1
    auto mount_path = "\\Device\\Harddisk0\\Partition1";
 +  // COGBox patch 147: registered BEFORE Partition1 (the VFS takes the first device whose mount path matches, by whole
 +  // path components - patch 132), so only <guest_logs_subdir> and below go to the writable host folder.
 +  {
-+    const std::string sub = REXCVAR_GET(guest_logs_subdir);
++    std::string sub = REXCVAR_GET(guest_logs_subdir);
++    for (char& c : sub) if (c == '/') c = '\\';  // (review) a guest path, whatever the separator
++    while (!sub.empty() && sub.front() == '\\') sub.erase(0, 1);
 +    const std::string log_file = REXCVAR_GET(log_file);
-+    if (!sub.empty() && !log_file.empty() && sub.find("..") == std::string::npos) {
++    if (!sub.empty() && !log_file.empty()) {
 +      std::error_code ec;
-+      const auto host_dir = std::filesystem::absolute(std::filesystem::path(log_file), ec).parent_path() / "game-logs";
++      // (review) the cvar is UTF-8: rex::to_path, as the logger does (patch 62), not the ANSI code page
++      const auto host_dir = std::filesystem::absolute(rex::to_path(log_file), ec).parent_path() / "game-logs";
 +      if (!ec) std::filesystem::create_directories(host_dir, ec);
 +      std::string guest = std::string(mount_path) + "\\" + sub;
 +      while (!guest.empty() && guest.back() == '\\') guest.pop_back();
 +      auto logs = std::make_unique<rex::filesystem::HostPathDevice>(guest, host_dir, false);
 +      if (!ec && logs->Initialize() && file_system_->RegisterDevice(std::move(logs))) {
 +        REXSYS_INFO("Runtime::SetupVfs: game:\\{} is written to {} (patch 147: the game's own log)", sub,
-+                    host_dir.string());
++                    rex::path_to_utf8(host_dir));
 +      } else {
-+        REXSYS_WARN("Runtime::SetupVfs: could not mount {} for the game's own log ({})", host_dir.string(),
++        REXSYS_WARN("Runtime::SetupVfs: could not mount {} for the game's own log ({})", rex::path_to_utf8(host_dir),
 +                    ec ? ec.message() : std::string("device"));
 +      }
 +    }
