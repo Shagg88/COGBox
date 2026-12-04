@@ -1,0 +1,122 @@
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
+Subject: [PATCH] patch154 (GitHub #548): XContentCreateCrossTitleEnumerator lists another COGBox game's content (--xam_other_title_content)
+
+diff --git a/src/kernel/xam/xam_content_aggregate.cpp b/src/kernel/xam/xam_content_aggregate.cpp
+--- a/src/kernel/xam/xam_content_aggregate.cpp
++++ b/src/kernel/xam/xam_content_aggregate.cpp	2026-12-04 07:18:21.360744397 -0800
+@@ -9,6 +9,14 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <algorithm>
++#include <cctype>
++#include <filesystem>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include <rex/cvar.h>
+ #include <rex/filesystem/file.h>
+ #include <rex/kernel/xam/private.h>
+ #include <rex/logging.h>
+@@ -20,6 +28,7 @@
+ #include <rex/system/kernel_state.h>
+ #include <rex/system/user_module.h>
+ #include <rex/system/xam/content_device.h>
++#include <rex/system/xam/content_manager.h>
+ #include <rex/system/xenumerator.h>
+ #include <rex/system/xtypes.h>
+ 
+@@ -29,6 +38,36 @@
+ using namespace rex::system;
+ using namespace rex::system::xam;
+ 
++// COGBox SDK patch 154 (GitHub #548): XContentCreateCrossTitleEnumerator (this export's alias) lists another title's
++// content. Each COGBox game keeps its content in its own user folder, so the launcher passes the other games' folders
++// as "TITLEID=<user data root>;..." (like patch 127's achievements). Gears 3 unlocks the Gold Lancer / Hammerburst when
++// Gears 2's gold weapon DLC is in that list (GearMenuPC.CheckForGears2GoldDLC -> ReadCrossTitleContentList).
++REXCVAR_DEFINE_STRING(xam_other_title_content, "", "Kernel",
++                      "COGBox patch 154 (#548): other titles' content folders, TITLEID=user data root;... - "
++                      "XContentCreateCrossTitleEnumerator lists that title's content from there");
++
++namespace {
++// Every TITLEID=path pair of xam_other_title_content (title 0 = all of them).
++std::vector<std::pair<uint32_t, std::filesystem::path>> OtherTitleContentRoots(uint32_t want) {
++  std::vector<std::pair<uint32_t, std::filesystem::path>> out;
++  const std::string spec = REXCVAR_GET(xam_other_title_content);
++  size_t at = 0;
++  while (at < spec.size()) {
++    size_t end = spec.find(';', at);
++    if (end == std::string::npos) end = spec.size();
++    const std::string part = spec.substr(at, end - at);
++    at = end + 1;
++    const size_t eq = part.find('=');
++    if (eq != 8 || part.size() <= 9) continue;
++    uint32_t tid = 0;
++    try { tid = uint32_t(std::stoul(part.substr(0, 8), nullptr, 16)); } catch (...) { continue; }
++    if (want && tid != want) continue;
++    out.emplace_back(tid, std::filesystem::u8path(part.substr(9)));
++  }
++  return out;
++}
++}  // namespace
++
+ void AddODDContentTest(object_ref<XStaticEnumerator<XCONTENT_AGGREGATE_DATA>> e,
+                        XContentType content_type) {
+   auto root_entry = REX_KERNEL_FS()->ResolvePath("game:\\Content\\0000000000000000");
+@@ -79,7 +118,7 @@
+   }
+ }
+ 
+-u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 content_type, u32 unk3,
++u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 content_type, u32 title_id_in,
+                                               mapped_u32 handle_out) {
+   assert_not_null(handle_out);
+ 
+@@ -112,6 +151,13 @@
+       std::copy(alt_ids.cbegin(), alt_ids.cend(), std::back_inserter(title_ids));
+     }
+ 
++    // patch 154: a request for another title lists only that title (from its own game's folder, below)
++    // (review 154: kCurrentlyRunningTitleId means this game's own content, as before)
++    const uint32_t own_title = REX_KERNEL_STATE()->title_id();
++    const uint32_t want = uint32_t(title_id_in) == kCurrentlyRunningTitleId ? own_title : uint32_t(title_id_in);
++    const bool other_only = want != 0 && want != own_title &&
++                            std::find(title_ids.begin() + 1, title_ids.end(), want) == title_ids.end();
++    if (other_only) title_ids.clear();
+     for (auto& title_id : title_ids) {
+       // Get user-specific content
+       auto content_datas = REX_KERNEL_STATE()->content_manager()->ListContent(
+@@ -139,6 +185,32 @@
+     }
+   }
+ 
++  // patch 154 (#548): another COGBox game's content, from that game's own user folder
++  // Title 0 (all titles - Gears 3's ReadCrossTitleContentList passes 0) adds every listed game. Such items carry their
++  // game's title ID; this game cannot open them (they are only listed), as #548 needs.
++  const uint32_t want_other = uint32_t(title_id_in) == kCurrentlyRunningTitleId ? REX_KERNEL_STATE()->title_id()
++                                                                                : uint32_t(title_id_in);
++  if ((!device_info || device_info->device_type == DeviceType::HDD) && want_other != REX_KERNEL_STATE()->title_id()) {
++    for (const auto& [tid, root] : OtherTitleContentRoots(want_other)) {
++      std::error_code ec;
++      if (!std::filesystem::is_directory(root, ec)) continue;
++      ContentManager other(REX_KERNEL_STATE(), root);
++      size_t n = 0;
++      std::vector<uint64_t> whos{uint64_t(xuid)};
++      if (uint64_t(xuid) != 0) whos.push_back(0);   // the user's content, then the machine-wide (downloaded) content
++      for (uint64_t who : whos) {
++        for (const auto& content_data : other.ListContent(static_cast<uint32_t>(DummyDeviceId::HDD), who,
++                                                          content_type_enum, tid)) {
++          auto item = e->AppendItem();
++          if (item) { *item = content_data; ++n; }
++        }
++      }
++      if (n)
++        REXKRNL_INFO("XContentCreateCrossTitleEnumerator: title {:08X} type {:08X}: {} item(s) from that game's folder "
++                     "(patch 154, #548)", tid, uint32_t(content_type), n);
++    }
++  }
++
+   if (!device_info || device_info->device_type == DeviceType::ODD) {
+     AddODDContentTest(e, content_type_enum);
+   }

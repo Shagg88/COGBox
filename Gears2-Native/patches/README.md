@@ -481,3 +481,12 @@ Gears 3 and Judgment use the same runtime.
   sites ignore it; NtSetEvent only checks the status), so what differs is timing: 132's zero-timeout host wait in every
   Set / Reset, which 138 skips. The cause in the game's audio code is not proven; the Gears 2 mixer-wait timeout
   (game_patches.cpp, --gow2_audio_mixer_wait_ms) stays as the backstop.
+
+- `sdk-patch154-cross-title-content.diff` (0.7.2, not built yet; after 152): XContentCreateCrossTitleEnumerator
+  (XamContentAggregateCreateEnumerator) honours its title ID. GitHub #548: Gears 3 unlocks the Gold Lancer / Gold
+  Hammerburst when Gears 2's gold weapon DLC is in the player's content (GearMenuPC.CheckForGears2GoldDLC ->
+  OnlineContentInterface.ReadCrossTitleContentList). The enumerator ignored that argument and listed only the running
+  game's content; and each COGBox game keeps its content in its own user folder. New `--xam_other_title_content`
+  (TITLEID=user data root;..., passed by the launcher like patch 127's achievements): a request for another title lists
+  that game's content from its folder (the player's own and the machine-wide content), title 0 adds every listed game.
+  One log line per request says how many items came from where.

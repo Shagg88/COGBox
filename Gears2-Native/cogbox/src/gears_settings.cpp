@@ -3041,6 +3041,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     }
     if (!env.other_achievements.empty() && cap_rt(env, "xam_other_title_achievements"))   // GitHub #439 (patch 127)
         a.push_back("--xam_other_title_achievements=" + env.other_achievements);
+    if (!env.other_content.empty() && cap_rt(env, "xam_other_title_content"))   // GitHub #548 (patch 154): Gears 3 sees Gears 2's gold weapon DLC
+        a.push_back("--xam_other_title_content=" + env.other_content);
     if (!s.b("Vibration")) a.push_back("--vibration=false");
     if (on("AdaptiveTriggers")) a.push_back("--pad_adaptive_triggers=true");   // GitHub #245 (greyed: never sent)
     if (on("TriggerRumble")) a.push_back("--pad_trigger_rumble=true");         // 0.6.3, GitHub #245 (greyed: never sent)

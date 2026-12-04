@@ -224,6 +224,13 @@ void env_refresh(App &a, int g)
             const std::string f = join(join(game_user_dir(o), "achievements"), std::string(k_tid[o]) + ".toml");
             if (file_exists(f)) e.other_achievements += (e.other_achievements.empty() ? "" : ";") + std::string(k_tid[o]) + "=" + f;
         }
+        // GitHub #548 (SDK patch 154): the other games' content folders - Gears 3 looks for Gears 2's gold weapon DLC
+        e.other_content.clear();
+        for (int o = 0; o < G_COUNT; o++) {
+            if (o == g) continue;
+            const std::string d = game_user_dir(o);
+            if (dir_exists(d)) e.other_content += (e.other_content.empty() ? "" : ";") + std::string(k_tid[o]) + "=" + safe(d);
+        }
     }
     e.identity_dir = profile_dir(exe_dir(), std::to_string(current_profile()));
     // social step 3: online only when the player enabled the multiplayer server in the SOCIAL tab

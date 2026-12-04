@@ -127,6 +127,10 @@ Contributions merged (thanks to everyone who sent them):
 - **Sound log for #554** (Gears 2 sound gone after 10-15 minutes on Steam Deck): the audio health log also says whether
   the audio thread is stuck inside the game's own audio code, waiting for the sound output, or running, so the next
   report says which side stopped.
+- **Gears 3 gets the Gold Lancer and Gold Hammerburst from Gears 2** (#548): Gears 3 looks for Gears 2's gold weapon
+  download in your content, but each COGBox game keeps its content in its own folder and the runtime only listed the
+  running game's. COGBox now shows Gears 3 the other games' content (SDK patch 154). You need the gold weapon download
+  installed in COGBox's Gears 2.
 - **RecompLauncher**: `recomplauncher.json` now names the logs folders (COGBox's and each game's), so a crash report
   sent from RecompLauncher carries the newest log; adds an Open Mods Folder button for each game; and says what the
   Linux build needs (glibc 2.41, Vulkan 1.3). COGBox itself is unchanged.
