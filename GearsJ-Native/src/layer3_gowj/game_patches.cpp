@@ -1503,3 +1503,95 @@ extern "C" void sub_82941098(PPCContext& ctx, uint8_t* base) {
                 static_cast<uint32_t>(ctx.lr), n + 1);
   }
 }
+
+// ---- GitHub #556 (and #38 / #54 / #318 / #405 / #413): endless loading screen after Monroe Commons ------------------
+// The end of chapter 13 (SP_01_University) shows a backup loading movie (AcademyGate_S Main_Sequence.Backup_Loading_Movie)
+// that ends only when both its inputs have fired: Cine_Complete (remote event "Gating5Done") and Streaming_Complete
+// (remote event "Courtyard2loaded", SeqEvent_RemoteEvent_11). That listener starts disabled and is turned on by
+// Toggle_11 when "Gating5Faded" arrives (about 0.9 s after Jack_S's CameraFade_4 starts). "Courtyard2loaded" is sent by
+// SP_01_University_P's streaming Kismet as soon as Courtyard_A is in. At 30 fps both land in the same frame and the
+// listener is on in time; at higher frame rates the level streams in sooner (4.1 s against 5.9 s in the #556 runs), the
+// event reaches a disabled listener, the game's own sender skips it (it checks bEnabled), the event is lost and the
+// movie never ends. Fix: when "Courtyard2loaded" is sent, AcademyGate_S's listeners for it are turned on first, so it
+// arrives exactly as in the working 30 fps runs (by the time Toggle_11 acts the listener has already fired, once - its
+// TriggerCount is 1 - so the toggle no longer matters). Only that event in that level. If AcademyGate_S is not loaded
+// when the event is sent there is no listener to turn on (logged as a warning) - not seen in the #556 runs, where it
+// streams in ~4 s earlier. The first match costs one object-table scan (a few ms on the game thread, behind the fade /
+// loading movie); every other remote event costs one name compare. --gowj_courtyard_loading_fix=false = the game's own.
+// sub_826843A8 = USeqAct_ActivateRemoteEvent::Activated (vtable slot 94 of SeqAct_ActivateRemoteEvent, 0x82125070):
+// the op's EventName is the FName at +200, each remote event's at +220; events whose bEnabled is clear are skipped.
+REXCVAR_DEFINE_BOOL(gowj_courtyard_loading_fix, true, "Judgment",
+                    "Fix the endless loading screen after Monroe Commons (chapter 13, GitHub #556): the level's "
+                    "'courtyard loaded' signal is no longer lost when the game runs above 30 fps. false = the game's own");
+namespace {
+constexpr uint32_t kGowjNamesVar = 0x8355A328u;    // as adaptive_triggers.cpp / cheats.cpp
+constexpr uint32_t kGowjObjectsVar = 0x8355A368u;
+constexpr const char* kGowjObjLayout = "32,40,44,52,64,68,60,68,84,104,8,0,1";
+constexpr uint32_t kGowjRemoteEventNameOp = 200u;   // USeqAct_ActivateRemoteEvent::EventName (read by sub_826843A8)
+constexpr uint32_t kGowjRemoteEventNameEv = 220u;   // USeqEvent_RemoteEvent::EventName (compared there)
+constexpr const char* kGowjCourtyardEvent = "Courtyard2loaded";
+constexpr const char* kGowjCourtyardLevel = "SP_01_University_AcademyGate_S";
+
+bool GowjObjReady() {
+  namespace obj = ue3::obj;
+  if (obj::Ready()) return true;
+  obj::Layout layout{};
+  return obj::ParseLayout(kGowjObjLayout, &layout) && obj::Init(kGowjNamesVar, kGowjObjectsVar, &layout);
+}
+
+std::string GowjPackageOf(uint32_t o) {
+  namespace obj = ue3::obj;
+  const uint32_t outer_off = obj::CurrentLayout().outer;
+  for (int i = 0; i < 16 && o; ++i) {
+    const uint32_t outer = obj::Read32(o + outer_off);
+    if (!outer) return obj::ObjectName(o);
+    o = outer;
+  }
+  return {};
+}
+
+struct GowjCourtyardResult {
+  int found = 0, already_on = 0, turned_on = 0, unreadable = 0;   // listeners in AcademyGate_S; bEnabled not found / not written
+};
+// Turns on AcademyGate_S's disabled "Courtyard2loaded" listeners before `op` sends the event. false = another event.
+bool GowjEnableCourtyardListeners(uint32_t op, GowjCourtyardResult& r) {
+  namespace obj = ue3::obj;
+  const uint32_t name_index = obj::Read32(op + kGowjRemoteEventNameOp), name_number = obj::Read32(op + kGowjRemoteEventNameOp + 4);
+  if (name_number != 0) return false;
+  static uint32_t s_index = 0;   // the event's FName index once seen (game thread only): later calls compare integers
+  if (s_index ? name_index != s_index : obj::Name(name_index) != kGowjCourtyardEvent) return false;
+  s_index = name_index;
+  static uint32_t s_class = 0;
+  if (!s_class) s_class = obj::FindClass("SeqEvent_RemoteEvent");
+  if (!s_class) return true;
+  for (uint32_t ev : obj::FindInstancesOf(s_class)) {
+    if (obj::Read32(ev + kGowjRemoteEventNameEv) != name_index || obj::Read32(ev + kGowjRemoteEventNameEv + 4) != name_number)
+      continue;
+    if (GowjPackageOf(ev) != kGowjCourtyardLevel) continue;
+    ++r.found;
+    const uint32_t cls = obj::ClassOf(ev), mask = obj::BoolMask(cls, "bEnabled");
+    const int off = obj::PropertyOffset(cls, "bEnabled");
+    if (!mask || off < 0) { ++r.unreadable; continue; }
+    const uint32_t word = obj::Read32(ev + uint32_t(off));
+    if (word & mask) { ++r.already_on; continue; }   // the 30 fps order: the game's own path
+    if (obj::Write32(ev + uint32_t(off), word | mask)) ++r.turned_on; else ++r.unreadable;
+  }
+  return true;
+}
+}  // namespace
+extern "C" void __imp__sub_826843A8(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_826843A8(PPCContext& __restrict ctx, uint8_t* base) {  // USeqAct_ActivateRemoteEvent::Activated
+  static const bool fix = REXCVAR_GET(gowj_courtyard_loading_fix);
+  GowjCourtyardResult r;
+  if (fix && GowjObjReady() && GowjEnableCourtyardListeners(ctx.r3.u32, r)) {
+    if (r.found == 0 || r.unreadable > 0)
+      REXLOG_WARN("gowj_courtyard_loading_fix: \"{}\" sent - {} listener(s) found in {}, {} could not be turned on: "
+                  "the loading screen after it may not end (GitHub #556)", kGowjCourtyardEvent, r.found,
+                  kGowjCourtyardLevel, r.unreadable);
+    else
+      REXLOG_INFO("gowj_courtyard_loading_fix: \"{}\" sent - {} listener(s) in {}: {} were still off and are turned on "
+                  "first (GitHub #556), {} already on", kGowjCourtyardEvent, r.found, kGowjCourtyardLevel, r.turned_on,
+                  r.already_on);
+  }
+  __imp__sub_826843A8(ctx, base);
+}
