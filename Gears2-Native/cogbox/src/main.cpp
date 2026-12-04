@@ -252,6 +252,11 @@ static void answered(App &a)
         if (m.checked) { a.ini.seti("Launcher", "AskQuit", 0); a.ini.save(); }   // GitHub #443
         a.quit = true;
     }
+    else if (m.tag == "nativelinux") {   // 0.7.3: shown once
+        a.ini.set("Notices", "NativeLinuxSeen", COGBOX_VERSION);
+        a.ini.save();
+        if (m.answer == 0) shell_open(std::string("https://github.com/Shagg88/COGBox/releases/latest"));
+    }
     else if (m.tag == "whatsnew") {   // to-do 13: this version's release notes (legal2-050: on GitLab)
         a.ini.set("Notices", "WhatsNewSeen", COGBOX_VERSION);
         a.ini.save();
@@ -436,6 +441,17 @@ void startup_notices(App &a)
         }
         ask(a, "tunotice", -1, "Title updates required", tu, { "Continue" });
         a.modal.check = "Don't show this again";
+        return;
+    }
+    // 0.7.3 (Shagg 11:46): players running this Windows build through Proton / Wine on Linux are told once that a
+    // native Linux build exists (it updates itself from then on). Nothing is switched: the two keep their games and
+    // saves in different places. Not on a Mac (CrossOver): there is no native build for it.
+    if (wine_host_is_linux() && a.ini.get("Notices", "NativeLinuxSeen").empty()) {
+        ask(a, "nativelinux", -1, "Native Linux build available",
+            "You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, "
+            "experimental): no Proton needed, and it updates itself. Download it from the release page, make it "
+            "executable and start it. Your games and saves here are not moved; add your games to it once.",
+            { "Open the download page", "Continue" });
         return;
     }
     if (!a.ini.geti("Notices", "ExperimentalNever", 0) && a.ini.get("Notices", "ExperimentalSeen") != COGBOX_VERSION) {

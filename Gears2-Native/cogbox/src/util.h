@@ -69,6 +69,7 @@ bool dir_record_contents(const std::string &dir);
 bool dir_recorded_contents(const std::string &dir, std::vector<OwnedEntry> &out);
 bool file_identity(const std::string &path, uint64_t *volume, uint64_t *index, uint32_t *links);
 bool running_under_wine();
+bool wine_host_is_linux();   // 0.7.3: under Proton / Wine on Linux (not CrossOver on a Mac)
 
 // Review r369: a game program (gow1.exe, gow2.exe, gow3.exe, gowj.exe) is running, started by COGBox or not (Steam,
 // a shortcut, the exe itself) - what the mods folder's writers check besides the launcher's own a.run.proc. Looked up

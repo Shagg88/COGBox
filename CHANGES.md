@@ -2,6 +2,10 @@
 
 ## 0.7.3 (in progress)
 
+- **Proton / Wine on Linux: COGBox says once that a native Linux build exists**: players running the Windows build
+  through Proton or Wine on Linux get a one-time notice with a link to the release page (the native AppImage updates
+  itself from then on). Nothing is switched or moved. Not shown on Windows or under CrossOver on a Mac (Wine's host
+  system is checked). Translated into all 11 languages.
 - **Gears 1, Gears 3 and Judgment: explosions without the camera shake** (the Gears 2 option of #546, not yet tested in
   game): Settings > Graphics > "Camera shake (explosions)" Off now works in all four games. Gears 3 and Judgment's
   explosions ask GearExplosionActor.ChooseCameraShake which shake to play, and with `--gow3_no_explosion_shake` /

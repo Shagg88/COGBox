@@ -2133,3 +2133,6 @@ Gears 1 has its own: Versus bots (Gears 1). = Gears 1 には専用の設定が�
 Gears 1 only - the other games have the lobby's own bots. = Gears 1 のみ - 他のゲームにはロビー自身のボットがあります。
 Public Horde stays open (experimental) = 公開ホードを開いたままにする (実験的)
 In a public Horde match you host, the free places stay open so other players can still find and join it (the game otherwise closes the match to the players already in it). Untested with several players; turn it off if joining fails. = 自分がホストする公開ホードでは空き枠が開いたままになり、他のプレイヤーが見つけて参加できます (通常はすでにいるプレイヤーだけでマッチが閉じられます)。複数人では未テストです。参加に失敗する場合はオフにしてください。
+Native Linux build available = ネイティブ Linux 版があります
+You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = COGBox を Proton または Wine で実行しています。COGBox にはネイティブ Linux 版（AppImage、実験的）もあります。Proton は不要で、自動で更新されます。リリースページからダウンロードし、実行可能にして起動してください。ここにあるゲームとセーブは移動されません。ゲームは一度そちらに追加してください。
+Open the download page = ダウンロードページを開く

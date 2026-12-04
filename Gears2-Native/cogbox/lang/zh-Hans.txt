@@ -2133,3 +2133,6 @@ Gears 1 has its own: Versus bots (Gears 1). = Gears 1 有自己的设置：Versu
 Gears 1 only - the other games have the lobby's own bots. = 仅限 Gears 1 - 其他游戏有大厅自带的机器人。
 Public Horde stays open (experimental) = 公开部落模式保持开放 (实验性)
 In a public Horde match you host, the free places stay open so other players can still find and join it (the game otherwise closes the match to the players already in it). Untested with several players; turn it off if joining fails. = 在你主持的公开部落模式比赛中，空位保持开放，其他玩家仍可找到并加入 (否则游戏会只对已在其中的玩家关闭比赛)。未在多名玩家下测试；如果加入失败请关闭。
+Native Linux build available = 提供原生 Linux 版本
+You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = 你正在通过 Proton 或 Wine 运行 COGBox。COGBox 还有原生 Linux 版本（AppImage，实验性）：无需 Proton，并会自行更新。请从发布页面下载，设为可执行后启动。这里的游戏和存档不会被移动；请在新版本中添加一次游戏。
+Open the download page = 打开下载页面

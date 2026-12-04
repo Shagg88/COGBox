@@ -720,3 +720,17 @@ bool dir_recorded_contents(const std::string &dir, std::vector<OwnedEntry> &out)
     return true;
 }
 bool running_under_wine() { return under_wine(); }
+// 0.7.3: Wine's host system (ntdll's wine_get_host_version: "Linux" under Proton / Wine on Linux, "Darwin" under
+// CrossOver on a Mac); false on Windows
+bool wine_host_is_linux()
+{
+    static const bool l = [] {
+        typedef void(__cdecl *HostFn)(const char **sysname, const char **release);
+        auto fn = reinterpret_cast<HostFn>(reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_host_version")));
+        if (!fn) return false;
+        const char *sys = nullptr, *rel = nullptr;
+        fn(&sys, &rel);
+        return sys && std::string(sys) == "Linux";
+    }();
+    return l;
+}
