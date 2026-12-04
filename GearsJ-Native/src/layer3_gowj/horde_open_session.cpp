@@ -1,4 +1,4 @@
-// Layer 3 (Gears of War: Judgment): a public Survival / Overwhelm match you host stays open to other players - the Gears 3
+// Layer 3 (Gears of War: Judgment): a public Survival match you host stays open to other players - the Gears 3
 // option of GitHub #558, for Judgment (0.7.3 parity). Our code (MIT).
 //
 // The same GearPartyGame_Base.ShrinkSessionSizeToPartyMembers as Gears 3 (player's own decompiled GearGame: identical,
@@ -22,7 +22,7 @@
 #include <rex/kernel/xam/net/ue3_script.h>
 
 REXCVAR_DEFINE_BOOL(gowj_horde_open_session, false, "Judgment",
-                    "A public Survival / Overwhelm match you host keeps its free slots open, so others can find and join "
+                    "A public Survival match you host keeps its free slots open, so others can find and join "
                     "it (the Gears 3 option of GitHub #558). Experimental");
 
 namespace {
@@ -111,7 +111,7 @@ void GowjInstallHordeOpenSessionIfRequested() {
     now[t.at + 2] = uint8_t(block);
     std::atomic_thread_fence(std::memory_order_seq_cst);
     now[t.at] = kJump;
-    REXLOG_INFO("gowj_horde_open_session: a hosted public Survival / Overwhelm session keeps its free slots (as Gears 3, GitHub #558; "
+    REXLOG_INFO("gowj_horde_open_session: a hosted public Survival session keeps its free slots (as Gears 3, GitHub #558; "
                 "ShrinkSessionSizeToPartyMembers test at {:X})", t.at);
   }).detach();
 }

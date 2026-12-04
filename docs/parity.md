@@ -20,7 +20,7 @@ exists in that game)? If yes, port it (hook found and checked against that game'
 |---|---|---|---|
 | `option movie_voice_group` | G2 | G1 G3 J | #103 / #375: Gears 2's movies (Bink 1, 21 tracks = 5.1 + 3 per language x 5) play the Voice language. 28 Nov (job b2398t, every .bik header read): G1's story movies are Bink 1 with 11 tracks (5.1 + 5 single tracks - another layout); G3 / Judgment use Bink 2 (KB2a, *_LOC.bik), which this code does not read. Porting needs each game's track-to-language map, checked BY EAR (G2's own order was never confirmed - #375); not guessed |
 | `option movie_voice_order` | G2 | G1 G3 J | (with movie_voice_group) |
-| `option no_explosion_shake` | G2 G3 J | G1 | #546 (asked for Gears 2): GearExplosionActor.Explode's two camera-shake tests made jumps. Gears 3 and Judgment (0.7.3): their GearExplosionActor.Explode has no shake call - GameExplosionActor.DoExplosionCameraEffects plays what GearExplosionActor.ChooseCameraShake returns, and that now returns None (gow3_ / gowj_no_explosion_shake; the rumble stays). Gears 1's explosions are WarExplosion: still to do |
+| `option no_explosion_shake` | G1 G2 G3 J | #546 (asked for Gears 2): GearExplosionActor.Explode's two camera-shake tests made jumps. Gears 3 and Judgment (0.7.3): GameExplosionActor.DoExplosionCameraEffects plays what GearExplosionActor.ChooseCameraShake returns, and that now returns None. Gears 1 (0.7.3): explosions shake through the static WarCamMod_ScreenShake.PlayWorldCameraShake, whose first test now always jumps to its end. The rumble stays in all four |
 
 Launcher-only options (ini edits) that parity_check cannot see:
 - **Look acceleration (#543)**: Gears 3 and Judgment (GearPlayerInput.bViewAccelEnabled=FALSE in GearInput.ini). Gears 1
@@ -212,7 +212,7 @@ Reviewed and deliberately not done for now (Shagg's call); they count as reviewe
 | `hook AudioMixerWaitResult` | G2 | (with AudioMixerWaitTimeout) |
 | `option audio_mixer_wait_ms` | G2 | (with AudioMixerWaitTimeout) |
 | `option courtyard_loading_fix` | J | #556 (PR #557): Judgment's loading screen after Monroe Commons waits on a remote event of its own map change; no such stall in the others |
-| `option horde_open_session` | G3 J | #558: GearPartyGame_Base shrinks a hosted public co-op session to the party. Gears 3: Horde. Judgment (0.7.3): the same function, skipped for its two wave modes (IsOverwhelmGametype / IsHordeGametype, both from its LobbyHasEnoughPlayers). G1 has no Horde, Gears 2's Horde has no public matchmaking |
+| `option horde_open_session` | G3 J | #558: GearPartyGame_Base shrinks a hosted public co-op session to the party. Gears 3: Horde. Judgment (0.7.3): the same function, skipped for Survival (IsOverwhelmGametype = game type 11, from its LobbyHasEnoughPlayers; IsHordeGametype copied too). G1 has no Horde, Gears 2's Horde has no public matchmaking |
 | `option ue3_bots_cog` | G2 G3 J | #544 Versus bots per team (the shared layer 2 module, AddBot). Gears 1 has no AddBot: its own `versus_bots` (#308) |
 | `option ue3_bots_difficulty_cog` | G2 G3 J | (with ue3_bots_cog) |
 | `option ue3_bots_difficulty_locust` | G2 G3 J | (with ue3_bots_cog) |

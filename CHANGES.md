@@ -2,14 +2,15 @@
 
 ## 0.7.3 (in progress)
 
-- **Gears 3 and Judgment: explosions without the camera shake** (the Gears 2 option of #546, not yet tested in game):
-  Settings > Graphics > "Camera shake (explosions)" Off now works in Gears 3 and Judgment too. Their explosions ask
-  GearExplosionActor.ChooseCameraShake which shake to play; with `--gow3_no_explosion_shake` / `--gowj_no_explosion_shake`
-  it answers none. The rumble and every other shake are kept.
+- **Gears 1, Gears 3 and Judgment: explosions without the camera shake** (the Gears 2 option of #546, not yet tested in
+  game): Settings > Graphics > "Camera shake (explosions)" Off now works in all four games. Gears 3 and Judgment's
+  explosions ask GearExplosionActor.ChooseCameraShake which shake to play, and with `--gow3_no_explosion_shake` /
+  `--gowj_no_explosion_shake` it answers none; Gears 1's go through WarCamMod_ScreenShake.PlayWorldCameraShake, which
+  `--gow1_no_explosion_shake` turns into a no-op. The rumble and every other shake are kept.
 - **Proton / Linux: DirectX 12 that keeps closing at start moves to Vulkan sooner** (#542, RX 9070 XT): when Automatic
   DirectX 12 drew a few frames and then closed with exit code 3 within 30 s, the launcher kept it on DirectX 12 (it did
   start). The second such start in a row now moves the game to Vulkan, as one that never started does.
-- **Judgment: a public Survival / Overwhelm match you host stays open (experimental)** (the Gears 3 option of #558, not
+- **Judgment: a public Survival match you host stays open (experimental)** (the Gears 3 option of #558, not
   yet tested in game): Judgment shrank a hosted public co-op session to the players already in it, as Gears 3 did with
   Horde. Settings > Gameplay > "Public Horde stays open" is now offered for Judgment too (`--gowj_horde_open_session`).
 
