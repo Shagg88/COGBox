@@ -1,0 +1,27 @@
+diff --git a/src/input/device_assignment.cpp b/src/input/device_assignment.cpp
+index ee0affd0..013a907b 100644
+--- a/src/input/device_assignment.cpp
++++ b/src/input/device_assignment.cpp
+@@ -41,9 +41,11 @@ void SlotAssignment::OnDevicesChanged(const std::vector<DeviceInfo>& devices) {
+ 
+   // Key off the ordinal rather than list position, so unplugging pad one does
+   // not promote pad two to player one.
+-  bool synthetic = false;
+-  for (const auto& device : devices) synthetic = synthetic || device.synthetic;
+-  const uint32_t shift = (synthetic && REXCVAR_GET(mnk_own_player)) ? 1u : 0u;
++  // COGBox Linux, 0.7.2 parity with Windows patch 129: the NOP stand-in is not a keyboard / mouse, and the keyboard /
++  // mouse's user is published (KeyboardMouseUser: the mouse-wheel weapon switch and mouse look follow it).
++  bool kbm = false;
++  for (const auto& device : devices) kbm = kbm || (device.synthetic && !device.nop);
++  const uint32_t shift = (kbm && REXCVAR_GET(mnk_own_player)) ? 1u : 0u;
+   for (const auto& device : devices) {
+     if (device.synthetic) {
+       users_[0].push_back(device.id);
+@@ -51,6 +53,7 @@ void SlotAssignment::OnDevicesChanged(const std::vector<DeviceInfo>& devices) {
+       users_[device.ordinal + shift].push_back(device.id);
+     }
+   }
++  g_kbm_user.store(kbm ? 0 : -1, std::memory_order_relaxed);
+ }
+ 
+ void SlotAssignment::DevicesForUser(uint32_t user_index, std::vector<DeviceId>& out) const {

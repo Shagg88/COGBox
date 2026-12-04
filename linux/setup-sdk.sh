@@ -15,7 +15,12 @@ git checkout -q bd833a2a
 git submodule update --init --recursive
 git apply --index --whitespace=nowarn "$HERE/sdk/rexglue-sdk.diff"
 # 0.7.2: COGBox SDK patches written after the diff was made, in number order (the same files as on Windows)
-for p in "$HERE/../Gears2-Native/patches/sdk-patch146-local-player-online-xuid.diff" \
+# 0.7.2 parity with Windows (review b2484): patch 29 (invalid UTF-8 in a content name no longer kills the XAM thread;
+# in the Windows runtimes since 082, never in the Linux diff) and the half of patch 129 the diff lacked (the keyboard /
+# mouse user is published in single player too: the mouse-wheel weapon switch; the NOP stand-in is no keyboard / mouse)
+for p in "$HERE/../Gears2-Native/patches/sdk-patch29-utf8-tolerant.diff" \
+         "$HERE/sdk/linux-parity-patch129.diff" \
+         "$HERE/../Gears2-Native/patches/sdk-patch146-local-player-online-xuid.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch147-guest-game-logs.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch148-ue3-replace-script.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch149-session-write-stats-layout.diff" \
