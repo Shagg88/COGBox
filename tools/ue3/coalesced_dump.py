@@ -1,5 +1,6 @@
-"""Dumps sections of a GoW2 Coalesced_*.bin bundle (read-only).
-python -I tools/ue3/coalesced_dump.py <Coalesced.bin> <section-substring> [key-substring]"""
+"""Dumps sections of a Coalesced_*.bin bundle (read-only; Gears 2 / 3 / Judgment).
+python -I tools/ue3/coalesced_dump.py <Coalesced.bin> <section-substring> [key-substring]
+An empty section substring ("") dumps every section."""
 import struct, sys
 d = open(sys.argv[1], "rb").read()
 p = 0

@@ -761,6 +761,9 @@ def main():
                     print(f"  !! {ex}")
     elif mode == "validate":
         total = bad = 0
+        # COGBox: UE3_VALIDATE_ALL=1 lists every failure; a summary of the causes is printed at the end either way
+        limit = 10 ** 9 if os.environ.get("UE3_VALIDATE_ALL") else 15
+        causes = {}
         for pname, p in w.pkgs.items():
             for i in range(len(p.exports)):
                 if p.obj_class(i + 1) != "Function":
@@ -773,12 +776,18 @@ def main():
                     _, ok, consumed = decompile(w, f)
                     if not ok:
                         bad += 1
-                        if bad <= 15:
+                        causes["decode ended early / late"] = causes.get("decode ended early / late", 0) + 1
+                        if bad <= limit:
                             print(f"MISMATCH {pname}.{f.path} ended 0x{consumed:X} of 0x{f.code_end - f.code_start:X}")
                 except Exception as ex:  # noqa: BLE001
                     bad += 1
-                    if bad <= 15:
+                    why = re.sub(r" at code\+0x[0-9A-F]+", "", str(ex))
+                    why = re.sub(r"index \d+", "index N", why)
+                    causes[why] = causes.get(why, 0) + 1
+                    if bad <= limit:
                         print(f"FAIL {pname}.{f.path}: {ex}")
+        for why, n in sorted(causes.items(), key=lambda x: -x[1])[:40]:
+            print(f"CAUSE {n:6d}  {why}")
         print(f"functions={total} failed={bad}")
     elif mode == "props":
         rx = re.compile(sys.argv[2])
