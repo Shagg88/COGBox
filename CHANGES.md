@@ -47,7 +47,7 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   game after the game had already changed those bytes itself, the older result replaced them. Such pages now keep the
   game's bytes (the same fix as Xenia Edge; `--gow2_renderer_export_keep_cpu_newer=false` restores the old copy). The
   renderer summary counts them.
-- **Gears 3 and Judgment: Versus bots per team (#544)**: three new Gameplay options for Versus matches you host with bots: how many
+- **Gears 2, Gears 3 and Judgment: Versus bots per team (#544)**: three new Gameplay options for Versus matches you host with bots: how many
   of the lobby's bots join COG (the rest join Locust - uneven teams such as you + 2 bots against 5), and a difficulty
   for each team's bots (Game's own = the lobby's setting). Untested in game yet.
 - **The game's own crash message is kept (#507)**: when Unreal Engine hits a fatal error it writes the reason to its own

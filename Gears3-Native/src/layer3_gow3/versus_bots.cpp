@@ -38,7 +38,7 @@ namespace {
 
 constexpr uint32_t kRef = 8;  // object references in memory (Gears 3 / Judgment); Gears 2: 4
 constexpr uint8_t kLocal = 0x00, kInstance = 0x01, kJump = 0x06, kJumpIfNot = 0x07, kLet = 0x0F, kDynEl = 0x10,
-                  kLetBool = 0x14, kEndParms = 0x16, kIntConst = 0x1D, kIntZero = 0x25, kTrue = 0x27,
+                  kLetBool = 0x14, kEndParms = 0x16, kIntConst = 0x1D, kIntZero = 0x25, kTrue = 0x27, kIntOne = 0x26,
                   kIntConstByte = 0x2C, kBoolVar = 0x2D, kPrimCast = 0x38, kByteToInt = 0x3A, kConditional = 0x45,
                   kEnd = 0x53, kLessIntInt = 0x96, kEqualIntInt = 0x9A;
 
@@ -93,9 +93,18 @@ bool FindPlan(const uint8_t* c, uint32_t n, Plan* out) {
     p.diff_end = end;
     p.sites.push_back({0, idx - 1, idx, a});
   }
-  // each site's statement start: the bytes before the 10 are the same Let + left side in every site
-  if (p.sites.size() >= 2) {
-    const uint32_t q0 = p.sites[0].dynel, q1 = p.sites[1].dynel;
+  // A second statement with the same left side, for the comparison below when only one site is patched (Gears 2's
+  // AddBot has one; the Training Grounds statement `... = DifficultyLevels[1]` - 10 26 01 <D> 06 <end> - is never patched)
+  uint32_t ref_q = 0;
+  if (!p.sites.empty()) {
+    for (uint32_t a = 2; a + kRef + 4 <= n && !ref_q; ++a)
+      if (c[a] == kInstance && c[a - 1] == kIntOne && c[a - 2] == kDynEl && c[a + 1 + kRef] == kJump &&
+          Be16(c + a + 2 + kRef) == p.diff_end && std::memcmp(c + a + 1, c + p.sites[0].array + 1, kRef) == 0)
+        ref_q = a - 2;
+  }
+  // each site's statement start: the bytes before the 10 are the same Let + left side in every such statement
+  if (p.sites.size() >= 2 || (p.sites.size() == 1 && ref_q)) {
+    const uint32_t q0 = p.sites[0].dynel, q1 = p.sites.size() >= 2 ? p.sites[1].dynel : ref_q;
     uint32_t k = 0;
     while (k < q0 && k < q1 && k < 256 && c[q0 - 1 - k] == c[q1 - 1 - k]) ++k;
     while (k && c[q0 - k] != kLet) --k;  // the common part from its Let on
@@ -112,7 +121,7 @@ bool FindPlan(const uint8_t* c, uint32_t n, Plan* out) {
 
 bool LooksLikeAddBot(const uint8_t* c, uint32_t n) {
   Plan p;
-  return n > 64 && FindPlan(c, n, &p) && p.sites.size() >= 2;
+  return n > 64 && FindPlan(c, n, &p) && !p.sites.empty();
 }
 
 }  // namespace

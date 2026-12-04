@@ -38,6 +38,7 @@ void Gow2InstallMenuCap();  // game_patches.cpp (GitHub #101, --gow2_menu_fps)
 void Gow2InstallUnlocks();  // unlocks.cpp (insane050: --gow2_unlock_insane)
 void Gow2InstallCheats();   // cheats.cpp (GitHub #264: --gow2_cheats, --ue3_hotkeys, --ue3_exec)
 void Gow2InstallFourPlayersIfRequested();  // four_players.cpp (GitHub #403: --ue3_four_local_players)
+void Gow2InstallVersusBotsIfRequested();  // versus_bots.cpp (GitHub #544: --ue3_bots_cog / _difficulty_*)
 void Gow2InstallFirstPerson();  // first_person.cpp (--gow2_first_person: its hotkey, the object tables)
 void Gow2AddTestIniEdits();  // game_patches.cpp: --cogbox_test_skip_movies
 REXCVAR_DECLARE(bool, gow2_mute_unfocused);  // game_patches.cpp (patch 0130)
@@ -96,6 +97,7 @@ class Gow2App : public rex::ReXApp {
     Gow2InstallUnlocks();  // insane050
     Gow2InstallCheats();   // GitHub #264
     Gow2InstallFourPlayersIfRequested();  // GitHub #403
+    Gow2InstallVersusBotsIfRequested();  // GitHub #544: Versus bots per team
     Gow2InstallFirstPerson();  // --gow2_first_person (the camera itself is set from the engine tick)
     Ue3InstallShaderPrebuildIfRequested();  // patch 0068: after the renderer (it asks whether the renderer wants them)
     XenosInstallPm4ShadowIfRequested(runtime());

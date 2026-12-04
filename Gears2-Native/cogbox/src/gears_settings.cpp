@@ -1241,7 +1241,7 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (!cap_exe(env, "First-person camera (experimental): the game's own camera at eye level"))
             return no(not_yet(gi, "needs its next build"));
     } else if (f == "versusbots") {   // GitHub #544
-        if (g != Game::Gears3 && g != Game::Judgment) return no("Gears 3 and Judgment only for now.");
+        if (g != Game::Gears3 && g != Game::Judgment && g != Game::Gears2) return no("Not in Gears 1 (no Versus bots there).");
         if (!cap_exe(env, "ue3_bots_cog")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "hordebots") {   // GitHub #89 (Gears 3), #237 (Gears 2)
         if (g != Game::Gears3 && g != Game::Gears2) return no("Gears 2 and 3 only.");
@@ -2432,7 +2432,10 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
                                                           "--gowj_unlock_insane=true", "--gow1_unlock_insane=true" };
         a.push_back(k_unlock[gi]);
     }
-    if (isG3 || isGJ) {   // GitHub #544: Versus bots per team (the options are offered only where the exe has them)
+    // SDK patch 147 (GitHub #507): the engine's own Launch.log is kept in the session's game-logs folder. The runtime's
+    // default guest folder is GearGame\Logs (Gears 2 / 3 / Judgment); Gears 1's game folder is WarGame.
+    if (isG1 && cap_rt(env, "guest_logs_subdir")) a.push_back("--guest_logs_subdir=WarGame\\Logs");
+    if (isG3 || isGJ || g == Game::Gears2) {   // GitHub #544: Versus bots per team (the options are offered only where the exe has them)
         if (avail("VersusBotsCog") && s.i("VersusBotsCog") > 0)   // GitHub #544: index 1 = 0 bots on COG
             a.push_back("--ue3_bots_cog=" + std::to_string(s.i("VersusBotsCog") - 1));
         if (avail("VersusBotsDiffCog") && s.i("VersusBotsDiffCog") > 0)
