@@ -6,6 +6,9 @@
   Settings > Graphics > "Camera shake (explosions)" Off now works in Gears 3 and Judgment too. Their explosions ask
   GearExplosionActor.ChooseCameraShake which shake to play; with `--gow3_no_explosion_shake` / `--gowj_no_explosion_shake`
   it answers none. The rumble and every other shake are kept.
+- **Proton / Linux: DirectX 12 that keeps closing at start moves to Vulkan sooner** (#542, RX 9070 XT): when Automatic
+  DirectX 12 drew a few frames and then closed with exit code 3 within 30 s, the launcher kept it on DirectX 12 (it did
+  start). The second such start in a row now moves the game to Vulkan, as one that never started does.
 
 ## 0.7.2
 

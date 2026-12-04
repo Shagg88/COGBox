@@ -892,9 +892,18 @@ void play_poll(App &a)
     if (a.run.autoWineDx && known && code == 3 && secs < 30 && !dumped) {
         std::string glog;
         drew = read_file(join(a.run.logDir, d.logName), glog, 64u << 20) && glog.find("gow2_renderer: frames ") != std::string::npos;
-        if (drew)
+        // GitHub #542 (0.7.3, RX 9070 XT + vkd3d-proton): DirectX 12 drew a few hundred frames, then closed with exit code 3
+        // within seconds, at every start. Once is a crash (kept on DirectX 12); the second time in a row this session, it is
+        // moved to Vulkan like a renderer that never started.
+        if (drew && ++a.dx12EarlyExits[g] >= 2) {
+            drew = false;
+            append_line(join(a.run.logDir, "args.txt"), "launcher: exit code 3 after the renderer drew frames, the second start "
+                                                        "in a row - treated as DirectX 12 not working here");
+        } else if (drew)
             append_line(join(a.run.logDir, "args.txt"), "launcher: exit code 3 after the renderer drew frames - DirectX 12 did start; "
                                                         "kept (not moved to Vulkan)");
+    } else {
+        a.dx12EarlyExits[g] = 0;   // any other end of a play starts the count again
     }
     if (a.run.autoWineDx && known && code == 3 && secs < 30 && !dumped && !drew && a.cur[g].i("WineApi") == 0) {
         a.cur[g].set("WineApi", 1);

@@ -117,6 +117,7 @@ struct App {
     bool hasV2 = true;                // 0.7.0: x86-64-v2 (SSE4.2)
     bool padConnected = false;
     bool lastPad = true;              // 0.2.0: the last input came from a controller (hints follow it), else keyboard / mouse
+    int dx12EarlyExits[G_COUNT] = {};   // GitHub #542 (0.7.3): DirectX 12 under Proton ended with exit code 3 in its first 30 s after drawing frames, in a row (this session)
     std::string joinLobby[G_COUNT];   // social step 3: the next start of this game joins that room code (Join friend)
     bool coldPrepOk[G_COUNT] = {};      // 0.6.5: "Play now" chosen at the cold-start question (until the launcher closes)
     bool prepThenPlay[G_COUNT] = {};    // 0.6.5: a Prepare all shaders run started from that question - play when it ends
