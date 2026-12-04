@@ -373,8 +373,15 @@ std::string MapChangeState(uint32_t fallback_levels_offset, uint32_t fallback_fa
     const uint32_t w = obj::Read32(fdata + 2 * i) >> 16;   // UTF-16 big-endian
     failure += (w >= 32 && w < 127) ? char(w) : '?';
   }
-  char head[96];
-  std::snprintf(head, sizeof(head), "pending map change (GameEngine %08X, %s): %u level(s) [", eng, how, num);
+  // the levels loaded so far (LoadedLevelsForPendingMapChange): the engine commits only when this count equals the
+  // pending count (TU4 ConditionalCommitMapChange 0x8255CCF0 / CommitMapChange 0x8255CD90); in Judgment TU4 it sits
+  // right after the pending list (+1792 data, +1796 count)
+  int ld = obj::PropertyOffset(cls, "LoadedLevelsForPendingMapChange");
+  if (ld < 0 && fallback_levels_offset) ld = int(fallback_levels_offset) + 12;
+  const long loaded = ld >= 0 ? long(obj::Read32(eng + uint32_t(ld) + 4)) : -1;
+  char head[160];
+  std::snprintf(head, sizeof(head), "pending map change (GameEngine %08X, %s): %u level(s) pending, %ld loaded [", eng,
+                how, num, loaded);
   return std::string(head) + levels + "], failure '" + failure + "'";
 }
 }  // namespace ue3
