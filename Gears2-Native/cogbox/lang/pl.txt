@@ -2134,7 +2134,3 @@ In a public Horde match you host, the free places stay open so other players can
 Native Linux build available = Dostępna natywna wersja na Linuksa
 You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = Uruchamiasz COGBox przez Proton lub Wine. Istnieje też natywna wersja COGBox na Linuksa (AppImage, eksperymentalna): nie potrzebuje Protona i sama się aktualizuje. Pobierz ją ze strony wydań, nadaj jej prawo wykonywania i uruchom. Twoje gry i zapisy tutaj nie zostaną przeniesione; dodaj gry do niej jeden raz.
 Open the download page = Otwórz stronę pobierania
-Ready to play - tested copy = Gotowe do gry - przetestowana kopia
-Ready to play - untested copy (it may work) = Gotowe do gry - nieprzetestowana kopia (może działać)
-Details = Szczegóły
-Hide details = Ukryj szczegóły
