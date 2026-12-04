@@ -1,8 +1,17 @@
 diff --git a/include/rex/kernel/xam/net/ue3_script.h b/include/rex/kernel/xam/net/ue3_script.h
-index 5ae458d6..2f1e1869 100644
+index 5ae458d6..c15c9eb8 100644
 --- a/include/rex/kernel/xam/net/ue3_script.h
 +++ b/include/rex/kernel/xam/net/ue3_script.h
-@@ -35,4 +35,16 @@ std::optional<ScriptJump> FindRankedPopulationCall(const uint8_t* code, size_t n
+@@ -5,6 +5,8 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <optional>
++#include <string>
++#include <vector>
+ 
+ namespace rex::kernel::xam::net {
+ 
+@@ -35,4 +37,21 @@ std::optional<ScriptJump> FindRankedPopulationCall(const uint8_t* code, size_t n
  // object, so call it from a worker thread. The bytes may be patched in place.
  uint8_t* FindUe3Function(const char* name, uint32_t* count);
  
@@ -18,9 +27,14 @@ index 5ae458d6..2f1e1869 100644
 +uint8_t* FindUe3FunctionMatching(const char* name, bool (*accept)(const uint8_t* code, uint32_t count),
 +                                 uint32_t* count);
 +
++// Patch 148: the current GameInfo (GEngine.GamePlayers[0].Actor.WorldInfo.Game, else by scan): its class and supers,
++// nearest first (empty when there is none yet), and one of its int properties by name (false if not found).
++std::vector<std::string> Ue3CurrentGameClasses();
++bool Ue3CurrentGameInt(const char* property, int32_t* out);
++
  }  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/xam_msg.cpp b/src/kernel/xam/xam_msg.cpp
-index 41c2eef8..b0d60190 100644
+index 41c2eef8..8c038cbc 100644
 --- a/src/kernel/xam/xam_msg.cpp
 +++ b/src/kernel/xam/xam_msg.cpp
 @@ -13,6 +13,7 @@
@@ -31,7 +45,7 @@ index 41c2eef8..b0d60190 100644
  #include <rex/kernel/xam/private.h>
  #include <rex/kernel/xboxkrnl/error.h>
  #include <rex/logging.h>
-@@ -727,6 +728,73 @@ uint8_t* FindUe3Function(const char* name, uint32_t* count) {
+@@ -727,6 +728,105 @@ uint8_t* FindUe3Function(const char* name, uint32_t* count) {
  }
  }  // namespace net
  
@@ -99,6 +113,38 @@ index 41c2eef8..b0d60190 100644
 +  (void)name; (void)accept; (void)count;
 +#endif
 +  return nullptr;
++}
++
++std::vector<std::string> Ue3CurrentGameClasses() {
++  std::vector<std::string> out;
++#if REX_PLATFORM_WIN32 || defined(__linux__)
++  uint32_t gnames = 0, gengine = 0;
++  if (!Ue3Globals(&gnames, &gengine)) return out;
++  const uint32_t game = Ue3CurrentGame(gnames, gengine);
++  uint32_t cls = 0;
++  if (!game || !GuestRead32(game + 52, &cls)) return out;
++  for (uint32_t c = cls, g = 0; c && g < 16; ++g) {
++    out.push_back(Ue3ObjectName(gnames, c));
++    if (!GuestRead32(c + kUe3Super(), &c)) break;
++  }
++#endif
++  return out;
++}
++
++bool Ue3CurrentGameInt(const char* property, int32_t* out) {
++#if REX_PLATFORM_WIN32 || defined(__linux__)
++  uint32_t gnames = 0, gengine = 0, cls = 0, v = 0;
++  if (!out || !Ue3Globals(&gnames, &gengine)) return false;
++  const uint32_t game = Ue3CurrentGame(gnames, gengine);
++  if (!game || !GuestRead32(game + 52, &cls)) return false;
++  const int off = Ue3PropertyOffset(gnames, cls, property);
++  if (off < 0 || !GuestRead32(game + uint32_t(off), &v)) return false;
++  *out = int32_t(v);
++  return true;
++#else
++  (void)property; (void)out;
++  return false;
++#endif
 +}
 +}  // namespace net
 +

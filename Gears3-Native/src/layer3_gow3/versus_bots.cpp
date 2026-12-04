@@ -13,7 +13,8 @@
 //    locust]`, where a team left at -1 keeps the original <setting> expression.
 // Every piece is found by its shape (EX_ tokens around object references that are taken from the function itself), so
 // the same code serves Gears 2 (4-byte references in memory) and Judgment; nothing is changed when a shape is missing.
-// Training Grounds' and ranked matches' own difficulty statements (DifficultyLevels[1], [Length - 1]) are left alone.
+// Training Grounds' and ranked matches' own difficulty statements (DifficultyLevels[1], [Length - 1]) are left alone,
+// and the changes are switched on only while a Versus game runs (not Horde, Beast, Wingman or Training Grounds).
 
 #include <atomic>
 #include <chrono>
@@ -176,14 +177,36 @@ void Gow3InstallVersusBotsIfRequested() {
       REXLOG_WARN("versus_bots: AddBot's script could not be replaced - bots unchanged");
       return;
     }
-    for (const auto& [at, to] : jumps) {  // now the jumps, last: until here the function runs as before
-      now[at + 1] = uint8_t(to >> 8);
-      now[at + 2] = uint8_t(to);
-      std::atomic_thread_fence(std::memory_order_seq_cst);
-      now[at] = kJump;
-    }
-    REXLOG_INFO("versus_bots: AddBot changed (GitHub #544): teams {} (COG bots {}), difficulty COG {} / Locust {} at {} "
-                "statement(s) {:X}..",
+    REXLOG_INFO("versus_bots: AddBot extended (GitHub #544): teams {} (COG bots {}), difficulty COG {} / Locust {} at {} "
+                "statement(s) {:X}..; switched on in Versus games only",
                 do_teams ? "set" : "game's own", cog, dc, dl, p.sites.size(), p.sites.empty() ? 0u : p.sites[0].start);
+    // (review) AddBot also adds Horde, Beast, Wingman and Training Grounds bots (they inherit it; Horde / Beast / Wingman
+    // choose teams their own way): the jumps into the new statements are written only while the current game is a
+    // GearGameMP_Base that is none of those, and the original first bytes are put back otherwise. Changes happen at map
+    // loads; AddBot runs later, once the match starts.
+    struct Patch { uint32_t at; uint8_t old[3], jump[3]; };
+    std::vector<Patch> patches;
+    for (const auto& [at, to] : jumps)
+      patches.push_back({at, {now[at], now[at + 1], now[at + 2]}, {kJump, uint8_t(to >> 8), uint8_t(to)}});
+    bool on = false, logged = false;
+    for (;; std::this_thread::sleep_for(std::chrono::milliseconds(500))) {
+      const auto classes = rex::kernel::xam::net::Ue3CurrentGameClasses();
+      bool versus = false;
+      for (const auto& c : classes) {
+        if (c == "GearGameHorde_Base" || c == "GearGameSiege_Base" || c == "GearGameWingman_Base") { versus = false; break; }
+        if (c == "GearGameMP_Base") versus = true;
+      }
+      int32_t tg = -1;
+      if (versus && rex::kernel::xam::net::Ue3CurrentGameInt("TrainingGroundsID", &tg) && tg >= 0) versus = false;
+      if (versus == on) continue;
+      on = versus;
+      for (const auto& pt : patches) {  // the opcode byte last when switching on, first when switching off
+        const uint8_t* b = on ? pt.jump : pt.old;
+        if (on) { now[pt.at + 1] = b[1]; now[pt.at + 2] = b[2]; std::atomic_thread_fence(std::memory_order_seq_cst); now[pt.at] = b[0]; }
+        else { now[pt.at] = b[0]; std::atomic_thread_fence(std::memory_order_seq_cst); now[pt.at + 1] = b[1]; now[pt.at + 2] = b[2]; }
+      }
+      if (!logged || on) REXLOG_INFO("versus_bots: {} ({})", on ? "on" : "off", classes.empty() ? "no game" : classes[0]);
+      logged = true;
+    }
   }).detach();
 }

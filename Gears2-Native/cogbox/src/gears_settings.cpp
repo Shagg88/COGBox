@@ -711,15 +711,18 @@ std::vector<Option> make_options(Game g) {
     add(choice("VersusBotsCog", "Versus bots on COG", Tab::Gameplay, OWN,
                { "Game's own (even teams)", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }, 0,
                "In a Versus match you host with bots: how many of the lobby's bots join COG; the rest join Locust. "
-               "Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2.", 0),
+               "Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2. Versus only: Horde, "
+               "Beast, Wingman and Training Grounds keep their own teams.", 0),
         "versusbots");
     add(choice("VersusBotsDiffCog", "COG bots' difficulty", Tab::Gameplay, OWN,
                { "Game's own", "Casual", "Normal", "Hardcore", "Insane" }, 0,
-               "In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty.", 0),
+               "In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty. "
+               "Not Horde, Beast, Wingman or Training Grounds.", 0),
         "versusbots");
     add(choice("VersusBotsDiffLocust", "Locust bots' difficulty", Tab::Gameplay, OWN,
                { "Game's own", "Casual", "Normal", "Hardcore", "Insane" }, 0,
-               "In a Versus match you host: the difficulty of the bots on Locust. Game's own = the lobby's bot difficulty.", 0),
+               "In a Versus match you host: the difficulty of the bots on Locust. Game's own = the lobby's bot difficulty. "
+               "Not Horde, Beast, Wingman or Training Grounds.", 0),
         "versusbots");
     // GitHub #342 (Shagg 16 Nov: "the F keys are stupid"): the cheats you pick are simply on - no keys. The game applies
     // them whenever you have a body, again after every level start, checkpoint and respawn (ue3/auto_cheats.h), never in
