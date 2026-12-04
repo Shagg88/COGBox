@@ -523,9 +523,10 @@ std::vector<Option> make_options(Game g) {
                "small extra shake in combat (also while roadie-running). Less halves the game's own; Off removes it. "
                "Roadie run has its own option.", 0), "iniedit");
     // GitHub #546 (Gears 2): explosions' camera shake (explosion_shake.cpp: GearExplosionActor.Explode's two shake calls
-    // are stepped over)
+    // are stepped over). 0.7.3 parity: Gears 3 / Judgment (their explosion_shake.cpp: GearExplosionActor.ChooseCameraShake
+    // returns None)
     add(choice("ShakeExplosion", "Camera shake (explosions)", Tab::Graphics, PG, { "Original", "Off" }, 0,
-               "Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortar"
+               "Gears 2, Gears 3, Judgment: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortar"
                "s, barrels). Off removes it; other shakes keep their own options.", 0), "g2explosionshake");
     // GitHub #483: steps of 1 (were 5) - the launcher's slider and the in-game menu's move by the step with the pad
     add(number("Fov", "Field of view (%)", Tab::Graphics, Kind::Int, PG, 80, 130, 1, 100,
@@ -1266,8 +1267,9 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (g != Game::Gears3 && g != Game::Judgment && g != Game::Gears2) return no("Gears 1 has its own: Versus bots (Gears 1).");
         if (!cap_exe(env, "ue3_bots_cog")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "g2explosionshake") {   // GitHub #546
-        if (g != Game::Gears2) return no("Gears 2 only for now.");
-        if (!cap_exe(env, "GitHub #546: explosions no longer shake the camera")) return no(not_yet(gi, "needs its next build"));
+        if (g == Game::Gears1) return no("Not in Gears 1 yet.");
+        if (!cap_exe(env, g == Game::Gears2 ? "GitHub #546: explosions no longer shake the camera" : g == Game::Gears3
+                         ? "gow3_no_explosion_shake" : "gowj_no_explosion_shake")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "g1versusbots") {   // GitHub #308
         if (g != Game::Gears1) return no("Gears 1 only - the other games have the lobby's own bots.");
         if (!cap_exe(env, "GitHub #308: Versus (Warzone, Execution, Assassination)")) return no(not_yet(gi, "needs its next build"));
@@ -2477,8 +2479,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // SDK patch 147 (GitHub #507): the engine's own Launch.log is kept in the session's game-logs folder. The runtime's
     // default guest folder is GearGame\Logs (Gears 2 / 3 / Judgment); Gears 1's game folder is WarGame.
     if (isG1 && cap_rt(env, "guest_logs_subdir")) a.push_back("--guest_logs_subdir=WarGame\\Logs");
-    if (g == Game::Gears2 && avail("ShakeExplosion") && s.i("ShakeExplosion") == 1)   // GitHub #546
-        a.push_back("--gow2_no_explosion_shake=true");
+    if (avail("ShakeExplosion") && s.i("ShakeExplosion") == 1)   // GitHub #546 (0.7.3: Gears 3 / Judgment too)
+        a.push_back(g == Game::Gears2 ? "--gow2_no_explosion_shake=true" : g == Game::Gears3 ? "--gow3_no_explosion_shake=true"
+                                                                          : "--gowj_no_explosion_shake=true");
     if (isG1 && avail("G1VersusBots") && s.i("G1VersusBots") > 0)   // GitHub #308: Gears 1 Versus bots
         a.push_back("--gow1_versus_bots=" + std::to_string(s.i("G1VersusBots")));
     if (isG3 || isGJ || g == Game::Gears2) {   // GitHub #544: Versus bots per team (the options are offered only where the exe has them)

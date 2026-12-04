@@ -20,7 +20,7 @@ exists in that game)? If yes, port it (hook found and checked against that game'
 |---|---|---|---|
 | `option movie_voice_group` | G2 | G1 G3 J | #103 / #375: Gears 2's movies (Bink 1, 21 tracks = 5.1 + 3 per language x 5) play the Voice language. 28 Nov (job b2398t, every .bik header read): G1's story movies are Bink 1 with 11 tracks (5.1 + 5 single tracks - another layout); G3 / Judgment use Bink 2 (KB2a, *_LOC.bik), which this code does not read. Porting needs each game's track-to-language map, checked BY EAR (G2's own order was never confirmed - #375); not guessed |
 | `option movie_voice_order` | G2 | G1 G3 J | (with movie_voice_group) |
-| `option no_explosion_shake` | G2 | G1 G3 J | #546 (asked for Gears 2): GearExplosionActor.Explode's two camera-shake tests made jumps. Gears 3's GearExplosionActor.Explode has no such test (no camera-shake call in it - checked 4 Dec in the player's decompiled G3 script; where Gears 3 starts an explosion's shake is not found yet), so G3 / J need their own hook; Gears 1's explosions are WarExplosion. After 0.7.2 |
+| `option no_explosion_shake` | G2 G3 J | G1 | #546 (asked for Gears 2): GearExplosionActor.Explode's two camera-shake tests made jumps. Gears 3 and Judgment (0.7.3): their GearExplosionActor.Explode has no shake call - GameExplosionActor.DoExplosionCameraEffects plays what GearExplosionActor.ChooseCameraShake returns, and that now returns None (gow3_ / gowj_no_explosion_shake; the rumble stays). Gears 1's explosions are WarExplosion: still to do |
 | `option horde_open_session` | G3 | J | #558: Judgment's Survival matchmaking not looked at yet (does it shrink a hosted public session the same way?). After 0.7.2 |
 
 Launcher-only options (ini edits) that parity_check cannot see:

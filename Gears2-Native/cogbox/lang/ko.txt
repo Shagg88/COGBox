@@ -2125,11 +2125,12 @@ Your game files are the release COGBox is made for, so your disc image is fine -
 The title update is the file that doesn't fit: use the title update from the console this disc was played on, or another copy of the one the About tab names. = 맞지 않는 것은 타이틀 업데이트입니다: 이 디스크를 플레이한 본체의 타이틀 업데이트나, 정보 탭에 표시된 업데이트의 다른 사본을 사용하세요.
 The title update is the one COGBox is made for; your game files are from another print or release of the game, so the disc image is the file that doesn't fit this title update. = 타이틀 업데이트는 COGBox가 대상으로 하는 것입니다. 게임 파일이 다른 생산분이나 릴리스의 것이므로, 이 타이틀 업데이트에 맞지 않는 것은 디스크 이미지입니다.
 Camera shake (explosions) = 카메라 흔들림 (폭발)
-Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2: 근처에서 무언가 폭발할 때의 카메라 흔들림 (수류탄, 로켓, 부머, 박격포, 통). 끄기로 없앱니다. 다른 흔들림은 각자의 옵션을 따릅니다.
+Gears 2, Gears 3, Judgment: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2, Gears 3, Judgment: 근처에서 무언가 폭발할 때의 카메라 흔들림 (수류탄, 로켓, 부머, 박격포, 통). 끄기로 없앱니다. 다른 흔들림은 각자의 옵션을 따릅니다.
 Look acceleration = 시점 가속
 Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 및 Judgment: 오른쪽 스틱을 끝까지 밀면 잠시 후 카메라가 빨라져 조준이 고르지 않게 느껴집니다. 끄기는 스틱 위치마다 일정한 속도로 회전합니다 (GitHub #543).
 Gears 1 has its own: Versus bots (Gears 1). = Gears 1에는 전용 설정이 있습니다: Versus 봇 (Gears 1).
 Gears 2 only for now. = 현재는 Gears 2 전용.
+Not in Gears 1 yet. = Gears 1에는 아직 없습니다.
 Gears 1 only - the other games have the lobby's own bots. = Gears 1 전용 - 다른 게임은 로비 자체 봇이 있습니다.
 Public Horde stays open (experimental) = 공개 호드 열어 두기 (실험적)
 In a public Horde match you host, the free places stay open so other players can still find and join it (the game otherwise closes the match to the players already in it). Untested with several players; turn it off if joining fails. = 직접 호스트하는 공개 호드 매치에서 빈자리가 열린 채로 남아 다른 플레이어가 찾아서 참가할 수 있습니다 (평소에는 이미 있는 플레이어만으로 매치를 닫습니다). 여러 명으로는 테스트되지 않았습니다. 참가가 실패하면 끄세요.

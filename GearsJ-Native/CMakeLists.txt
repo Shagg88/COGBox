@@ -137,6 +137,7 @@ set(GOWJ_SOURCES
     src/layer3_gowj/main_menu_exit.cpp
     src/layer3_gowj/four_players.cpp  # GitHub #403: 3 / 4 local players (--ue3_four_local_players)
     src/layer3_gowj/versus_bots.cpp  # GitHub #544: Versus bots per team (--ue3_bots_*)
+    src/layer3_gowj/explosion_shake.cpp  # explosions without the camera shake (--gowj_no_explosion_shake)
     src/layer3_gowj/profile_log.cpp
     src/layer3_gowj/freeze_watchdog.cpp
     src/layer3_gowj/cheats.cpp  # GitHub #264: --gowj_cheats

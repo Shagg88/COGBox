@@ -2127,11 +2127,12 @@ Your game files are the release COGBox is made for, so your disc image is fine -
 The title update is the file that doesn't fit: use the title update from the console this disc was played on, or another copy of the one the About tab names. = 不匹配的是游戏更新文件：请使用玩过这张光盘的主机上的游戏更新，或“关于”页所列更新的另一份副本。
 The title update is the one COGBox is made for; your game files are from another print or release of the game, so the disc image is the file that doesn't fit this title update. = 游戏更新正是 COGBox 所针对的版本；你的游戏文件来自该游戏的另一批次或另一版本，所以与此更新不匹配的是光盘镜像。
 Camera shake (explosions) = 镜头抖动(爆炸)
-Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2：附近发生爆炸时镜头的震动（手雷、火箭、Boomer、迫击炮、油桶）。关闭即可去除；其他抖动保留各自的选项。
+Gears 2, Gears 3, Judgment: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2, Gears 3, Judgment：附近发生爆炸时镜头的震动（手雷、火箭、Boomer、迫击炮、油桶）。关闭即可去除；其他抖动保留各自的选项。
 Look acceleration = 视角加速
 Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 和 Judgment：右摇杆推到底时，镜头会在片刻后加速，使瞄准感觉不均匀。关闭后每个摇杆位置都以恒定速度转动 (GitHub #543)。
 Gears 1 has its own: Versus bots (Gears 1). = Gears 1 有自己的设置：Versus 机器人 (Gears 1)。
 Gears 2 only for now. = 目前仅限 Gears 2。
+Not in Gears 1 yet. = Gears 1 中暂不可用。
 Gears 1 only - the other games have the lobby's own bots. = 仅限 Gears 1 - 其他游戏有大厅自带的机器人。
 Public Horde stays open (experimental) = 公开部落模式保持开放 (实验性)
 In a public Horde match you host, the free places stay open so other players can still find and join it (the game otherwise closes the match to the players already in it). Untested with several players; turn it off if joining fails. = 在你主持的公开部落模式比赛中，空位保持开放，其他玩家仍可找到并加入 (否则游戏会只对已在其中的玩家关闭比赛)。未在多名玩家下测试；如果加入失败请关闭。

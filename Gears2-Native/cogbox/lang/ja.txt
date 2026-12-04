@@ -2127,11 +2127,12 @@ Your game files are the release COGBox is made for, so your disc image is fine -
 The title update is the file that doesn't fit: use the title update from the console this disc was played on, or another copy of the one the About tab names. = 合わないのはタイトルアップデートのほうです: このディスクをプレイした本体のタイトルアップデートか、「情報」タブに表示されているものの別のコピーを使ってください。
 The title update is the one COGBox is made for; your game files are from another print or release of the game, so the disc image is the file that doesn't fit this title update. = タイトルアップデートは COGBox が対象とするものです。ゲームファイルが別のプレスまたはリリースのものなので、このタイトルアップデートに合わないのはディスクイメージのほうです。
 Camera shake (explosions) = カメラの揺れ（爆発）
-Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2: 近くで何かが爆発したときのカメラの揺れ（グレネード、ロケット、ブーマー、迫撃砲、樽）。オフで無くなります。他の揺れはそれぞれの設定のままです。
+Gears 2, Gears 3, Judgment: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2, Gears 3, Judgment: 近くで何かが爆発したときのカメラの揺れ（グレネード、ロケット、ブーマー、迫撃砲、樽）。オフで無くなります。他の揺れはそれぞれの設定のままです。
 Look acceleration = 視点の加速
 Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 と Judgment: 右スティックを倒し切ると少ししてカメラが加速し、エイムが不安定に感じられます。オフにするとスティックの位置ごとに一定の速度で回転します (GitHub #543)。
 Gears 1 has its own: Versus bots (Gears 1). = Gears 1 には専用の設定があります: Versus ボット (Gears 1)。
 Gears 2 only for now. = 現在は Gears 2 のみ。
+Not in Gears 1 yet. = Gears 1 にはまだありません。
 Gears 1 only - the other games have the lobby's own bots. = Gears 1 のみ - 他のゲームにはロビー自身のボットがあります。
 Public Horde stays open (experimental) = 公開ホードを開いたままにする (実験的)
 In a public Horde match you host, the free places stay open so other players can still find and join it (the game otherwise closes the match to the players already in it). Untested with several players; turn it off if joining fails. = 自分がホストする公開ホードでは空き枠が開いたままになり、他のプレイヤーが見つけて参加できます (通常はすでにいるプレイヤーだけでマッチが閉じられます)。複数人では未テストです。参加に失敗する場合はオフにしてください。

@@ -144,6 +144,7 @@ set(GOW3_SOURCES
     src/layer3_gow3/four_players.cpp  # GitHub #403: 3 / 4 local players (--ue3_four_local_players)
     src/layer3_gow3/versus_bots.cpp  # GitHub #544: Versus bots per team (--ue3_bots_*)
     src/layer3_gow3/horde_open_session.cpp  # GitHub #558: public Horde keeps its slots (--gow3_horde_open_session)
+    src/layer3_gow3/explosion_shake.cpp  # explosions without the camera shake (--gow3_no_explosion_shake)
     src/layer3_gow3/mod_chapters.cpp
     src/layer3_gow3/squad_catch_up.cpp
     src/layer3_gow3/kismet_trace.cpp

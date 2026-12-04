@@ -1,5 +1,12 @@
 # COGBox changes
 
+## 0.7.3 (in progress)
+
+- **Gears 3 and Judgment: explosions without the camera shake** (the Gears 2 option of #546, not yet tested in game):
+  Settings > Graphics > "Camera shake (explosions)" Off now works in Gears 3 and Judgment too. Their explosions ask
+  GearExplosionActor.ChooseCameraShake which shake to play; with `--gow3_no_explosion_shake` / `--gowj_no_explosion_shake`
+  it answers none. The rumble and every other shake are kept.
+
 ## 0.7.2
 
 Fixes from the 0.7.1 reports and a full code review of 0.7.1.
