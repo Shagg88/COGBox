@@ -330,9 +330,6 @@ static void answered(App &a)
         const std::string bdir = a.wine ? join(exe_dir(), "backups") : desktop_dir();
         if (a.wine) make_dirs(bdir);
         backup_start(a, g, game_user_dir(g), join(bdir, std::string("CogBox-saves-") + d.dir + "-" + now_stamp() + ".zip"));   // #120
-    } else if (m.tag == "licences" && m.answer == 0) {   // 0.7.3: ABOUT > Licences and credits > Licences folder
-        const std::string ld = join(exe_dir(), "licenses");
-        if (dir_exists(ld)) shell_open(ld); else set_message(a, "The licenses folder is missing - unzip the release again.", true);
     } else if (m.tag == "clearshaders" && m.answer == 0) {
         std::string dir = game_shader_dir(g);
         if (MoveFileExW(widen(dir).c_str(), widen(dir + ".cleared-" + now_stamp()).c_str(), 0)) set_message(a, std::string("Cleared the shaders of ") + d.name + ".", false);
@@ -1002,7 +999,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     if (const char *t = getenv("COGBOX_PAGE")) {
         a.page = std::max(0, std::min(G_ALL - 1, atoi(t)));
         const char *c = strchr(t, ':');
-        a.tab = c ? std::max(0, std::min(kTabCount - 1, atoi(c + 1))) : 0;   // 0-5 gs::Tab, 6 SOCIAL, 7 MODS, 8 ABOUT, 9 LAUNCHER
+        a.tab = c ? std::max(0, std::min(kTabCount - 1, atoi(c + 1))) : 0;   // 0-5 gs::Tab, 6 SOCIAL, 7 MODS, 8 ABOUT, 9 COGBOX
         a.screen = a.zoomTo = SCR_PAGE;
     }
     if (const char *t = getenv("COGBOX_FABRICATOR")) {   // test switch: only picks the screen and its tab

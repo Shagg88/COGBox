@@ -25,8 +25,8 @@
 namespace gs = cogbox::gears;
 // The page's tabs after gs::Tab's (GitHub #425: named here, so a new settings tab moves them all - page.cpp's k_tabs)
 constexpr int kTabSocial = (int)gs::Tab::Achievements + 1, kTabMods = kTabSocial + 1, kTabAbout = kTabMods + 1;
-constexpr int kTabLauncher = kTabAbout + 1;   // 0.7.3: COGBox's own settings (language, window, updates, reset)
-constexpr int kTabCount = kTabLauncher + 1;
+constexpr int kTabCogbox = kTabAbout + 1;   // 0.7.3: COGBox's own (update, links, launcher settings, licences)
+constexpr int kTabCount = kTabCogbox + 1;
 
 struct Cover {
     SDL_Texture *tex = nullptr;   // the player's own scan (covers\gears2.png ...), nullptr = drawn by COGBox

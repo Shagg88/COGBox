@@ -1981,12 +1981,14 @@ static void about_tab(App &a, int g)
 
     // ---- YOUR COPY: game files, title update, port (the folders are in the tooltips)
     ui_section("YOUR COPY");
-    // 0.7.3 (About tab clean-up): one status line first, then the folders, versions and program file
+    // 0.7.3 (About tab clean-up, step 2): one status line; the folders, versions and program file are behind Details
+    static bool showDetails[G_ALL] = {};
     const bool untested = (!st.dataDir.empty() && !st.xexMatch && !st.xexConfirmed) || (!st.updateDir.empty() && !st.xexpMatch && !st.xexpConfirmed);
     if (!st.dataDir.empty() && !st.updateDir.empty() && !st.exe().empty())
         lamp_line(untested ? 2 : 1, untested ? "Ready to play - untested copy (it may work)" : "Ready to play - tested copy");
     if (st.dataDir.empty()) lamp_line(3, "Not added yet. Use Add your copy below (a disc image, a Games on Demand copy, or an extracted folder).");
-    const bool det = true;   // Shagg 12:35: the copy's details always shown (no Details button)
+    if (small_button(showDetails[g] ? "Hide details" : "Details")) showDetails[g] = !showDetails[g];
+    const bool det = showDetails[g] || st.dataDir.empty() || st.updateDir.empty() || st.exe().empty() || untested;   // problems always show
     if (!st.dataDir.empty() && det) {
         // 0.4.6: the path and a two-word state on the line; the explanation is its tooltip
         lamp_line(st.xexMatch || st.xexConfirmed ? 1 : st.xexKnown ? 2 : 0,
@@ -2092,7 +2094,96 @@ static void about_tab(App &a, int g)
 
     }
     if (side != 0) {
-    // ---- COGBOX: the version and the update, Discord, GitHub, the system (0.7.3: right column, above TOOLS)
+    // ---- FOLDERS: folders, saves, shaders and desktop shortcuts
+    ui_section("FOLDERS");
+    if (small_button("Saves")) { make_dirs(game_user_dir(g)); open_folder(a, game_user_dir(g)); }
+    ImGui::SameLine();
+    if (small_button("Logs")) { make_dirs(game_logs_dir(g)); open_folder(a, game_logs_dir(g)); }
+    // (0.6.4, Shagg 16 Nov: Back up saves and Import saves are on the Gameplay tab now - saves_section)
+    ImGui::SameLine();
+    if (small_button("Clear shaders...")) {
+        if (!dir_exists(game_shader_dir(g))) set_message(a, std::string(d.name) + " has no saved shaders to clear.", false);
+        else ask(a, "clearshaders", g, "Clear shaders",
+                 std::string("Clear the saved shaders and pipelines of ") + d.name + "?\n\nThe next start builds them again, so expect "
+                 "stutter and pop-in the first time, as on a new PC. The folder is set aside (renamed), not deleted.", { "Clear", "Cancel" });
+    }
+    // 0.2.0: desktop shortcuts - COGBox itself, and this game (it opens COGBox and starts the game)
+    static const char *k_pinTip = "To pin one to the taskbar or Start, right-click the shortcut and choose Pin (Windows doesn't let programs do that themselves).";
+    // 0.6.2 Proton / CrossOver review: under Wine a .lnk lands on Wine's own desktop inside the prefix / bottle, which the
+    // player never sees - say how to get a one-game entry instead
+#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the shortcut buttons below make .desktop launchers - no Wine advice
+    const bool wineShortcutNotes = false;
+#else
+    const bool wineShortcutNotes = a.wine;
+#endif
+    if (wineShortcutNotes && a.mac)
+        ui_note(std::string("Desktop shortcuts: in CrossOver, use Run Command, add --play ") + d.key + " after CogBox.exe and choose Save Command as a Launcher - it starts this game straight away.");
+    else if (wineShortcutNotes)
+        ui_note(std::string("Desktop shortcuts: add CogBox.exe to Steam again and set its Launch Options to --play ") + d.key + " - it starts this game straight away.");
+    else if (small_button("Desktop shortcut: COGBox")) {
+        std::string err;
+        if (make_shortcut("COGBox", "", "Gears of War native PC ports - launcher", err)) set_message(a, "A COGBox shortcut is on your desktop.", false);
+        else set_message(a, "The shortcut couldn't be made: " + err, true);
+    }
+    if (!a.wine) {
+        ui_tip(k_pinTip);
+        ImGui::SameLine();
+        const std::string label = std::string("Desktop shortcut: ") + d.name;
+        if (small_button(label.c_str())) {
+            std::string err;
+            if (make_shortcut(d.name, std::string("--play ") + d.key, std::string("Play ") + d.name + " through COGBox", err))
+                set_message(a, std::string("A ") + d.name + " shortcut is on your desktop.", false);
+            else set_message(a, "The shortcut couldn't be made: " + err, true);
+        }
+        ui_tip(k_pinTip);
+    }
+
+    // ---- PROBLEMS: report, what to test, issues, reset
+    ui_section("PROBLEMS");
+    if (small_button("Report a problem")) {
+        std::string s = newest_session(g);
+        if (s.empty()) set_message(a, std::string("No play of ") + d.name + " yet - play once, then make the report.", false);
+        else if (!a.ini.geti("Notices", "ReportExperimentalNever", 0)) {   // Shagg 31 Oct: experimental settings off first
+            ask(a, "reportexp", g, "Before you make the report",
+                "Experimental settings (FSR / DLSS, frame generation and others) are for "
+                "testing, not for regular play - for the smoothest play, use settings that aren't marked experimental.\n\n"
+                "Please turn every experimental setting off, play again and then make the report - unless the report is "
+                "about one of those settings. The report lists the experimental settings that were on.",
+                { "Make the report", "Cancel" });
+            a.modal.check = "Don't show this again";
+            a.modal.data = s;
+        } else report_now(a, g, s);
+    }
+    ui_tip("A problem report is one zip on your desktop with the last play's log, the settings and a description of this PC "
+              "(no saves, no game files; your Windows user name is taken out). Nothing is sent - attach it to a GitHub ticket.");
+    // Shagg 31 Oct: what this release needs players to test (k_helpTest, top of this file) - now a dialog
+    {
+        std::string list;
+        for (const HelpTest &h : k_helpTest) if (h.games & (1u << g)) list += std::string("\n  -  ") + tr(h.text);
+        if (!list.empty()) {
+            ImGui::SameLine();
+            if (small_button("What to test..."))
+                ask(a, "helptest", g, "HELP US TEST",
+                    std::string(tr("We're still tracking these down. If one of them happens to you, press Report a problem (below) - that is all "
+                                   "we need.")) + "\n" + list, { "Close" });
+        }
+    }
+
+    }
+    });
+}
+
+
+// 0.7.3 (Shagg 12:05: "the About tab is still cluttered and unorganized"): COGBox's own things - the version and the
+// update, Discord / GitHub, Linux / Steam Deck / Mac, the launcher's settings, reset, licences - moved off every game's
+// ABOUT tab onto their own COGBOX tab, so ABOUT shows only this game (its copy, DLC, folders, problem report).
+static void cogbox_tab(App &a, int g)
+{
+    bool running = a.run.proc != nullptr;
+    ui_columns([&](int side) {   // COGBOX and the system on the left, SETTINGS and LICENCES on the right
+    if (side != 1) {
+
+    // ---- COGBOX: the version and the update
     ui_section("COGBOX");
     std::string newer = update_newer();
     if (!newer.empty()) {
@@ -2150,98 +2241,8 @@ static void about_tab(App &a, int g)
     }
 
 
-    // ---- TOOLS (Shagg 12:35 "the buttons are so unorganised"): every action in one grid, 4 equal buttons a row
-    ui_section("TOOLS");
-    {
-        const float gap = S(8), x0 = ImGui::GetCursorScreenPos().x;
-        const float bw = std::floor((g_rowX1 - x0 - gap * 3) / 4), bh = T(32);
-        int cell = 0;
-        auto tool = [&](const std::string &label, bool enabled = true) {
-            if (cell % 4) ImGui::SameLine(0, gap);
-            cell++;
-            const std::string shown = tr(label);
-            ImFont *f = F_BODY->CalcTextSizeA(FS(F_BODY), FLT_MAX, 0, shown.c_str()).x + S(16) > bw ? F_SMALL : F_BODY;
-            ImGui::PushID(cell);
-            const bool hit = th_button(shown.c_str(), ImVec2(bw, bh), enabled, f);
-            ImGui::PopID();
-            return hit;
-        };
-        if (tool("Saves")) { make_dirs(game_user_dir(g)); open_folder(a, game_user_dir(g)); }
-        if (tool("Logs")) { make_dirs(game_logs_dir(g)); open_folder(a, game_logs_dir(g)); }
-        if (tool("Clear shaders...")) {
-            if (!dir_exists(game_shader_dir(g))) set_message(a, std::string(d.name) + " has no saved shaders to clear.", false);
-            else ask(a, "clearshaders", g, "Clear shaders",
-                     std::string("Clear the saved shaders and pipelines of ") + d.name + "?\n\nThe next start builds them again, so expect "
-                     "stutter and pop-in the first time, as on a new PC. The folder is set aside (renamed), not deleted.", { "Clear", "Cancel" });
-        }
-        if (tool("Report a problem")) {
-            std::string s = newest_session(g);
-            if (s.empty()) set_message(a, std::string("No play of ") + d.name + " yet - play once, then make the report.", false);
-            else if (!a.ini.geti("Notices", "ReportExperimentalNever", 0)) {   // Shagg 31 Oct: experimental settings off first
-                ask(a, "reportexp", g, "Before you make the report",
-                    "Experimental settings (FSR / DLSS, frame generation and others) are for "
-                    "testing, not for regular play - for the smoothest play, use settings that aren't marked experimental.\n\n"
-                    "Please turn every experimental setting off, play again and then make the report - unless the report is "
-                    "about one of those settings. The report lists the experimental settings that were on.",
-                    { "Make the report", "Cancel" });
-                a.modal.check = "Don't show this again";
-                a.modal.data = s;
-            } else report_now(a, g, s);
-        }
-        ui_tip("A problem report is one zip on your desktop with the last play's log, the settings and a description of this PC "
-               "(no saves, no game files; your Windows user name is taken out). Nothing is sent - attach it to a GitHub ticket.");
-#ifdef COGBOX_WIN32_SHIM   // COGBox-linux: the shortcut buttons make .desktop launchers
-        const bool wineShortcut = false;
-#else
-        const bool wineShortcut = a.wine;
-#endif
-        // 0.6.2 Proton / CrossOver review: under Wine a .lnk lands inside the prefix - the button says how instead
-        if (tool("Desktop shortcut: COGBox")) {
-            if (wineShortcut) ask(a, "shortcutwine", g, "Desktop shortcut", a.mac ?
-                std::string("In CrossOver, use Run Command, add --play ") + d.key + " after CogBox.exe and choose Save Command as a Launcher - it starts this game straight away." :
-                std::string("Add CogBox.exe to Steam again and set its Launch Options to --play ") + d.key + " - it starts this game straight away.", { "OK" });
-            else { std::string err;
-                if (make_shortcut("COGBox", "", "Gears of War native PC ports - launcher", err)) set_message(a, "A COGBox shortcut is on your desktop.", false);
-                else set_message(a, "The shortcut couldn't be made: " + err, true); }
-        }
-        ui_tip("To pin one to the taskbar or Start, right-click the shortcut and choose Pin (Windows doesn't let programs do that themselves).");
-        if (tool(std::string("Desktop shortcut: ") + d.name, !wineShortcut)) {
-            std::string err;
-            if (make_shortcut(d.name, std::string("--play ") + d.key, std::string("Play ") + d.name + " through COGBox", err))
-                set_message(a, std::string("A ") + d.name + " shortcut is on your desktop.", false);
-            else set_message(a, "The shortcut couldn't be made: " + err, true);
-        }
-        {   // Shagg 31 Oct: what this release needs players to test (k_helpTest)
-            std::string list;
-            for (const HelpTest &h : k_helpTest) if (h.games & (1u << g)) list += std::string("\n  -  ") + tr(h.text);
-            if (tool("What to test...", !list.empty()))
-                ask(a, "helptest", g, "HELP US TEST",
-                    std::string(tr("We're still tracking these down. If one of them happens to you, press Report a problem - that is all "
-                                   "we need.")) + "\n" + list, { "Close" });
-        }
-        // LICENCES (0.4.8 / 0.4.9): the terms and the vendor credits (NVIDIA RTX SDKs License 6.1(b) / 7.1(b): text in the
-        // application's about box - here the dialog this button opens), and the licenses folder
-        if (tool("Licences and credits"))
-            ask(a, "licences", g, "Licences and credits",
-                std::string(tr("COGBox is MIT-licensed. Libraries, fonts and vendor SDKs come under their own terms, in the licenses folder.")) + "\n\n" +
-                tr("Upscaling and frame generation technology:") + "\n\n"
-                "NVIDIA® DLSS — Uses NVIDIA DLSS technology (the NVIDIA DLSS SDK, the NVIDIA Streamline SDK and the NVIDIA Reflex SDK). "
-                "NVIDIA, GeForce RTX, DLSS and Reflex are trademarks of NVIDIA Corporation.\n\n"
-                "AMD FidelityFX™ Super Resolution (FSR) — Uses AMD FidelityFX FSR technology (AMD FidelityFX SDK). "
-                "AMD, FidelityFX and FSR are trademarks of Advanced Micro Devices, Inc.", { "Licences folder", "Close" });
     }
-    }
-    });
-}
-
-
-// 0.7.3 (Shagg 12:05: "the About tab is still cluttered and unorganized"): COGBox's own things - the version and the
-// update, Discord / GitHub, Linux / Steam Deck / Mac, the launcher's settings, reset, licences - moved off every game's
-// ABOUT tab onto their own COGBOX tab, so ABOUT shows only this game (its copy, DLC, folders, problem report).
-// 0.7.3 (Shagg 12:35: "why are there settings options in the about tab?"): COGBox's own settings on a LAUNCHER tab
-// beside the other settings tabs - language, window, update check, ask before closing, reset
-static void launcher_tab(App &a, int g)
-{
+    if (side != 0) {
     // ---- SETTINGS: COGBox's own (the explanations are tooltips on the labels)
     ui_section("SETTINGS");
     {   // 0.2.0: COGBox's language
@@ -2282,7 +2283,24 @@ static void launcher_tab(App &a, int g)
     // 0.7.3 (Shagg 12:05, About tab clean-up): resets every game, so it sits with COGBox's own settings, not under PROBLEMS
     if (small_button("Reset settings to defaults...")) ask(a, "reset", g, "Reset to defaults", "Put every setting of every game back to its default? Your saves are not touched.", { "Reset", "Cancel" });
 
-    if (small_button("Reset settings to defaults...")) ask(a, "reset", g, "Reset to defaults", "Put every setting of every game back to its default? Your saves are not touched.", { "Reset", "Cancel" });
+    // ---- LICENCES (0.4.8): the third-party terms, and NVIDIA's attribution for DLSS / DLSS Frame Generation / Reflex
+    // (NVIDIA RTX SDKs License 7.1(b): attribute the SDK in the application's about box)
+    ui_section("LICENCES");
+    ui_note("COGBox is MIT-licensed. Libraries, fonts and vendor SDKs come under their own terms, in the licenses folder.");
+    // 0.4.9: credits for the vendor upscaler / frame-generation SDKs (NVIDIA RTX SDKs License 6.1(b) / 7.1(b): text only,
+    // no logos). The label is translated (lang files); the credit and trademark sentences stay English on purpose: they are
+    // not in the lang files, so tr() returns them as they are.
+    ui_note("Upscaling and frame generation technology:");
+    ui_note("NVIDIA\u00AE DLSS \u2014 Uses NVIDIA DLSS technology (the NVIDIA DLSS SDK, the NVIDIA Streamline SDK and the NVIDIA Reflex SDK). "
+            "NVIDIA, GeForce RTX, DLSS and Reflex are trademarks of NVIDIA Corporation.");
+    ui_note("AMD FidelityFX\u2122 Super Resolution (FSR) \u2014 Uses AMD FidelityFX FSR technology (AMD FidelityFX SDK). "
+            "AMD, FidelityFX and FSR are trademarks of Advanced Micro Devices, Inc.");
+    if (small_button("Licences folder")) {
+        const std::string ld = join(exe_dir(), "licenses");
+        if (dir_exists(ld)) open_folder(a, ld); else set_message(a, "The licenses folder is missing - unzip the release again.", true);
+    }
+    }
+    });
 }
 
 // ---- the settings tabs' groups (presentation only: which heading an option shows under) -------------------------------
@@ -2315,7 +2333,7 @@ static const TabGroups k_groups[6] = {   // one per gs::Tab, in its order
 
 // ---- the page --------------------------------------------------------------------------------------------------------
 // the tabs before SOCIAL are gs::Tab's, in its order (GitHub #425: AUDIO); app.h names the ones after (kTabSocial ...)
-static const char *k_tabs[] = { "DISPLAY", "GRAPHICS", "CONTROLS", "GAMEPLAY", "AUDIO", "ACHIEVEMENTS", "SOCIAL", "MODS", "ABOUT", "LAUNCHER" };
+static const char *k_tabs[] = { "DISPLAY", "GRAPHICS", "CONTROLS", "GAMEPLAY", "AUDIO", "ACHIEVEMENTS", "SOCIAL", "MODS", "ABOUT", "COGBOX" };
 static const int k_tabCount = kTabCount;
 static const int k_tabSocial = kTabSocial;   // social step 3
 static const int k_tabMods = kTabMods;       // ABOUT is the last
@@ -2504,7 +2522,7 @@ void page_draw(App &a, ImVec2 size)
     } else if (a.tab == k_tabSocial) social_tab(a, g, g_labelW, g_ctrlW, g_rowX1);   // social step 3
     else if (a.tab == k_tabMods) mods_tab(a, g);
     else if (a.tab == kTabAbout) about_tab(a, g);
-    else launcher_tab(a, g);   // 0.7.3: kTabLauncher
+    else cogbox_tab(a, g);   // 0.7.3: kTabCogbox
     side_stop_fallback(a.modal.open);   // GitHub #479: left / right next to a greyed row
     ImGui::PopFont();
     ImGui::EndChild();
