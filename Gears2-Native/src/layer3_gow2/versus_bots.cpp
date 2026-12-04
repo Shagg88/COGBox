@@ -125,14 +125,26 @@ bool FindPlan(const uint8_t* c, uint32_t n, Plan* out) {
 
 // Gears 2: the SDK's GEngine path reads Gears 3's layout, so the running GameInfo comes from the object tables (ue3::obj,
 // as Gears 2's cheats.cpp opens them): found by a scan when the one kept is gone (a map change), else reused.
+// (review) a GameInfo that was destroyed (seamless travel) stays in the table until garbage collection: bDeleteMe skips it
+bool Destroyed(uint32_t o) {
+  const uint32_t cls = ue3::obj::ClassOf(o);
+  const uint32_t mask = ue3::obj::BoolMask(cls, "bDeleteMe");
+  const int off = ue3::obj::PropertyOffset(cls, "bDeleteMe");
+  return mask && off >= 0 && (ue3::obj::Read32(o + uint32_t(off)) & mask) != 0;
+}
+
 std::vector<std::string> CurrentGameClasses(uint32_t* game_out) {
   static uint32_t game = 0;
+  static auto next_scan = std::chrono::steady_clock::time_point{};
   std::vector<std::string> out;
   if (!ue3::obj::Ready() && !ue3::obj::Init(gow2::addr::kGNamesVar, gow2::addr::kGObjectsVar)) return out;
-  if (!game || !ue3::obj::IsLive(game)) {
-    game = 0;
+  if (game && (!ue3::obj::IsLive(game) || Destroyed(game))) game = 0;
+  if (!game && std::chrono::steady_clock::now() >= next_scan) {
     if (const uint32_t gi = ue3::obj::FindClass("GameInfo"))
-      for (uint32_t o : ue3::obj::FindInstancesOf(gi)) { game = o; break; }
+      for (uint32_t o : ue3::obj::FindInstancesOf(gi))
+        if (!Destroyed(o)) { game = o; break; }
+    // (review) none (a client in someone else's game): the next full scan only after 5 s
+    if (!game) next_scan = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   }
   if (!game) return out;
   for (uint32_t c = ue3::obj::ClassOf(game), g = 0; c && g < 16; c = ue3::obj::SuperOf(c), ++g) out.push_back(ue3::obj::ObjectName(c));

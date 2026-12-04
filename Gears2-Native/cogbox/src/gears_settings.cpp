@@ -712,7 +712,7 @@ std::vector<Option> make_options(Game g) {
                { "Game's own (even teams)", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }, 0,
                "In a Versus match you host with bots: how many of the lobby's bots join COG; the rest join Locust. "
                "Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2. Versus only: Horde, "
-               "Beast, Wingman and Training Grounds keep their own teams.", 0),
+               "Beast (Gears 3), Wingman and Training Grounds keep their own teams.", 0),
         "versusbots");
     add(choice("VersusBotsDiffCog", "COG bots' difficulty", Tab::Gameplay, OWN,
                { "Game's own", "Casual", "Normal", "Hardcore", "Insane" }, 0,
