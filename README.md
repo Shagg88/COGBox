@@ -80,11 +80,11 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
   keys (matched by action), and Judgment can use the original Gears button layout.
 - **Audio options:** output device, speaker setup (stereo, 5.1, 7.1) and night mode.
 - **Split-screen co-op** for 2 players in all four games, and 3 or 4 players since 0.7.2 (experimental; Gears 2's
-  campaign stays at 2), plus **System Link** LAN co-op (experimental).
+  Horde, Gears 3 and Judgment - Gears 2's campaign and Gears 1 stay at 2 for now), plus **System Link** LAN co-op (experimental).
 - **Online multiplayer** (0.6.0, off by default): peer to peer through COGBox's own matchmaking. All players need the
   latest COGBox release (the same one) for a smooth game.
-- **Versus bots:** uneven teams and a difficulty per team (Gears 2, Gears 3, Judgment), and bots in Gears 1 Versus
-  (experimental). **Public Horde stays open** for players to join (Gears 3, experimental).
+- **Versus bots:** uneven teams and a difficulty per team (Gears 2, Gears 3, Judgment). Bots in Gears 1 Versus
+  are in the launcher but don't work yet in 0.7.2 (fixed in 0.7.3). **Public Horde stays open** for players to join (Gears 3, experimental).
 - **Your choice of the original's rough edges:** depth of field without the blur, no camera shake from explosions
   (Gears 2), look acceleration off (Gears 3, Judgment), fast menu animations (Gears 2).
 - **Insane from the start**, **achievements** in all four games, chapter select, and an **in-game menu**
@@ -141,9 +141,10 @@ folder in the game's saves folder (the **Saves** button opens it), never deleted
 - **Versus bots on COG**, **COG bots' difficulty**, **Locust bots' difficulty** (Gears 2, 3, Judgment): **Gameplay**
   tab. Set the bot count in the game's lobby as usual; this says how many of them join COG (the rest join Locust).
   Versus matches you host only.
-- **Versus bots (Gears 1)** (experimental): **Gameplay** tab, 1-8 bots join the smaller team in a Versus match you host.
-- **Public Horde stays open** (Gears 3, experimental): **Gameplay** tab.
-- **Players: 3 or 4** (split screen, experimental): **Gameplay** tab, one controller each.
+- **Versus bots (Gears 1)**: in the launcher, but it does not work yet in 0.7.2 (fixed in 0.7.3).
+- **Public Horde stays open** (Gears 3, experimental, off by default): turn it on on the **Gameplay** tab.
+- **Players: 3 or 4** (split screen, experimental; Gears 2's Horde, Gears 3, Judgment): **Gameplay** tab, one
+  controller each. For Gears 1, choose 1 or 2 players for now.
 - **Fast menu animations** (Gears 2): **Gameplay** tab.
 - **Gold Lancer and Gold Hammerburst in Gears 3**: automatic when Gears 2's gold weapon download is installed in
   COGBox's Gears 2.
@@ -166,8 +167,11 @@ settings are kept.
 ### Native Linux build (AppImage, experimental)
 
 Since 0.7.2 there is also a native Linux build: `COGBox-linux-<version>-x86_64.AppImage` on the releases page. It has
-the COGBox launcher and native Linux builds of the four games (Vulkan), so no Proton is needed. It needs **glibc 2.41
-or newer** and **Vulkan 1.3**. Start it from anywhere: it installs its program files, games and saves in
+the COGBox launcher and native Linux builds of the four games (Vulkan), so no Proton is needed. It needs **glibc 2.38
+or newer**, **libstdc++ from GCC 13.2 or newer**, the system's **libcurl** and **OpenSSL (libcrypto)**, and **Vulkan
+1.3**; we have only run this release's build in WSL so far, so treat it as experimental. Not in the Linux
+build yet: frame generation, choosing the graphics card, controller rumble, crash reports and automatic router port opening (UPnP). Hosting needs the port
+setting under **Hosting from Linux / Steam Deck** below. Start it from anywhere: it installs its program files, games and saves in
 `~/.local/share/COGBox-linux`, or in the folder it sits in when that is a COGBox folder (to share its games and saves),
 or where `COGBOX_HOME` points. It checks for updates at start (Settings: Check for
 updates) and **Update** on the About tab replaces the AppImage with the new one. Settings in a game's
@@ -269,7 +273,7 @@ We need players to try COGBox on as many setups as possible, and to tell us what
 - **Play:** whole campaigns in each game (does every chapter play to the end?), split screen with 2, 3 and 4 players,
   online matches (hosting and joining, Versus and Horde), System Link, and long sessions (sound, stutter, crashes
   after an hour or more).
-- **Options:** anything marked experimental (Gears 1 Versus bots, Public Horde stays open, 3-4 player split screen,
+- **Options:** anything marked experimental (Public Horde stays open, 3-4 player split screen,
   HDR, frame generation, DLSS / FSR), controllers (PlayStation, Switch, Steam Deck, keyboard and mouse) and mods / DLC.
 - **Your own copy:** if your disc or title update shows as "untested", tell us whether it works.
 
