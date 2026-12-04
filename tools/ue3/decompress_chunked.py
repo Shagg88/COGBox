@@ -35,26 +35,41 @@ def read_summary(b):
         pos += n if n > 0 else -2 * n
 
     assert u32() == 0x9E2A83C1
-    u32()  # version
+    ver = u32() & 0xFFFF  # (licensee << 16) | engine version
     u32()  # header size
     fstring()
     for _ in range(8):  # flags, name count/off, export count/off, import count/off, depends off
         u32()
-    pos += 16  # guid
-    gens = u32()
-    pos += gens * 12
-    u32()  # engine version
-    u32()  # cooker version
-    flags_at = pos
-    flags = u32()
-    count_at = pos
-    n = u32()
-    chunks = []
-    for _ in range(n):
-        uo, us, co, cs = struct.unpack_from(">4I", b, pos)
-        pos += 16
-        chunks.append((uo, us, co, cs))
-    return flags_at, flags, count_at, chunks, pos
+    # COGBox: Gears 3 / Judgment (UE3 828 / 846) add the thumbnail table offset (584) and the import / export guid
+    # offset and counts (623) here; Gears 2 (575) has none
+    extra = (1 if ver >= 584 else 0) + (3 if ver >= 623 else 0)
+    after = pos
+    for skip in [extra] + [k for k in range(0, 7) if k != extra]:  # the expected layout first, then a search
+        pos = after + 4 * skip
+        try:
+            pos += 16  # guid
+            gens = u32()
+            if gens > 1000:
+                continue
+            pos += gens * 12
+            u32()  # engine version
+            u32()  # cooker version
+            flags_at = pos
+            flags = u32()
+            count_at = pos
+            n = u32()
+            if flags not in (0, 1, 2, 4) or n > 100000 or (flags == 0) != (n == 0):
+                continue
+            chunks = []
+            for _ in range(n):
+                uo, us, co, cs = struct.unpack_from(">4I", b, pos)
+                pos += 16
+                chunks.append((uo, us, co, cs))
+            if all(co + cs <= len(b) for _, _, co, cs in chunks):
+                return flags_at, flags, count_at, chunks, pos
+        except struct.error:
+            continue
+    raise SystemExit(f"no compressed-chunk table found (version {ver})")
 
 
 def main():
