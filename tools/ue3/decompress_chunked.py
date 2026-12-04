@@ -90,6 +90,19 @@ def main():
     # The chunk table shrinks to nothing; keep the header length by leaving its bytes behind the
     # zeroed count (the reader stops at the count and jumps to the name table by offset).
     out[:len(head)] = head
+    if flags == 2:  # COGBox: LZO chunks (Gears of War 1's maps) - our own decoder, in process
+        import ue3_lzo
+        for i, (uo, us, co, cs) in enumerate(chunks):
+            try:
+                data = ue3_lzo.decompress_stream(b[co:co + cs])
+            except ue3_lzo.LzoError as ex:
+                raise SystemExit(f"chunk {i}: {ex}")
+            if len(data) != us:
+                raise SystemExit(f"chunk {i}: got {len(data)} bytes, expected {us}")
+            out[uo:uo + us] = data
+        dst.write_bytes(bytes(out))
+        print(f"wrote {len(out)} bytes (LZO)")
+        return
     with tempfile.TemporaryDirectory() as td:
         for i, (uo, us, co, cs) in enumerate(chunks):
             cin = Path(td) / f"c{i}.bin"

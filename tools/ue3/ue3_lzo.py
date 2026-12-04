@@ -112,6 +112,31 @@ def lzo1x_decompress(src: bytes, out_len: int) -> bytes:
     return bytes(out)
 
 
+def decompress_stream(data):
+    """One fully compressed stream (tag, block size, sizes, block table, blocks) -> its bytes. Raises LzoError."""
+    if len(data) < 16:
+        raise LzoError("too short")
+    le = data[:4] == b"\xc1\x83\x2a\x9e"
+    e = "<" if le else ">"
+    tag, block, total_c, total_u = struct.unpack_from(e + "4I", data, 0)
+    if tag != 0x9E2A83C1:
+        raise LzoError("bad tag")
+    if block == 0x9E2A83C1:
+        block = 0x20000
+    nblocks = (total_u + block - 1) // block if block else 0
+    pos = 16 + nblocks * 8
+    if block == 0 or pos > len(data):
+        raise LzoError("bad header")
+    out = bytearray()
+    for i in range(nblocks):
+        c, u = struct.unpack_from(e + "2I", data, 16 + i * 8)
+        if pos + c > len(data):
+            raise LzoError(f"block {i} runs past the stream")
+        out += lzo1x_decompress(data[pos:pos + c], u)
+        pos += c
+    return bytes(out)
+
+
 def main():
     data = open(sys.argv[1], "rb").read()
     if len(data) < 16:

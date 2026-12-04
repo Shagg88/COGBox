@@ -786,6 +786,10 @@ def main():
                     causes[why] = causes.get(why, 0) + 1
                     if bad <= limit:
                         print(f"FAIL {pname}.{f.path}: {ex}")
+                        if os.environ.get("UE3_VALIDATE_TRACE") and bad <= 25:  # COGBox: where in the decoder, and how far it got
+                            import traceback
+                            tb = traceback.extract_tb(ex.__traceback__)
+                            print("    at " + " <- ".join(f"{fr.name}:{fr.lineno}" for fr in reversed(tb[-6:])))
         for why, n in sorted(causes.items(), key=lambda x: -x[1])[:40]:
             print(f"CAUSE {n:6d}  {why}")
         print(f"functions={total} failed={bad}")
