@@ -1,5 +1,5 @@
 diff --git a/include/rex/kernel/xam/net/ue3_script.h b/include/rex/kernel/xam/net/ue3_script.h
-index 5ae458d6..c15c9eb8 100644
+index 5ae458d6..ba571001 100644
 --- a/include/rex/kernel/xam/net/ue3_script.h
 +++ b/include/rex/kernel/xam/net/ue3_script.h
 @@ -5,6 +5,8 @@
@@ -11,7 +11,7 @@ index 5ae458d6..c15c9eb8 100644
  
  namespace rex::kernel::xam::net {
  
-@@ -35,4 +37,21 @@ std::optional<ScriptJump> FindRankedPopulationCall(const uint8_t* code, size_t n
+@@ -35,4 +37,22 @@ std::optional<ScriptJump> FindRankedPopulationCall(const uint8_t* code, size_t n
  // object, so call it from a worker thread. The bytes may be patched in place.
  uint8_t* FindUe3Function(const char* name, uint32_t* count);
  
@@ -27,14 +27,15 @@ index 5ae458d6..c15c9eb8 100644
 +uint8_t* FindUe3FunctionMatching(const char* name, bool (*accept)(const uint8_t* code, uint32_t count),
 +                                 uint32_t* count);
 +
-+// Patch 148: the current GameInfo (GEngine.GamePlayers[0].Actor.WorldInfo.Game, else by scan): its class and supers,
++// Patch 148: the current GameInfo (GEngine.GamePlayers[0].Actor.WorldInfo.Game only - no object scan, so cheap to
++// poll; nothing on a client, while loading, or where GEngine is unknown, e.g. Gears 2): its class and supers,
 +// nearest first (empty when there is none yet), and one of its int properties by name (false if not found).
 +std::vector<std::string> Ue3CurrentGameClasses();
 +bool Ue3CurrentGameInt(const char* property, int32_t* out);
 +
  }  // namespace rex::kernel::xam::net
 diff --git a/src/kernel/xam/xam_msg.cpp b/src/kernel/xam/xam_msg.cpp
-index 41c2eef8..8c038cbc 100644
+index 41c2eef8..b6e35d30 100644
 --- a/src/kernel/xam/xam_msg.cpp
 +++ b/src/kernel/xam/xam_msg.cpp
 @@ -13,6 +13,7 @@
@@ -120,7 +121,7 @@ index 41c2eef8..8c038cbc 100644
 +#if REX_PLATFORM_WIN32 || defined(__linux__)
 +  uint32_t gnames = 0, gengine = 0;
 +  if (!Ue3Globals(&gnames, &gengine)) return out;
-+  const uint32_t game = Ue3CurrentGame(gnames, gengine);
++  const uint32_t game = gengine ? Ue3CurrentGameByEngine(gnames, gengine) : 0;  // (review) never the full scan: polled
 +  uint32_t cls = 0;
 +  if (!game || !GuestRead32(game + 52, &cls)) return out;
 +  for (uint32_t c = cls, g = 0; c && g < 16; ++g) {
@@ -135,7 +136,7 @@ index 41c2eef8..8c038cbc 100644
 +#if REX_PLATFORM_WIN32 || defined(__linux__)
 +  uint32_t gnames = 0, gengine = 0, cls = 0, v = 0;
 +  if (!out || !Ue3Globals(&gnames, &gengine)) return false;
-+  const uint32_t game = Ue3CurrentGame(gnames, gengine);
++  const uint32_t game = gengine ? Ue3CurrentGameByEngine(gnames, gengine) : 0;  // (review) never the full scan: polled
 +  if (!game || !GuestRead32(game + 52, &cls)) return false;
 +  const int off = Ue3PropertyOffset(gnames, cls, property);
 +  if (off < 0 || !GuestRead32(game + uint32_t(off), &v)) return false;

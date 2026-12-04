@@ -188,12 +188,15 @@ void Gow3InstallVersusBotsIfRequested() {
     std::vector<Patch> patches;
     for (const auto& [at, to] : jumps)
       patches.push_back({at, {now[at], now[at + 1], now[at + 2]}, {kJump, uint8_t(to >> 8), uint8_t(to)}});
+    // Switching off while AddBot runs that very statement could leave it half-restored; AddBot runs once a match starts,
+    // never during the map load where the game changes. Only the host has a GameInfo: on a client this stays off.
     bool on = false, logged = false;
     for (;; std::this_thread::sleep_for(std::chrono::milliseconds(500))) {
       const auto classes = rex::kernel::xam::net::Ue3CurrentGameClasses();
       bool versus = false;
       for (const auto& c : classes) {
-        if (c == "GearGameHorde_Base" || c == "GearGameSiege_Base" || c == "GearGameWingman_Base") { versus = false; break; }
+        if (c == "GearGameHorde_Base" || c == "GearGameSiege_Base" || c == "GearGameWingman_Base" ||
+            c == "GearPartyGame_Base" || c == "GearPreGameLobbyGame_Base") { versus = false; break; }
         if (c == "GearGameMP_Base") versus = true;
       }
       int32_t tg = -1;
