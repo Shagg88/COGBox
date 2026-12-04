@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -330,4 +331,42 @@ void StartFpsProbe(const FpsProbeConfig& config) {
   std::thread(Run, config.probe, config.min_delay).detach();
 }
 
+}  // namespace ue3
+
+namespace ue3 {
+std::string MapChangeState(uint32_t fallback_levels_offset, uint32_t fallback_failure_offset) {
+  if (!obj::Ready()) return "pending map change: object tables not open";
+  const uint32_t cls = obj::FindClass("GameEngine");
+  if (!cls) return "pending map change: no GameEngine class";
+  const std::vector<uint32_t> engines = obj::FindInstancesOf(cls);
+  if (engines.empty()) return "pending map change: no GameEngine object";
+  const uint32_t eng = engines[0];
+  int lo = obj::PropertyOffset(cls, "LevelsToLoadForPendingMapChange");
+  int fo = obj::PropertyOffset(cls, "PendingMapChangeFailureDescription");
+  const char* how = "script properties";
+  if (lo < 0 || fo < 0) {
+    if (!fallback_levels_offset || !fallback_failure_offset) return "pending map change: properties not found";
+    lo = int(fallback_levels_offset); fo = int(fallback_failure_offset); how = "known offsets";
+  }
+  const uint32_t data = obj::Read32(eng + uint32_t(lo)), num = obj::Read32(eng + uint32_t(lo) + 4);
+  const uint32_t fname_size = obj::CurrentLayout().name_number ? 8 : 4;
+  std::string levels;
+  for (uint32_t i = 0; data && i < num && i < 16; ++i) {
+    const uint32_t at = data + i * fname_size;
+    if (!obj::Readable(at, fname_size)) break;
+    const uint32_t idx = obj::Read32(at), number = fname_size == 8 ? obj::Read32(at + 4) : 0;
+    if (!levels.empty()) levels += ", ";
+    levels += obj::Name(idx);
+    if (number) levels += "_" + std::to_string(number - 1);
+  }
+  std::string failure;
+  const uint32_t fdata = obj::Read32(eng + uint32_t(fo)), flen = obj::Read32(eng + uint32_t(fo) + 4);
+  for (uint32_t i = 0; fdata && i + 1 < flen && i < 200 && obj::Readable(fdata + 2 * i, 4); ++i) {
+    const uint32_t w = obj::Read32(fdata + 2 * i) >> 16;   // UTF-16 big-endian
+    failure += (w >= 32 && w < 127) ? char(w) : '?';
+  }
+  char head[96];
+  std::snprintf(head, sizeof(head), "pending map change (GameEngine %08X, %s): %u level(s) [", eng, how, num);
+  return std::string(head) + levels + "], failure '" + failure + "'";
+}
 }  // namespace ue3

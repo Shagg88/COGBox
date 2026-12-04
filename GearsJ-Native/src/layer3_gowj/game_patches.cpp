@@ -26,6 +26,7 @@
 #include <ue3/native_viewport.h>  // 0.6.6 true 1080p menus
 #include <ue3/tick_log.h>  // --gowj_tick_log (shared)
 #include <ue3/objects.h>
+#include <ue3/fps_probe.h>  // GitHub #556: MapChangeState
 #include <ue3/split_layout.h>  // GitHub #420
 #include <ue3/split_quad_clamp.h>  // GitHub #420: the side-by-side glow
 #include <ue3/canvas_tile_clip.h>  // GitHub #420: the side-by-side event band
@@ -399,6 +400,9 @@ bool LoadingClampActive() {
                 flag == 1 ? "engine signal: the loading movie is playing" : "file-open signal, no engine answer",
                 duration<double>(now - LoadClock::duration(g_load_last_pkg.load())).count(),
                 duration<double>(now - LoadClock::duration(g_load_last_trigger.load())).count());
+    // GitHub #556: why no package is asked for - the engine refuses PrepareMapChange while an earlier map change's
+    // levels are still listed (TU4 0x8255CA50: GameEngine +1780 levels, +1804 failure text when not script properties)
+    if (flag == 1 && since_start >= seconds(20)) REXLOG_INFO("gowj_loading_fps: {}", ue3::MapChangeState(1780, 1804));
   }
   return true;
 }
