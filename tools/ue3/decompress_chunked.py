@@ -38,7 +38,7 @@ def read_summary(b):
     ver = u32() & 0xFFFF  # (licensee << 16) | engine version
     u32()  # header size
     fstring()
-    for _ in range(8):  # flags, name count/off, export count/off, import count/off, depends off
+    for _ in range(8 if ver >= 415 else 7):  # flags, name count/off, export count/off, import count/off, depends off (415+)
         u32()
     # COGBox: Gears 3 / Judgment (UE3 828 / 846) add the thumbnail table offset (584) and the import / export guid
     # offset and counts (623) here; Gears 2 (575) has none
