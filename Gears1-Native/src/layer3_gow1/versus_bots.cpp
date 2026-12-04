@@ -224,11 +224,26 @@ void Gow1InstallVersusBotsIfRequested() {
   std::thread([count] {  // off the game thread: the object scans
     bool versus_was = false, bots_patched = false, logged = false;
     uint32_t tdm_default = 0;     // Default__WarGameTDM while a Versus map is loaded
+    // (0.7.2 test pass b2481d: no gow1_versus_bots line at all in 100 s of SP_Embry_P - which step never got there is
+    // unknown) one line after 30 s for each step that is still waiting, so a log says where it stopped
+    int ticks = 0; bool said_objects = false, said_startbots = false;
+    REXLOG_INFO("gow1_versus_bots: {} bot(s) requested - waiting for the object tables", count);
     for (;;) {
       std::this_thread::sleep_for(std::chrono::seconds(2));
-      if (!OpenObjects()) continue;
+      ++ticks;
+      if (!OpenObjects()) {
+        if (ticks >= 15 && !said_objects) {
+          said_objects = true;
+          REXLOG_WARN("gow1_versus_bots: the object tables are still not readable after 30 s - nothing patched yet");
+        }
+        continue;
+      }
       if (!bots_patched) {
         const int r = PatchStartBots();
+        if (r < 0 && ticks >= 15 && !said_startbots) {
+          said_startbots = true;
+          REXLOG_WARN("gow1_versus_bots: GameInfo.StartBots's script not found yet (object tables open)");
+        }
         if (r >= 0) {
           bots_patched = true;
           REXLOG_INFO("gow1_versus_bots: GameInfo.StartBots {}", r ? "restarts bots in hosted games too" :
