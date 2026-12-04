@@ -338,9 +338,13 @@ std::string MapChangeState(uint32_t fallback_levels_offset, uint32_t fallback_fa
   if (!obj::Ready()) return "pending map change: object tables not open";
   const uint32_t cls = obj::FindClass("GameEngine");
   if (!cls) return "pending map change: no GameEngine class";
-  const std::vector<uint32_t> engines = obj::FindInstancesOf(cls);
-  if (engines.empty()) return "pending map change: no GameEngine object";
-  const uint32_t eng = engines[0];
+  static uint32_t cached = 0;   // (review) one object-table scan, not one per call (game thread, every 10 s of a stall)
+  if (!cached || !obj::IsLive(cached)) {
+    const std::vector<uint32_t> engines = obj::FindInstancesOf(cls);
+    cached = engines.empty() ? 0 : engines[0];
+  }
+  if (!cached) return "pending map change: no GameEngine object";
+  const uint32_t eng = cached;
   int lo = obj::PropertyOffset(cls, "LevelsToLoadForPendingMapChange");
   int fo = obj::PropertyOffset(cls, "PendingMapChangeFailureDescription");
   const char* how = "script properties";
@@ -349,7 +353,7 @@ std::string MapChangeState(uint32_t fallback_levels_offset, uint32_t fallback_fa
     lo = int(fallback_levels_offset); fo = int(fallback_failure_offset); how = "known offsets";
   }
   const uint32_t data = obj::Read32(eng + uint32_t(lo)), num = obj::Read32(eng + uint32_t(lo) + 4);
-  const uint32_t fname_size = obj::CurrentLayout().name_number ? 8 : 4;
+  const uint32_t fname_size = 8;   // (review) FName = (index, number) in all four games; Gears 3's objects.h has no Layout
   std::string levels;
   for (uint32_t i = 0; data && i < num && i < 16; ++i) {
     const uint32_t at = data + i * fname_size;

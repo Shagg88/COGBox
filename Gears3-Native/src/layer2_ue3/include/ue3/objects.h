@@ -45,6 +45,8 @@ std::vector<uint32_t> FindInstancesOfWithDefaults(uint32_t cls);  // the same, t
 std::vector<uint32_t> FindInstancesOfRange(uint32_t cls, uint32_t first, uint32_t count, uint32_t* total);
 std::vector<uint32_t> AllObjects();                   // every object in GObjObjects
 int PropertyOffset(uint32_t cls, const char* property);  // -1 when not found
+// GitHub #556 (the shared fps_probe state dump): every property object of `cls` and its parents, the class's own first.
+std::vector<uint32_t> PropertiesOf(uint32_t cls);
 int PropertySize(uint32_t cls, const char* property);    // ElementSize, -1 when not found
 int PropertyArrayDim(uint32_t cls, const char* property);  // static array length (1 = not an array), -1 when not found
 uint32_t BoolMask(uint32_t cls, const char* property);   // 0 for any other property type
