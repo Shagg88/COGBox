@@ -339,7 +339,7 @@ std::string MapChangeState(uint32_t fallback_levels_offset, uint32_t fallback_fa
   const uint32_t cls = obj::FindClass("GameEngine");
   if (!cls) return "pending map change: no GameEngine class";
   static uint32_t cached = 0;   // (review) one object-table scan, not one per call (game thread, every 10 s of a stall)
-  if (!cached || !obj::IsLive(cached)) {
+  if (!cached || !obj::IsLive(cached) || !obj::IsA(cached, cls)) {
     const std::vector<uint32_t> engines = obj::FindInstancesOf(cls);
     cached = engines.empty() ? 0 : engines[0];
   }
@@ -353,7 +353,11 @@ std::string MapChangeState(uint32_t fallback_levels_offset, uint32_t fallback_fa
     lo = int(fallback_levels_offset); fo = int(fallback_failure_offset); how = "known offsets";
   }
   const uint32_t data = obj::Read32(eng + uint32_t(lo)), num = obj::Read32(eng + uint32_t(lo) + 4);
-  const uint32_t fname_size = 8;   // (review) FName = (index, number) in all four games; Gears 3's objects.h has no Layout
+#if defined(GN_UE3_OBJECTS_GOW3)
+  const uint32_t fname_size = 8;   // Gears 3's own reader (no Layout): FName = (index, number)
+#else
+  const uint32_t fname_size = obj::CurrentLayout().name_number ? 8 : 4;   // as the shared reader found it
+#endif
   std::string levels;
   for (uint32_t i = 0; data && i < num && i < 16; ++i) {
     const uint32_t at = data + i * fname_size;
