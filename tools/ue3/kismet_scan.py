@@ -45,9 +45,18 @@ class Reader:
             if typ == "StructProperty":
                 sname = self.name_at(pos)
                 pos += 8
+            # COGBox: Gears 3 / Judgment (UE3 828 / 846): a ByteProperty's tag names its enum (from version 633) and a
+            # BoolProperty's value is one byte (from 673); Gears 2 (575) has neither
+            ver = getattr(self.p, "engine_version", 575)
+            if typ == "ByteProperty" and ver >= 633:
+                pos += 8
             if typ == "BoolProperty":
-                (bv,) = struct.unpack_from(">I", self.b, pos)
-                pos += 4
+                if ver >= 673:
+                    bv = self.b[pos]
+                    pos += 1
+                else:
+                    (bv,) = struct.unpack_from(">I", self.b, pos)
+                    pos += 4
                 self.put(out, name, arr, bool(bv))
                 continue
             raw_start = pos
