@@ -473,10 +473,11 @@ std::vector<Option> make_options(Game g) {
         "blurfx", "", true);
     // TODO 24 Nov item 4: Off / On as before (0 / 1, so saved values keep their meaning), plus GitHub #105's sharp depth
     // of field (was its own box, DofScale) as 2
-    add(choice("DoF", "Depth of field", Tab::Graphics, PG, { "Off", "On", "On - sharp (render resolution)" }, 1,
+    add(choice("DoF", "Depth of field", Tab::Graphics, PG, { "Off", "On", "On - sharp (render resolution)", "On - no blur" }, 1,
                "The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is "
                "drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only "
-               "changes anything above 720p.", 371), "doffx", "", true);
+               "changes anything above 720p. On - no blur (GitHub #525): nothing is blurred, but the game's dark colour "
+               "grading and bloom stay (Off drops them too, as they are one effect with depth of field).", 371), "doffx", "", true);
     // Canary game-patches (boma): Bloom off is the same GSystemSettings field the patch zeroes (G2 TU6 +56, G3 TU6 /
     // Judgment TU4 +72 - next to MotionBlur / DepthOfField, which the [SystemSettings] edits already set), so it goes
     // through the game's own [SystemSettings] Bloom. Film grain: Judgment's post-process amount (gowj_no_film_grain).
@@ -521,6 +522,11 @@ std::vector<Option> make_options(Game g) {
                "The camera sway while walking or standing still (the camera follows the character's body), and the "
                "small extra shake in combat (also while roadie-running). Less halves the game's own; Off removes it. "
                "Roadie run has its own option.", 0), "iniedit");
+    // GitHub #546 (Gears 2): explosions' camera shake (explosion_shake.cpp: GearExplosionActor.Explode's two shake calls
+    // are stepped over)
+    add(choice("ShakeExplosion", "Camera shake (explosions)", Tab::Graphics, PG, { "Original", "Off" }, 0,
+               "Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortar"
+               "s, barrels). Off removes it; other shakes keep their own options.", 0), "g2explosionshake");
     // GitHub #483: steps of 1 (were 5) - the launcher's slider and the in-game menu's move by the step with the pad
     add(number("Fov", "Field of view (%)", Tab::Graphics, Kind::Int, PG, 80, 130, 1, 100,
                "100 = the original. Widens (or narrows) every camera view by this much.", 374), "iniedit", "", true);
@@ -549,6 +555,12 @@ std::vector<Option> make_options(Game g) {
     // Xbox pad when a Sony device was also connected). GitHub #464: Steam Deck / Steam Controller (one style for both).
     // PR #492: Xbox One = the drawn Xbox glyphs ("xbox"); Original = the game's own Xbox 360 prompts, nothing drawn over
     // them ("original"). Original is last: the saved value is the index.
+    // GitHub #543 (Gears 3 / Judgment): the game's own view acceleration (GearPlayerInput.bViewAccelEnabled=TRUE in their
+    // Xbox360-GearInput.ini; ViewAcceleration ramps the turn rate up past a stick threshold) - Off = a linear stick
+    if (g == Game::Gears3 || g == Game::Judgment)
+        add(choice("LookAccel", "Look acceleration", Tab::Controls, OWN, { "Original", "Off" }, 0,
+                   "Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which "
+                   "makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543).", 0), "iniedit");
     add(choice("PromptStyle", "Button prompt style", Tab::Controls, SH,
                { "Automatic", "Xbox One", "PlayStation", "Nintendo Switch", "Steam Deck / Steam Controller", "Original" }, 0,
                "Which controller's buttons the game shows. Automatic follows the controller in use; Original keeps "
@@ -714,6 +726,12 @@ std::vector<Option> make_options(Game g) {
                "Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2. Versus only: Horde, "
                "Beast (Gears 3), Wingman and Training Grounds keep their own teams.", 0),
         "versusbots");
+    // GitHub #308 (Gears 1): Versus bots - the game has none; versus_bots.cpp adds them at the start of the match.
+    add(choice("G1VersusBots", "Versus bots (Gears 1)", Tab::Gameplay, OWN,
+               { "Off", "1", "2", "3", "4", "5", "6", "7", "8" }, 0,
+               "Gears 1 has no bots of its own: in a Versus match you host (Warzone, Execution, Assassination), this many bots"
+               " join the smaller team at the start of the match, played by the campaign's Locust AI. A private match can then start with just you. Experimental.", 0),
+        "g1versusbots");
     add(choice("VersusBotsDiffCog", "COG bots' difficulty", Tab::Gameplay, OWN,
                { "Game's own", "Casual", "Normal", "Hardcore", "Insane" }, 0,
                "In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty. "
@@ -1243,6 +1261,12 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "versusbots") {   // GitHub #544
         if (g != Game::Gears3 && g != Game::Judgment && g != Game::Gears2) return no("Not in Gears 1 (no Versus bots there).");
         if (!cap_exe(env, "ue3_bots_cog")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "g2explosionshake") {   // GitHub #546
+        if (g != Game::Gears2) return no("Gears 2 only for now.");
+        if (!cap_exe(env, "GitHub #546: explosions no longer shake the camera")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "g1versusbots") {   // GitHub #308
+        if (g != Game::Gears1) return no("Gears 1 only - the other games have the lobby's own bots.");
+        if (!cap_exe(env, "GitHub #308: Versus (Warzone, Execution, Assassination)")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "hordebots") {   // GitHub #89 (Gears 3), #237 (Gears 2)
         if (g != Game::Gears3 && g != Game::Gears2) return no("Gears 2 and 3 only.");
         if (!cap_exe(env, g == Game::Gears2 ? "gow2_horde_bots" : "gow3_horde_bots")) return no(not_yet(gi, "needs its next build"));
@@ -1643,6 +1667,16 @@ Availability fps_own_choice_available(Game g, int index, const Environment& env)
     return a;
 }
 
+// GitHub #525: "On - no blur" needs an exe with the hook (its option's description is in the exe).
+Availability dof_choice_available(Game g, int index, const Environment& env) {
+    Availability a;
+    if (index == 3 && !cap_exe(env, "GitHub #525: depth of field stays on")) {
+        a.ok = false;
+        a.why = not_yet(static_cast<int>(g), "needs its next build");
+    }
+    return a;
+}
+
 Availability choice_available(const Option& o, Game g, int index) {
     Availability a;
     // PS1 267, 475; 23 Nov: Judgment's and Gears 1's are fps_own_choice_available (the exe decides)
@@ -1840,7 +1874,7 @@ void apply_preset(Settings& s, int p) {
     s.set("Resolution", x.res); s.set("AAMode", x.aa); s.set("Aniso", x.aniso);
     s.set("Trilinear", x.tri); s.set("MipFade", x.mip); s.set("Pool", x.pool); s.set("DrawDist", x.draw);
     s.set("MotionBlur", x.blur); s.set("Shake", x.shake); s.set("Fov", x.fov);
-    s.set("DoF", x.dof ? (s.i("DoF") == 2 ? 2 : 1) : 0);   // TODO 24 Nov item 4: a preset keeps the sharp depth of field
+    s.set("DoF", x.dof ? (s.i("DoF") >= 2 ? s.i("DoF") : 1) : 0);   // TODO 24 Nov item 4 / #525: a preset keeps sharp / no blur
 }
 
 void set_value(Game g, Settings& s, const std::string& id, double value) {
@@ -2010,8 +2044,9 @@ Settings Store::view(Game g, const Environment& env) const {
         if (s.i("FrameGen") != 0) s.set("FrameGen", 0);
     }
 #endif
-    // GitHub #443 / #403: 3 or 4 players (2 / 3) are no longer offered - the games stop at their two-profile limit
-    if (s.i("Players") > 1) s.set("Players", 1);
+    // GitHub #443 / #403: 0.7.0 / 0.7.1 turned a saved 3 or 4 players into 2 here. 0.7.2 (#403): the saved choice is kept -
+    // played_players / build_args play it as 2 (with a note) when the exe lacks ue3_four_local_players, so 3 / 4 survive
+    // a view made before the exe is known and work once it lifts the limit.
     // 0.6.6: Ambient occlusion was Default / On. 0.6.7 (GitHub #406, Shagg 21 Nov): Off (0) is offered again, so a
     // saved Off stays Off. 26 Nov (Shagg): XeGTAO removed - a saved On / Ultra / CACAO becomes Default (the game's own)
     if (s.i("AO") >= 2) s.set("AO", 1);
@@ -2435,6 +2470,10 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     // SDK patch 147 (GitHub #507): the engine's own Launch.log is kept in the session's game-logs folder. The runtime's
     // default guest folder is GearGame\Logs (Gears 2 / 3 / Judgment); Gears 1's game folder is WarGame.
     if (isG1 && cap_rt(env, "guest_logs_subdir")) a.push_back("--guest_logs_subdir=WarGame\\Logs");
+    if (g == Game::Gears2 && avail("ShakeExplosion") && s.i("ShakeExplosion") == 1)   // GitHub #546
+        a.push_back("--gow2_no_explosion_shake=true");
+    if (isG1 && avail("G1VersusBots") && s.i("G1VersusBots") > 0)   // GitHub #308: Gears 1 Versus bots
+        a.push_back("--gow1_versus_bots=" + std::to_string(s.i("G1VersusBots")));
     if (isG3 || isGJ || g == Game::Gears2) {   // GitHub #544: Versus bots per team (the options are offered only where the exe has them)
         if (avail("VersusBotsCog") && s.i("VersusBotsCog") > 0)   // GitHub #544: index 1 = 0 bots on COG
             a.push_back("--ue3_bots_cog=" + std::to_string(s.i("VersusBotsCog") - 1));
@@ -2777,6 +2816,10 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
             if (avail("Bloom") && !s.b("Bloom")) ini.push_back(ei + "|SystemSettings|Bloom=False");
         }
         if (avail("FilmGrain") && !s.b("FilmGrain")) a.push_back("--gowj_no_film_grain=true");
+        // GitHub #525: depth of field on (grading and bloom kept), its blur limits zeroed in the game's DOF shader values
+        if (avail("DoF") && s.i("DoF") == 3 && dof_choice_available(g, 3, env).ok)
+            a.push_back(g == Game::Gears1 ? "--gow1_dof_no_blur=true" : g == Game::Gears2 ? "--gow2_dof_no_blur=true"
+                        : g == Game::Gears3 ? "--gow3_dof_no_blur=true" : "--gowj_dof_no_blur=true");
         // GitHub #102: lens flares are not a player setting. Flares are hidden behind walls only by the game's occlusion
         // queries, which only Real occlusion answers (also under Wine / Proton since perf072); without them every flare shows
         // through the scenery, so they are off for that launch. Gears 1's engine has no lens-flare switch.
@@ -2871,6 +2914,8 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // text (job 2121b, 19 Nov, from its Coalesced; Speed unchanged). Camera: not with mouseLook, whose edits below
         // do it too; Gears 3's camera binding has none. Movement: not with keyboard and mouse on (the walk key's stick
         // values were tuned against the game's own dead zone).
+        if ((isG3 || isGJ) && avail("LookAccel") && s.i("LookAccel") == 1)   // GitHub #543: no view acceleration
+            ini.push_back("GearInput.ini|GearGame.GearPlayerInput|bViewAccelEnabled=FALSE");
         if (dzBind) {
             const std::string fi = std::string(isG1 ? "WarInput.ini" : "GearInput.ini") + "|Engine.PlayerInput|~=";
             auto zero = [&](const char* axis, const char* speed, const char* dz) {

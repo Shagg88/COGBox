@@ -277,8 +277,8 @@ struct VulkanPresentTarget {
   bool first_write = false;
 };
 
-// 0.6.1: the DXIL shader model the D3D12 back end runs with (66 = 6.6, 65 = 6.5); set by its Init before any shader is
-// compiled, read by the DXC compiler (profile and cache tag). Vulkan doesn't use it.
+// 0.6.1: the DXIL shader model the D3D12 back end runs with (66 = 6.6, 65 = 6.5; 0.7.2: down to 62 = 6.2); set by its
+// Init before any shader is compiled, read by the DXC compiler (profile and cache tag). Vulkan doesn't use it.
 inline int g_dxil_shader_model = 66;
 
 struct BackendOptions {
@@ -414,6 +414,9 @@ struct BackendOptions {
   // 0.6.1 (a player's card: "Shader Model 6.6 is not available ... highest 6.5"): D3D12 treats the device as Shader
   // Model 6.5 even when it has more (a test of the 6.5 path on a 6.6 card). Devices with 6.5 at most use 6.5 anyway.
   bool d3d12_force_sm65 = false;
+  // 0.7.2 (a laptop with Shader Model 6.3 at most): 62..66 = D3D12 runs with at most that shader model (6.2-6.6) even
+  // when the device has more - a test of the lower paths; 0 = the highest the device has. Devices with less use theirs.
+  int d3d12_max_shader_model = 0;
   // Patch 0108 (Vulkan, a MEASUREMENT mode - may give wrong pictures): memory-only barriers are not sent (image
   // layout transitions still are, with full stages): how much of Vulkan's GPU time the barriers cost.
   bool vk_skip_memory_barriers = false;

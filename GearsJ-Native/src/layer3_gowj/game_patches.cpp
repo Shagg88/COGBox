@@ -1593,7 +1593,16 @@ extern "C" void __imp__sub_826843A8(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_826843A8(PPCContext& __restrict ctx, uint8_t* base) {  // USeqAct_ActivateRemoteEvent::Activated
   static const bool fix = REXCVAR_GET(gowj_courtyard_loading_fix);
   GowjCourtyardResult r;
-  if (fix && GowjObjReady() && GowjEnableCourtyardListeners(ctx.r3.u32, r)) {
+  const bool ready = fix && GowjObjReady();
+  if (fix && !ready) {
+    static bool s_warned = false;   // game thread only
+    if (!s_warned) {
+      s_warned = true;
+      REXLOG_WARN("gowj_courtyard_loading_fix: a remote event was sent before the object tables could be read - the "
+                  "fix is not active until they can (GitHub #556; logged once)");
+    }
+  }
+  if (ready && GowjEnableCourtyardListeners(ctx.r3.u32, r)) {
     if (r.found == 0 || r.unreadable > 0)
       REXLOG_WARN("gowj_courtyard_loading_fix: \"{}\" sent - {} listener(s) found in {}, {} could not be turned on: "
                   "the loading screen after it may not end (GitHub #556)", kGowjCourtyardEvent, r.found,
@@ -1604,4 +1613,22 @@ extern "C" void sub_826843A8(PPCContext& __restrict ctx, uint8_t* base) {  // US
                   r.already_on);
   }
   __imp__sub_826843A8(ctx, base);
+}
+
+// GitHub #525: depth of field without its blur. In these games depth of field, bloom and the colour grading are one
+// post-process pass, so DepthOfField=False also drops the grading (a brighter, cleaner picture). This leaves the pass on
+// and only zeroes the two blur limits the engine sends to its shader (FDOFShaderParameters: MinMaxBlurClamp x = the
+// most near blur, y = the most far blur; PackedParameters - focus distance, radius, exponent - untouched), so nothing
+// is blurred and the grading and bloom stay. Found by decompiling the parameter set in each game (same function, four
+// builds). Launcher: Depth of field "On - no blur".
+// Site: the `blr` of the leaf that fills the two shader vectors (0x82369858, called by the set sub_82369648): r4 = the vectors, MinMaxBlurClamp x / y at r4+0x10 / +0x14.
+REXCVAR_DEFINE_BOOL(gowj_dof_no_blur, false, "Judgment",
+                    "GitHub #525: depth of field stays on (colour grading and bloom kept) but blurs nothing");
+void GowjDofNoBlur(PPCRegister& r4) {   // `blr` at 0x8236993C, after the vectors are stored
+  static const bool on = REXCVAR_GET(gowj_dof_no_blur);
+  if (!on) return;
+  auto* rt = rex::Runtime::instance();
+  if (!rt || r4.u32 < 0x10000) return;
+  uint8_t* p = rt->virtual_membase() + r4.u32 + 0x10;
+  for (int i = 0; i < 8; ++i) p[i] = 0;   // two big-endian 0.0f: no near / far blur
 }

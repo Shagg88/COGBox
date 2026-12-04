@@ -1368,3 +1368,59 @@ extern "C" void sub_82AC2AE0(PPCContext& ctx, uint8_t* base) {
   __imp__sub_82AC2AE0(ctx, base);
 }
 #endif  // GOW2_TU6
+
+// GitHub #554 / #542: the sound stops after 10-15 minutes (Steam Deck / Linux) while the game runs on, until a restart.
+// The runtime's audio worker runs the game's render callback (sub_8296E8A8, the game's XAudio render driver client) once
+// for every frame the output plays. With hardware voices playing it sets the mixer thread's wake event (0x83128B28),
+// then waits for "mix done" (0x83128B04) or the DPC's event (0x83128B48) - with NO timeout, while it holds a critical
+// section (0x830F8A54). One lost wake-up and the callback never returns: no more frames reach the output, the worker
+// has no credits left, the game plays on in silence. Fix: that one wait gets a timeout (--gow2_audio_mixer_wait_ms,
+// 250 ms: long enough that a load hitch does not trip it, a normal mix takes well under one 5.3 ms frame). A timed-out wait returns
+// STATUS_TIMEOUT, which the game's own code treats like "mix done": the frame is handed to the output, the lock is let
+// go and the next frame sets the wake event again, so the mixer resumes - a short gap instead of silence for good.
+// 0 = the game's own wait (no timeout). Sites: `li r3,2` at 0x8296E944 (r9 = the timeout pointer, NULL there; the
+// 8 bytes at r1+0x58 are unused by sub_8296E8A8 - objects at +0x50 / +0x54, wait blocks from +0x60) and the result
+// check `cmpwi cr6,r3,1` at 0x8296E94C.
+REXCVAR_DEFINE_INT32(gow2_audio_mixer_wait_ms, 250, "Gears2",
+                     "GitHub #554: longest wait (ms) of the game's audio callback for its mixer before it hands the "
+                     "frame on anyway; stops the sound going silent for good after a lost wake-up. 0 = the game's own "
+                     "(waits for ever)");
+
+void Gow2AudioMixerWaitTimeout(PPCRegister& r1, PPCRegister& r9) {   // after `li r3,2` at 0x8296E944
+  const int32_t ms = REXCVAR_GET(gow2_audio_mixer_wait_ms);
+  if (ms <= 0 || r9.u32 != 0) return;   // off, or the game passed a timeout of its own (it never does in TU6)
+  auto* rt = rex::Runtime::instance();
+  if (!rt) return;
+  const uint32_t slot = r1.u32 + 0x58;
+  // relative timeout: negative, in 100 ns units, big-endian 64-bit
+  const int64_t t = -int64_t(std::min(ms, 10000)) * 10000;
+  uint8_t* p = rt->virtual_membase() + slot;
+  for (int i = 0; i < 8; ++i) p[i] = uint8_t(uint64_t(t) >> (56 - 8 * i));
+  r9.u64 = slot;
+}
+
+void Gow2AudioMixerWaitResult(PPCRegister& r3) {   // `cmpwi cr6,r3,1` at 0x8296E94C, before it
+  if (r3.u32 != 0x102u) return;   // STATUS_TIMEOUT
+  static std::atomic<uint64_t> s_timeouts{0};
+  const uint64_t n = s_timeouts.fetch_add(1) + 1;
+  if (n <= 3 || n % 100 == 0)
+    REXLOG_WARN("gow2_audio_mixer_wait_ms: the game's audio mixer did not answer within {} ms - the frame goes to the "
+                "output anyway so the sound keeps going (GitHub #554; {} time(s) so far)",
+                REXCVAR_GET(gow2_audio_mixer_wait_ms), n);
+}
+
+// GitHub #525: depth of field without its blur. In these games depth of field, bloom and the colour grading are one
+// post-process pass, so DepthOfField=False also drops the grading (a brighter, cleaner picture). This leaves the pass on
+// and only zeroes the two blur limits the engine sends to its shader (FDOFShaderParameters: MinMaxBlurClamp x = the
+// most near blur, y = the most far blur; PackedParameters - focus distance, radius, exponent - untouched), so nothing
+// is blurred and the grading and bloom stay. Found by decompiling the parameter set in each game (same function, four
+// builds). Launcher: Depth of field "On - no blur".
+// Site: the DOF parameter set (sub_822E27E8, after its bind sub_822E2770): f4 / f5 = the near / far blur limits.
+REXCVAR_DEFINE_BOOL(gow2_dof_no_blur, false, "Gears2",
+                    "GitHub #525: depth of field stays on (colour grading and bloom kept) but blurs nothing");
+void Gow2DofNoBlur(PPCRegister& f4, PPCRegister& f5) {   // first instruction of sub_822E27E8
+  static const bool on = REXCVAR_GET(gow2_dof_no_blur);
+  if (!on) return;
+  f4.f64 = 0.0;
+  f5.f64 = 0.0;
+}

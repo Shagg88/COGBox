@@ -1164,7 +1164,6 @@ resume = 再開
 # 0.4.9: Launcher: 4:3, FSR on Vulkan, DLSS model, frame generation
 Aspect ratio = アスペクト比
 Auto = 自動
-16:10 and 4:3 tell the game the screen's shape, so it makes a picture of that shape and lays out its HUD itself (16:10: a taller view, for a Steam Deck or a 16:10 laptop). Auto = 16:10 on a 16:10 screen, else 16:9 (4:3 is untested: choose it yourself). Not with Ultrawide. = 16:10 と 4:3 は画面の形をゲームに伝えるため、ゲーム自体がその形の映像を作り、HUD を配置します（16:10：縦に広い視界。Steam Deck や 16:10 のノート PC 向け）。自動 = 16:10 の画面では 16:10、それ以外は 16:9（4:3 は未検証：自分で選んでください）。ウルトラワイドとは併用できません。
 needs the next runtime (SDK patch 70) = 次のランタイムが必要です（SDK パッチ 70）
 not checked yet = まだ確認していません
 this build has no DLSS file = このビルドには DLSS ファイルがありません
@@ -2052,3 +2051,82 @@ sharpest for your screen = この画面で最も鮮明
 With Ultrawide on, each choice draws a wider but shorter picture than its name - its real size is shown next to it. Pick the one marked "sharpest for your screen": a smaller one is stretched up and looks blurry. = ウルトラワイドがオンのとき、各選択肢は名前より横長で低い画像を描きます。実際のサイズが横に表示されます。「この画面で最も鮮明」と付いたものを選んでください。小さいものは引き伸ばされてぼやけます。
 Show render details = 描画の詳細を表示
 One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom). = ゲームの上に 1 本のバーですべてを表示します: フレームレート、グラフィックス API とグラフィックカード、画面に対してゲームが描く画像サイズ、実際に動いているアンチエイリアスやアップスケーラー、CPU / GPU / ビデオメモリ / メモリの使用量。設定ではなくゲーム自体から取得します。FPS バーも自動でオンになります (下を選んでいなければ上)。
+On - no blur = オン - ぼかしなし
+The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only changes anything above 720p. On - no blur (GitHub #525): nothing is blurred, but the game's dark colour grading and bloom stay (Off drops them too, as they are one effect with depth of field). = 遠くやピントの外れた部分のぼかしです（カットシーン、エイム時）。オン - 高精細（Gears 3とJudgment）：ぼかしを、コンソールの720pの半分または4分の1を拡大したものではなく、レンダリング解像度で描画します。720pより上でのみ違いが出ます。 オン - ぼかしなし (GitHub #525): 何もぼかさず、ゲームの暗いカラーグレーディングとブルームは残します（オフにするとこれらも消えます。被写界深度と一つのエフェクトのためです）。
+Versus bots (Gears 1) = VS ボット (Gears 1)
+Gears 1 has no bots of its own: in a Versus match you host (Warzone, Execution, Assassination), this many bots join the smaller team at the start of the match, played by the campaign's Locust AI. A private match can then start with just you. Experimental. = Gears 1 には本来ボットがいません。あなたがホストする VS マッチ (ウォーゾーン、エクセキューション、アサシネーション) で、試合開始時にこの数のボットが人数の少ないチームに加わり、キャンペーンのローカスト AI が操作します。プライベートマッチを一人でも始められます。実験的。
+# 0.7.2: Versus bots per team, Fast menu animations, Players 3 / 4, Prepare partial result, update check, native Linux, save import / account delete
+Versus bots on COG = COG 側の対戦ボット
+Game's own (even teams) = ゲーム標準（均等なチーム）
+In a Versus match you host with bots: how many of the lobby's bots join COG; the rest join Locust. Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2. Versus only: Horde, Beast (Gears 3), Wingman and Training Grounds keep their own teams. = あなたがホストするボットありの対戦で、ロビーのボットのうち何体が COG に入るか。残りは Locust に入ります。例: COG にボット 2 体 + あなた 対 Locust のボット 5 体 → ロビーを 7 体、これを 2 に設定します。対戦のみ: ホード、ビースト (Gears 3)、ウイングマン、トレーニンググラウンドはそれぞれのチームのままです。
+COG bots' difficulty = COG ボットの難易度
+Locust bots' difficulty = Locust ボットの難易度
+In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = あなたがホストする対戦で、COG 側のボットの難易度。ゲーム標準: ロビーのボット難易度。ホード、ビースト、ウイングマン、トレーニンググラウンドでは使われません。
+In a Versus match you host: the difficulty of the bots on Locust. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = あなたがホストする対戦で、Locust 側のボットの難易度。ゲーム標準: ロビーのボット難易度。ホード、ビースト、ウイングマン、トレーニンググラウンドでは使われません。
+Casual = Casual
+Hardcore = Hardcore
+Insane = Insane
+Not in Gears 1 (no Versus bots there). = Gears 1 にはありません（対戦ボットがありません）。
+Fast menu animations = メニューアニメーションを高速化
+Menu animations play 8 times faster (the game's own UI animation multiplier), so screens, lists and pop-ups feel snappier. Original: the game as it shipped. = メニューのアニメーションが 8 倍速になり（ゲーム自身の UI アニメーション倍率）、画面、リスト、ポップアップがきびきび動きます。オリジナル: 発売時のままのゲーム。
+Gears 2 only. = Gears 2 のみ。
+This game's build allows two local players - 3 and 4 need its 0.7.2 build or newer. = このゲームのビルドはローカルプレイヤー 2 人までです - 3 人と 4 人には 0.7.2 以降のビルドが必要です。
+Shaders partly prepared = シェーダーの一部を準備しました
+{1}: {2} pipelines were prepared ({3} min {4} s). {5} recorded ones could not be prepared yet, because their shaders are saved the first time the game draws them. Play the areas you want once, then prepare again. = {1}: {2} 個のパイプラインを準備しました（{3} 分 {4} 秒）。記録済みの {5} 個はまだ準備できませんでした。シェーダーはゲームが初めて描画したときに保存されるためです。必要なエリアを一度プレイしてから、もう一度準備してください。
+Builds every shader your own play of this game has saved so far, once, so the graphics driver keeps them. The game also does this by itself each time it starts, so you only need it after a graphics driver update, or if you would rather wait here than at the game's start. The game window opens while it works, then closes by itself. = このゲームのあなたのプレイでこれまでに保存されたシェーダーをすべて一度だけ構築し、グラフィックドライバーに保持させます。ゲームも起動のたびに自動で同じことをするので、必要なのはグラフィックドライバーの更新後か、ゲームの起動時ではなくここで待ちたい場合だけです。処理中はゲームウィンドウが開き、終わると自動で閉じます。
+Nothing to prepare yet - play this game first; its shaders are saved as you play. = まだ準備するものがありません - まずこのゲームをプレイしてください。シェーダーはプレイ中に保存されます。
+The texture streaming pool. Bigger = fewer blurry textures waiting to sharpen and less stutter while textures load (Gears 2 especially). Large is the default. The larger sizes leave less memory for the rest of the game. Gears 2: Standard and Large can crash while the Riftworm chapter loads (GitHub #507) - switch to Game's own for that chapter. = テクスチャのストリーミングプール。大きいほど、くっきりするのを待つぼやけたテクスチャが減り、テクスチャ読み込み中のカクつきも減ります（特に Gears 2）。既定は大です。大きなサイズほどゲームの他の部分に残るメモリが減ります。Gears 2: 標準と大では Riftworm のチャプターの読み込み中にクラッシュすることがあります（GitHub #507）。そのチャプターではゲーム標準に切り替えてください。
+Apply = 適用
+- the latest version. = - 最新バージョンです。
+- couldn't check for updates (no update server answered). The log has the details. = - 更新を確認できませんでした（更新サーバーが応答しませんでした）。詳細はログにあります。
+- couldn't check for updates (GitHub didn't answer). = - 更新を確認できませんでした（GitHub が応答しませんでした）。
+(native Linux) = (ネイティブ Linux)
+Releases = リリース
+Native Linux build - no Wine or Proton = ネイティブ Linux ビルド - Wine や Proton なし
+Game Mode (gamescope) = ゲームモード (gamescope)
+- open the AppImage again to put the program files back. = - AppImage をもう一度開くとプログラムファイルが元に戻ります。
+Native game: = ネイティブのゲーム:
+COGBox on GitHub: releases (Windows and native Linux), the source and the tickets. Opens in your web browser. = GitHub の COGBox: リリース（Windows とネイティブ Linux）、ソースコード、チケット。Web ブラウザーで開きます。
+Native Linux build: frame generation isn't available (its AMD / NVIDIA libraries are Windows-only). = ネイティブ Linux ビルド: フレーム生成は使えません（AMD / NVIDIA のライブラリが Windows 専用のため）。
+Native Linux build only for now. = 今のところネイティブ Linux ビルドのみ。
+Not on Linux. = Linux では使えません。
+Native Linux build: it always runs on Vulkan. = ネイティブ Linux ビルド: 常に Vulkan で動作します。
+Native Linux build: Vulkan only. = ネイティブ Linux ビルド: Vulkan のみ。
+Native Linux build: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux. = ネイティブ Linux ビルド: NVIDIA DLSS フレーム生成には NVIDIA のドライバー、DirectX 12、Streamline が必要で、Linux では未検証です。
+On Linux the desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used. = Linux ではデスクトップか Steam Deck のゲームモードが画面を管理するため、ボーダーレス全画面を使います。
+On Linux: other PCs can't join a game you host yet - the games host on port 1000, and Linux keeps the ports below 1024 for administrator programs (games on this PC work). To allow it: sudo sysctl net.ipv4.ip_unprivileged_port_start=1000 = Linux の場合: あなたがホストするゲームに他の PC はまだ参加できません - ゲームはポート 1000 でホストし、Linux は 1024 未満のポートを管理者用プログラムに確保しているためです（この PC 上のゲームは動作します）。許可するには: sudo sysctl net.ipv4.ip_unprivileged_port_start=1000
+Needs a newer native build (AMD FSR 3.1 for Linux). = より新しいネイティブビルドが必要です（Linux 用 AMD FSR 3.1）。
+Upscaling filter = 拡大フィルター
+How the picture is enlarged to your screen when the game draws fewer lines than the screen has (720p on a 1080p or 1440p screen, the upscaled 1080p / 768p / 900p): Lanczos (as before) or AMD FidelityFX FSR 1.0 - edge-adaptive upscaling (EASU) followed by its sharpening (RCAS; Sharpening's strength, Medium if Off). Any GPU, light on performance. Not a temporal upscaler: no effect when the game draws at your screen's size or above. = ゲームが画面より少ないライン数で描画するとき（1080p や 1440p の画面での 720p、アップスケールされた 1080p / 768p / 900p）に、画面へどう拡大するか: Lanczos（従来どおり）または AMD FidelityFX FSR 1.0 - エッジ適応型の拡大（EASU）とその後のシャープ化（RCAS。強さはシャープ化の設定、オフなら中）。どの GPU でも使え、負荷は軽め。時間的アップスケーラーではないため、ゲームが画面サイズ以上で描画しているときは効果がありません。
+This .zip can't be read (damaged, or not a zip). = この .zip は読み込めません（破損しているか zip ではありません）。
+Not enough free space to unpack the .zip (it needs = .zip を展開する空き容量が足りません（必要:
+The .zip is damaged: = .zip が破損しています:
+didn't unpack. = を展開できませんでした。
+Unpacking the .zip = .zip を展開中
+the .desktop file couldn't be written = .desktop ファイルを書き込めませんでした
+(native) couldn't be started. = （ネイティブ）を起動できませんでした。
+Not started from the AppImage - download the new one from = AppImage から起動されていません - 新しいものをダウンロード:
+Couldn't download the update's checksum. Try again later. = 更新のチェックサムをダウンロードできませんでした。後でもう一度お試しください。
+Can't write beside the AppImage ( = AppImage の隣に書き込めません (
+) - is its folder writable? = ) - フォルダーに書き込めますか？
+The download failed ( = ダウンロードに失敗しました (
+Try again later. = 後でもう一度お試しください。
+The download didn't match its checksum - nothing was changed. Try again later. = ダウンロードがチェックサムと一致しませんでした - 何も変更されていません。後でもう一度お試しください。
+The native Linux build doesn't load nvngx_dlss.dll (a Windows DLL). = ネイティブ Linux ビルドは nvngx_dlss.dll（Windows の DLL）を読み込みません。
+Not available in the native Linux build. = ネイティブ Linux ビルドでは使えません。
+could not be written - left out. = を書き込めませんでした - 除外しました。
+Some saves could not be copied completely (is the disk full?). Nothing was imported - your current saves are unchanged. The partial copies are in = 一部のセーブを完全にはコピーできませんでした（ディスクがいっぱいですか？）。何もインポートしていません - 今のセーブはそのままです。不完全なコピーの場所:
+in the saves folder. = （セーブフォルダー内）。
+The online account was deleted on the server, but its file on this PC couldn't be moved aside (identity.json in that profile's folder) - delete it by hand. = オンラインアカウントはサーバー上で削除されましたが、この PC 上のファイルを退避できませんでした（そのプロフィールのフォルダー内の identity.json）- 手動で削除してください。
+Your online account was deleted on the server, but this PC couldn't finish cleaning up ( = オンラインアカウントはサーバー上で削除されましたが、この PC の後片付けを完了できませんでした (
+the launcher settings couldn't be saved = ランチャーの設定を保存できませんでした
+identity.json couldn't be moved aside = identity.json を退避できませんでした
+) - check that the COGBox folder isn't read-only. = ) - COGBox フォルダーが読み取り専用でないか確認してください。
+# 0.7.2: which file a title update mismatch is about (game files or title update)
+Your game files are the release COGBox is made for, so your disc image is fine - getting it again won't help. = ゲームファイルは COGBox が対象とするリリースなので、ディスクイメージに問題はありません - もう一度入手しても解決しません。
+The title update is the file that doesn't fit: use the title update from the console this disc was played on, or another copy of the one the About tab names. = 合わないのはタイトルアップデートのほうです: このディスクをプレイした本体のタイトルアップデートか、「情報」タブに表示されているものの別のコピーを使ってください。
+The title update is the one COGBox is made for; your game files are from another print or release of the game, so the disc image is the file that doesn't fit this title update. = タイトルアップデートは COGBox が対象とするものです。ゲームファイルが別のプレスまたはリリースのものなので、このタイトルアップデートに合わないのはディスクイメージのほうです。
+Camera shake (explosions) = カメラの揺れ（爆発）
+Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2: 近くで何かが爆発したときのカメラの揺れ（グレネード、ロケット、ブーマー、迫撃砲、樽）。オフで無くなります。他の揺れはそれぞれの設定のままです。
+Look acceleration = 視点の加速
+Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 と Judgment: 右スティックを倒し切ると少ししてカメラが加速し、エイムが不安定に感じられます。オフにするとスティックの位置ごとに一定の速度で回転します (GitHub #543)。

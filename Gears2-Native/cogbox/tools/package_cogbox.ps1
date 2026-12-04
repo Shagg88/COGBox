@@ -268,7 +268,8 @@ $rlj = Join-Path $cogbox 'recomplauncher.json'
 if (-not (Test-Path $rlj)) { throw 'cogbox\recomplauncher.json is missing' }
 try { $rlParsed = Get-Content -Raw -LiteralPath $rlj | ConvertFrom-Json } catch { throw "cogbox\recomplauncher.json is not valid JSON: $($_.Exception.Message)" }
 $rlProg = @($rlParsed.start.program); $rlArgs = @($rlParsed.games | ForEach-Object { $_.args[0] })
-if ($rlProg.Count -ne 1 -or $rlProg[0] -ne 'CogBox.exe' -or @($rlArgs | Where-Object { $_ -ne '--play' }).Count) { throw 'cogbox\recomplauncher.json must start CogBox.exe (our launcher) and every game with --play, never a game program' }
+# 0.7.2: native Linux (1d6aa714) lists AppRun too - the AppImage's own entry, which starts the same launcher.
+if ($rlProg.Count -lt 1 -or $rlProg[0] -ne 'CogBox.exe' -or @($rlProg | Select-Object -Skip 1 | Where-Object { $_ -ne 'AppRun' }).Count -or @($rlArgs | Where-Object { $_ -ne '--play' }).Count) { throw 'cogbox\recomplauncher.json must start CogBox.exe (our launcher; AppRun on Linux) and every game with --play, never a game program' }
 Copy-Item $rlj $stage
 # 0.7.0: the past releases' program-file hashes (see the old-files check above) for stale_files.cpp
 [IO.File]::WriteAllText((Join-Path $stage 'stale_known.txt'), ((@('# COGBox: SHA-256 of every program file an earlier COGBox release shipped (stale_files.cpp reads it beside CogBox.exe)') + $staleAll) -join "`r`n") + "`r`n")

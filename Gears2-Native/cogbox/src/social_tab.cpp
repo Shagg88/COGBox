@@ -239,7 +239,7 @@ void social_delete_poll(App &a)
     social_restart(a);
     if (aside && saved) set_message(a, tr("Your online account was deleted. Online play is off for this profile."), false);
     else set_message(a, tr("Your online account was deleted on the server, but this PC couldn't finish cleaning up (") +
-                         (aside ? std::string("the launcher settings couldn't be saved") : std::string("identity.json couldn't be moved aside")) +
+                         tr(aside ? std::string("the launcher settings couldn't be saved") : std::string("identity.json couldn't be moved aside")) +
                          tr(") - check that the COGBox folder isn't read-only."), true);
 }
 

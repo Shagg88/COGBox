@@ -1,0 +1,249 @@
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
+Subject: [PATCH] patch151 (GitHub #554): the audio health log (patch 145) also says what the audio worker is doing - inside the game's callback for N s, paused, or waiting N s for a credit - with each client's callbacks run, credits taken, given back and left
+
+diff --git a/include/rex/audio/audio_system.h b/include/rex/audio/audio_system.h
+--- a/include/rex/audio/audio_system.h
++++ b/include/rex/audio/audio_system.h
+@@ -28,6 +28,31 @@
+ 
+ namespace rex::audio {
+ 
++// COGBox SDK patch 151 (GitHub #554): what the audio worker is doing, read by the patch 145 health log. The worker
++// waits for a credit (one count of a client's semaphore = one frame the output has played), then runs the game's
++// audio callback on its own thread. A callback that blocks inside the game, credits that never come back and an output
++// that stopped asking all silence the game while it runs on; these read differently. Steady-clock ms, 0 = not now.
++struct AudioWorkerHealth {
++  static constexpr size_t kClients = 8;   // AudioSystem::kMaximumClientCount
++  struct Client {
++    std::atomic<const void*> semaphore{nullptr};   // the client's semaphore: how its output driver finds this slot
++    std::atomic<uint32_t> start{0};                // credits given at registration (audio_maxqframes)
++    std::atomic<uint64_t> consumed{0};             // credits the worker took
++    std::atomic<uint64_t> callbacks{0};            // callbacks run for this client
++    std::atomic<uint64_t> released{0};             // credits the output gave back
++  } clients[kClients];
++  std::atomic<int64_t> in_callback_since_ms{0};   // the game's callback runs since then
++  std::atomic<int64_t> waiting_since_ms{0};       // waiting for a credit since then
++  std::atomic<int64_t> paused_since_ms{0};        // paused (the runtime's own pause) since then
++  std::atomic<uint64_t> wait_timeouts{0};         // 500 ms waits that found no credit
++  std::atomic<uint32_t> last_callback{0};         // the game's callback address
++  std::atomic<uint32_t> last_client{0};
++};
++AudioWorkerHealth& GetAudioWorkerHealth();
++int64_t AudioHealthNowMs();
++void AudioHealthResetClient(size_t index, const void* semaphore, uint32_t start);   // before its credits are given
++void AudioHealthNoteReleased(const void* semaphore);                                // the output gave one back
++
+ constexpr memory::fourcc_t kAudioSaveSignature = memory::make_fourcc("XAUD");
+ 
+ class AudioDriver;
+diff --git a/src/audio/audio_system.cpp b/src/audio/audio_system.cpp
+--- a/src/audio/audio_system.cpp
++++ b/src/audio/audio_system.cpp
+@@ -9,6 +9,8 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <chrono>
++
+ #include <rex/assert.h>
+ #include <rex/audio/audio_driver.h>
+ #include <rex/audio/audio_system.h>
+@@ -42,6 +44,35 @@
+ 
+ namespace rex::audio {
+ 
++AudioWorkerHealth& GetAudioWorkerHealth() {   // patch 151
++  static AudioWorkerHealth health;
++  return health;
++}
++
++int64_t AudioHealthNowMs() {   // patch 151: the same clock as the patch 145 health thread
++  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
++      .count();
++}
++
++void AudioHealthResetClient(size_t index, const void* semaphore, uint32_t start) {   // patch 151
++  if (index >= AudioWorkerHealth::kClients) return;
++  AudioWorkerHealth::Client& c = GetAudioWorkerHealth().clients[index];
++  c.consumed.store(0);
++  c.callbacks.store(0);
++  c.released.store(0);
++  c.start.store(start);
++  c.semaphore.store(semaphore);
++}
++
++void AudioHealthNoteReleased(const void* semaphore) {   // patch 151
++  for (AudioWorkerHealth::Client& c : GetAudioWorkerHealth().clients) {
++    if (c.semaphore.load(std::memory_order_relaxed) == semaphore) {
++      c.released.fetch_add(1, std::memory_order_relaxed);
++      return;
++    }
++  }
++}
++
+ namespace {
+ constexpr std::chrono::milliseconds kWorkerShutdownTimeout{500};
+ }  // namespace
+@@ -106,8 +137,16 @@
+     // These handles signify the number of submitted samples. Once we reach
+     // 64 samples, we wait until our audio backend releases a semaphore
+     // (signaling a sample has finished playing)
++    AudioWorkerHealth& health = GetAudioWorkerHealth();   // patch 151
++    if (!health.waiting_since_ms.load(std::memory_order_relaxed))
++      health.waiting_since_ms.store(AudioHealthNowMs(), std::memory_order_relaxed);
+     auto result = rex::thread::WaitAny(wait_handles_, rex::countof(wait_handles_), true,
+                                        std::chrono::milliseconds(500));
++    if (result.first == rex::thread::WaitResult::kTimeout) {
++      health.wait_timeouts.fetch_add(1, std::memory_order_relaxed);   // still waiting (the 500 ms sleep below too)
++    } else {
++      health.waiting_since_ms.store(0, std::memory_order_relaxed);
++    }
+     if (result.first == rex::thread::WaitResult::kFailed) {
+       REXAPU_WARN("AudioWorker: WaitAny failed");
+       continue;
+@@ -123,7 +162,9 @@
+       // Shutdown event signaled.
+       if (paused_) {
+         pause_fence_.Signal();
++        GetAudioWorkerHealth().paused_since_ms.store(AudioHealthNowMs(), std::memory_order_relaxed);   // patch 151
+         thread::Wait(resume_event_.get(), false);
++        GetAudioWorkerHealth().paused_since_ms.store(0, std::memory_order_relaxed);
+       }
+ 
+       continue;
+@@ -133,6 +174,8 @@
+     bool pumped = false;
+     if (result.first == rex::thread::WaitResult::kSuccess) {
+       auto index = result.second;
++      if (index < AudioWorkerHealth::kClients)   // patch 151: one credit taken, whether a callback runs or not
++        health.clients[index].consumed.fetch_add(1, std::memory_order_relaxed);
+ 
+       auto global_lock = global_critical_region_.Acquire();
+       uint32_t client_callback = clients_[index].callback;
+@@ -146,8 +189,14 @@
+         }
+         SCOPE_profile_cpu_i("apu", "rex::audio::AudioSystem->client_callback");
+         uint64_t args[] = {client_callback_arg};
++        health.last_callback.store(client_callback, std::memory_order_relaxed);   // patch 151
++        health.last_client.store(static_cast<uint32_t>(index), std::memory_order_relaxed);
++        health.in_callback_since_ms.store(AudioHealthNowMs(), std::memory_order_relaxed);
+         function_dispatcher_->Execute(worker_thread_->thread_state(), client_callback, args,
+                                       rex::countof(args));
++        if (index < AudioWorkerHealth::kClients)
++          health.clients[index].callbacks.fetch_add(1, std::memory_order_relaxed);
++        health.in_callback_since_ms.store(0, std::memory_order_relaxed);
+         if (diag_pump_count < 10) {
+           REXAPU_DEBUG("AudioWorker: callback returned for client {}", index);
+         }
+@@ -241,6 +290,7 @@
+                queued_frames_);
+ 
+   auto client_semaphore = client_semaphores_[index].get();
++  AudioHealthResetClient(index, client_semaphore, static_cast<uint32_t>(queued_frames_));   // patch 151
+   auto ret = client_semaphore->Release(queued_frames_, nullptr);
+   assert_true(ret);
+ 
+@@ -354,6 +404,7 @@
+     client.in_use = true;
+ 
+     auto client_semaphore = client_semaphores_[id].get();
++    AudioHealthResetClient(id, client_semaphore, static_cast<uint32_t>(queued_frames_));   // patch 151
+     auto ret = client_semaphore->Release(queued_frames_, nullptr);
+     assert_true(ret);
+ 
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -21,6 +21,7 @@
+ #include <rex/audio/output_mix.h>
+ #include <string>
+ #include <string_view>
++#include <rex/audio/audio_system.h>  // patch 151
+ #include <rex/audio/sdl/sdl_audio_driver.h>
+ #include <rex/cvar.h>
+ #include <rex/dbg.h>
+@@ -383,6 +384,7 @@
+     for (uint32_t i = 0; i < consumed; ++i) {
+       const bool ret = semaphore_->Release(1, nullptr);
+       assert_true(ret);
++      if (ret) AudioHealthNoteReleased(semaphore_);   // patch 151
+       (void)ret;
+     }
+     if (allow_retry && clock::now() >= next_retry) {
+@@ -399,6 +401,34 @@
+ }
+ 
+ namespace {
++// patch 151: what the audio worker is doing now, and this output's client's credits (see AudioWorkerHealth).
++std::string WorkerState(int64_t now, const void* semaphore) {
++  const AudioWorkerHealth& w = GetAudioWorkerHealth();
++  const int64_t in_cb = w.in_callback_since_ms.load(std::memory_order_relaxed);
++  const int64_t waiting = w.waiting_since_ms.load(std::memory_order_relaxed);
++  const int64_t paused = w.paused_since_ms.load(std::memory_order_relaxed);
++  std::string state =
++      in_cb     ? fmt::format("inside the game's callback {:08X} (client {}) for {:.1f} s",
++                              w.last_callback.load(std::memory_order_relaxed),
++                              w.last_client.load(std::memory_order_relaxed), (now - in_cb) / 1000.0)
++      : paused  ? fmt::format("paused for {:.1f} s", (now - paused) / 1000.0)
++      : waiting ? fmt::format("waiting for a credit for {:.1f} s", (now - waiting) / 1000.0)
++                : std::string("running");
++  std::string credits = "client not found";
++  for (size_t i = 0; i < AudioWorkerHealth::kClients; ++i) {
++    const AudioWorkerHealth::Client& c = w.clients[i];
++    if (c.semaphore.load(std::memory_order_relaxed) != semaphore) continue;
++    const uint64_t consumed = c.consumed.load(std::memory_order_relaxed), released = c.released.load(std::memory_order_relaxed);
++    // credits the worker can still take: given at registration + given back - taken
++    credits = fmt::format("client {}: callbacks run {}, credits taken {}, given back {}, left {}", i,
++                          c.callbacks.load(std::memory_order_relaxed), consumed, released,
++                          int64_t(c.start.load(std::memory_order_relaxed)) + int64_t(released) - int64_t(consumed));
++    break;
++  }
++  return fmt::format("audio worker {} (500 ms waits with no credit so far: {}); {}", state,
++                     w.wait_timeouts.load(std::memory_order_relaxed), credits);
++}
++
+ int64_t HealthNowMs() {
+   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+       .count();
+@@ -427,13 +457,15 @@
+     const bool s_stop = ls && now - ls > 3000;
+     if (s_stop != submits_stopped) {
+       submits_stopped = s_stop;
+-      if (s_stop)
++      if (s_stop) {
+         REXAPU_WARN("audio health: the game has sent no audio for {:.1f} s (last at {:.1f} s into the run); SDL callbacks "
+                     "{} in that time, queue {} frames, stream {}",
+                     (now - ls) / 1000.0, (ls - start) / 1000.0, health_callbacks_.load() - c0, queued,
+                     stream ? "open" : "none (silent sink)");
+-      else
++        REXAPU_WARN("audio health: {}", WorkerState(now, semaphore_));   // patch 151
++      } else {
+         REXAPU_INFO("audio health: the game sends audio again");
++      }
+     }
+     // the output side: SDL stops asking (device lost / suspended under PulseAudio or PipeWire)
+     const bool c_stop = stream && lc && now - lc > 3000;
+@@ -446,6 +478,7 @@
+                     "the run); the game's frames wait ({} queued){}",
+                     name ? name : "?", (now - lc) / 1000.0, (lc - start) / 1000.0, queued,
+                     resumed ? "" : " - trying to resume the output once");
++        REXAPU_WARN("audio health: {}", WorkerState(now, semaphore_));   // patch 151
+         if (!resumed && dev) {
+           resumed = true;
+           const bool ok = SDL_ResumeAudioStreamDevice(stream);
+@@ -462,6 +495,7 @@
+                   "silence), {} failed puts, queue at most {} frames; stream {}",
+                   (now - last_summary) / 1000.0, s - s0, c - c0, z - z0, f - f0, health_queue_max_.exchange(0),
+                   stream ? "open" : "none (silent sink)");
++      REXAPU_INFO("audio health: {}", WorkerState(now, semaphore_));   // patch 151
+       s0 = s; c0 = c; z0 = z; f0 = f; last_summary = now;
+     }
+   }
+@@ -654,6 +688,7 @@
+ 
+       auto ret = driver->semaphore_->Release(1, nullptr);
+       assert_true(ret);
++      if (ret) AudioHealthNoteReleased(driver->semaphore_);   // patch 151
+       additional_amount -= len;
+     }
+   }

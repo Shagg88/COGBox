@@ -1168,7 +1168,6 @@ resume = продолжить
 # 0.4.9: Launcher: 4:3, FSR on Vulkan, DLSS model, frame generation
 Aspect ratio = Соотношение сторон
 Auto = Авто
-16:10 and 4:3 tell the game the screen's shape, so it makes a picture of that shape and lays out its HUD itself (16:10: a taller view, for a Steam Deck or a 16:10 laptop). Auto = 16:10 on a 16:10 screen, else 16:9 (4:3 is untested: choose it yourself). Not with Ultrawide. = 16:10 и 4:3 сообщают игре форму экрана, поэтому игра сама создаёт изображение этой формы и располагает HUD (16:10: более высокий обзор, для Steam Deck или ноутбука 16:10). Авто = 16:10 на экране 16:10, иначе 16:9 (4:3 не проверено: выбирайте сами). Не вместе со Сверхшироким.
 needs the next runtime (SDK patch 70) = нужна следующая среда выполнения (патч SDK 70)
 not checked yet = ещё не проверено
 this build has no DLSS file = в этой сборке нет файла DLSS
@@ -2054,3 +2053,82 @@ sharpest for your screen = самая чёткая для вашего экра�
 With Ultrawide on, each choice draws a wider but shorter picture than its name - its real size is shown next to it. Pick the one marked "sharpest for your screen": a smaller one is stretched up and looks blurry. = С Ultrawide каждый вариант рисует картинку шире, но ниже, чем в названии, - настоящий размер указан рядом. Выберите отмеченный «самая чёткая для вашего экрана»: меньший растягивается и выглядит размыто.
 Show render details = Показывать детали рендера
 One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom). = Одна полоса поверх игры со всем сразу: частота кадров, графический API и видеокарта, размер картинки, которую рисует игра, относительно экрана, реально работающее сглаживание или апскейлер и загрузка CPU / GPU / видеопамяти / памяти - из самой игры, а не из настроек. Сама включает полосу FPS (сверху, если вы не выбрали снизу).
+On - no blur = Вкл. - без размытия
+The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only changes anything above 720p. On - no blur (GitHub #525): nothing is blurred, but the game's dark colour grading and bloom stay (Off drops them too, as they are one effect with depth of field). = Размытие дальних / не в фокусе областей (ролики, прицеливание). Вкл. - чёткая (Gears 3 и Judgment): размытие рисуется в разрешении рендеринга, а не в увеличенной половине или четверти 720p консоли - что-то меняется только выше 720p. Вкл. - без размытия (GitHub #525): ничего не размывается, но тёмная цветокоррекция и свечение игры остаются (Выкл. убирает и их, так как это один эффект с глубиной резкости).
+Versus bots (Gears 1) = Боты в Versus (Gears 1)
+Gears 1 has no bots of its own: in a Versus match you host (Warzone, Execution, Assassination), this many bots join the smaller team at the start of the match, played by the campaign's Locust AI. A private match can then start with just you. Experimental. = В Gears 1 нет своих ботов: в матче Versus, который вы создаёте (Warzone, Execution, Assassination), столько ботов присоединяется к меньшей команде в начале матча под управлением ИИ Саранчи из кампании. Тогда частный матч можно начать и в одиночку. Экспериментально.
+# 0.7.2: Versus bots per team, Fast menu animations, Players 3 / 4, Prepare partial result, update check, native Linux, save import / account delete
+Versus bots on COG = Боты Versus за COG
+Game's own (even teams) = Встроенная в игру (равные команды)
+In a Versus match you host with bots: how many of the lobby's bots join COG; the rest join Locust. Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2. Versus only: Horde, Beast (Gears 3), Wingman and Training Grounds keep their own teams. = В матче Versus с ботами, который вы проводите сами: сколько ботов лобби играет за COG; остальные играют за Locust. Пример: 2 бота за COG + вы против 5 ботов Locust - поставьте в лобби 7 ботов, а здесь 2. Только Versus: «Орда», «Зверь» (Gears 3), Wingman и Training Grounds сохраняют свои команды.
+COG bots' difficulty = Сложность ботов COG
+Locust bots' difficulty = Сложность ботов Locust
+In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = В матче Versus, который вы проводите сами: сложность ботов за COG. Встроенная в игру: сложность ботов из лобби. Не в «Орде», «Звере», Wingman и Training Grounds.
+In a Versus match you host: the difficulty of the bots on Locust. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = В матче Versus, который вы проводите сами: сложность ботов за Locust. Встроенная в игру: сложность ботов из лобби. Не в «Орде», «Звере», Wingman и Training Grounds.
+Casual = Лёгкий
+Hardcore = Хардкор
+Insane = Безумие
+Not in Gears 1 (no Versus bots there). = Нет в Gears 1 (там нет ботов Versus).
+Fast menu animations = Быстрые анимации меню
+Menu animations play 8 times faster (the game's own UI animation multiplier), so screens, lists and pop-ups feel snappier. Original: the game as it shipped. = Анимации меню идут в 8 раз быстрее (собственный множитель анимации интерфейса игры), поэтому экраны, списки и всплывающие окна кажутся отзывчивее. Оригинал: игра в том виде, в каком вышла.
+Gears 2 only. = Только Gears 2.
+This game's build allows two local players - 3 and 4 need its 0.7.2 build or newer. = Сборка этой игры допускает двух локальных игроков - для 3 и 4 нужна её сборка 0.7.2 или новее.
+Shaders partly prepared = Шейдеры подготовлены частично
+{1}: {2} pipelines were prepared ({3} min {4} s). {5} recorded ones could not be prepared yet, because their shaders are saved the first time the game draws them. Play the areas you want once, then prepare again. = {1}: подготовлено конвейеров: {2} ({3} мин {4} с). {5} записанных пока подготовить не удалось: их шейдеры сохраняются, когда игра впервые их рисует. Сыграйте нужные участки один раз, затем подготовьте снова.
+Builds every shader your own play of this game has saved so far, once, so the graphics driver keeps them. The game also does this by itself each time it starts, so you only need it after a graphics driver update, or if you would rather wait here than at the game's start. The game window opens while it works, then closes by itself. = Один раз собирает все шейдеры, которые ваша игра в эту игру уже сохранила, чтобы графический драйвер их запомнил. Игра и сама делает это при каждом запуске, так что это нужно только после обновления графического драйвера или если вы предпочитаете подождать здесь, а не при запуске игры. Пока идёт работа, открывается окно игры, затем оно закрывается само.
+Nothing to prepare yet - play this game first; its shaders are saved as you play. = Пока нечего подготавливать - сначала поиграйте в эту игру; её шейдеры сохраняются во время игры.
+The texture streaming pool. Bigger = fewer blurry textures waiting to sharpen and less stutter while textures load (Gears 2 especially). Large is the default. The larger sizes leave less memory for the rest of the game. Gears 2: Standard and Large can crash while the Riftworm chapter loads (GitHub #507) - switch to Game's own for that chapter. = Пул потоковой загрузки текстур. Больше - меньше размытых текстур, ждущих чёткости, и меньше подтормаживаний при загрузке текстур (особенно в Gears 2). По умолчанию - Большая. Большие размеры оставляют меньше памяти остальной игре. Gears 2: Стандартная и Большая могут вылетать при загрузке главы с Riftworm (GitHub #507) - для этой главы переключитесь на Встроенная в игру.
+Apply = Применить
+- the latest version. = - последняя версия.
+- couldn't check for updates (no update server answered). The log has the details. = - не удалось проверить обновления (ни один сервер обновлений не ответил). Подробности в журнале.
+- couldn't check for updates (GitHub didn't answer). = - не удалось проверить обновления (GitHub не ответил).
+(native Linux) = (нативный Linux)
+Releases = Релизы
+Native Linux build - no Wine or Proton = Нативная сборка для Linux - без Wine и Proton
+Game Mode (gamescope) = Игровой режим (gamescope)
+- open the AppImage again to put the program files back. = - откройте AppImage снова, чтобы вернуть файлы программы.
+Native game: = Нативная игра:
+COGBox on GitHub: releases (Windows and native Linux), the source and the tickets. Opens in your web browser. = COGBox на GitHub: релизы (Windows и нативный Linux), исходный код и тикеты. Открывается в браузере.
+Native Linux build: frame generation isn't available (its AMD / NVIDIA libraries are Windows-only). = Нативная сборка для Linux: генерация кадров недоступна (её библиотеки AMD / NVIDIA есть только для Windows).
+Native Linux build only for now. = Пока только в нативной сборке для Linux.
+Not on Linux. = Недоступно в Linux.
+Native Linux build: it always runs on Vulkan. = Нативная сборка для Linux: всегда работает на Vulkan.
+Native Linux build: Vulkan only. = Нативная сборка для Linux: только Vulkan.
+Native Linux build: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux. = Нативная сборка для Linux: генерации кадров NVIDIA DLSS нужны драйвер NVIDIA, DirectX 12 и Streamline, в Linux не проверено.
+On Linux the desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used. = В Linux экраном управляет рабочий стол или игровой режим Steam Deck, поэтому используется полноэкранный режим без рамки.
+On Linux: other PCs can't join a game you host yet - the games host on port 1000, and Linux keeps the ports below 1024 for administrator programs (games on this PC work). To allow it: sudo sysctl net.ipv4.ip_unprivileged_port_start=1000 = В Linux: другие ПК пока не могут подключиться к игре, которую вы проводите, - игры принимают подключения на порту 1000, а Linux оставляет порты ниже 1024 программам администратора (игры на этом ПК работают). Чтобы разрешить: sudo sysctl net.ipv4.ip_unprivileged_port_start=1000
+Needs a newer native build (AMD FSR 3.1 for Linux). = Нужна более новая нативная сборка (AMD FSR 3.1 для Linux).
+Upscaling filter = Фильтр масштабирования
+How the picture is enlarged to your screen when the game draws fewer lines than the screen has (720p on a 1080p or 1440p screen, the upscaled 1080p / 768p / 900p): Lanczos (as before) or AMD FidelityFX FSR 1.0 - edge-adaptive upscaling (EASU) followed by its sharpening (RCAS; Sharpening's strength, Medium if Off). Any GPU, light on performance. Not a temporal upscaler: no effect when the game draws at your screen's size or above. = Как изображение увеличивается до вашего экрана, когда игра рисует меньше строк, чем у экрана (720p на экране 1080p или 1440p, масштабированные 1080p / 768p / 900p): Lanczos (как раньше) или AMD FidelityFX FSR 1.0 - масштабирование с учётом краёв (EASU), затем его повышение резкости (RCAS; сила из Резкости, Средняя, если выключена). Любой GPU, мало нагружает. Не временной апскейлер: без эффекта, когда игра рисует в размере экрана или больше.
+This .zip can't be read (damaged, or not a zip). = Этот .zip не читается (повреждён или это не zip).
+Not enough free space to unpack the .zip (it needs = Недостаточно свободного места, чтобы распаковать .zip (нужно
+The .zip is damaged: = .zip повреждён:
+didn't unpack. = не распаковался.
+Unpacking the .zip = Распаковка .zip
+the .desktop file couldn't be written = не удалось записать файл .desktop
+(native) couldn't be started. = (нативный) не удалось запустить.
+Not started from the AppImage - download the new one from = Запущено не из AppImage - скачайте новый с
+Couldn't download the update's checksum. Try again later. = Не удалось скачать контрольную сумму обновления. Попробуйте позже.
+Can't write beside the AppImage ( = Не удаётся записать рядом с AppImage (
+) - is its folder writable? = ) - доступна ли его папка для записи?
+The download failed ( = Загрузка не удалась (
+Try again later. = Попробуйте позже.
+The download didn't match its checksum - nothing was changed. Try again later. = Загрузка не совпала с контрольной суммой - ничего не изменено. Попробуйте позже.
+The native Linux build doesn't load nvngx_dlss.dll (a Windows DLL). = Нативная сборка для Linux не загружает nvngx_dlss.dll (это DLL для Windows).
+Not available in the native Linux build. = Недоступно в нативной сборке для Linux.
+could not be written - left out. = не удалось записать - пропущено.
+Some saves could not be copied completely (is the disk full?). Nothing was imported - your current saves are unchanged. The partial copies are in = Некоторые сохранения не удалось скопировать полностью (диск заполнен?). Ничего не импортировано - ваши текущие сохранения не изменены. Неполные копии находятся в
+in the saves folder. = в папке сохранений.
+The online account was deleted on the server, but its file on this PC couldn't be moved aside (identity.json in that profile's folder) - delete it by hand. = Онлайн-аккаунт удалён на сервере, но его файл на этом ПК не удалось убрать в сторону (identity.json в папке этого профиля) - удалите его вручную.
+Your online account was deleted on the server, but this PC couldn't finish cleaning up ( = Ваш онлайн-аккаунт удалён на сервере, но этот ПК не смог завершить очистку (
+the launcher settings couldn't be saved = не удалось сохранить настройки лаунчера
+identity.json couldn't be moved aside = не удалось убрать в сторону identity.json
+) - check that the COGBox folder isn't read-only. = ) - проверьте, что папка COGBox не только для чтения.
+# 0.7.2: which file a title update mismatch is about (game files or title update)
+Your game files are the release COGBox is made for, so your disc image is fine - getting it again won't help. = Ваши файлы игры - та версия, для которой сделан COGBox, так что образ диска в порядке - искать его заново не поможет.
+The title update is the file that doesn't fit: use the title update from the console this disc was played on, or another copy of the one the About tab names. = Не подходит именно обновление: возьмите обновление с консоли, на которой играли с этого диска, или другую копию того, что указано на вкладке «О программе».
+The title update is the one COGBox is made for; your game files are from another print or release of the game, so the disc image is the file that doesn't fit this title update. = Обновление - то, для которого сделан COGBox; ваши файлы игры из другого тиража или версии игры, так что к этому обновлению не подходит именно образ диска.
+Camera shake (explosions) = Тряска камеры (взрывы)
+Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2: рывок камеры, когда рядом что-то взрывается (гранаты, ракеты, Бумеры, миномёты, бочки). Выкл. убирает его; у остальной тряски свои настройки.
+Look acceleration = Ускорение обзора
+Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 и Judgment: если держать правый стик до упора, через мгновение камера ускоряется, и прицеливание становится неравномерным. Выкл. поворачивает с постоянной скоростью для каждого положения стика (GitHub #543).

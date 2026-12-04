@@ -1164,7 +1164,6 @@ resume = 继续
 # 0.4.9: Launcher: 4:3, FSR on Vulkan, DLSS model, frame generation
 Aspect ratio = 宽高比
 Auto = 自动
-16:10 and 4:3 tell the game the screen's shape, so it makes a picture of that shape and lays out its HUD itself (16:10: a taller view, for a Steam Deck or a 16:10 laptop). Auto = 16:10 on a 16:10 screen, else 16:9 (4:3 is untested: choose it yourself). Not with Ultrawide. = 16:10 和 4:3 会告诉游戏屏幕的形状，游戏会自行生成该形状的画面并排布 HUD（16:10：更高的视野，适合 Steam Deck 或 16:10 笔记本）。自动 = 在 16:10 屏幕上为 16:10，否则为 16:9（4:3 未经测试：请自行选择）。不能与超宽屏同时使用。
 needs the next runtime (SDK patch 70) = 需要下一个运行时(SDK 补丁 70)
 not checked yet = 尚未检查
 this build has no DLSS file = 此版本没有 DLSS 文件
@@ -2052,3 +2051,82 @@ sharpest for your screen = 最适合你屏幕的清晰度
 With Ultrawide on, each choice draws a wider but shorter picture than its name - its real size is shown next to it. Pick the one marked "sharpest for your screen": a smaller one is stretched up and looks blurry. = 开启超宽屏时，每个选项绘制的画面比名称更宽但更矮，实际尺寸显示在旁边。请选择标有“最适合你屏幕的清晰度”的选项：较小的会被拉伸，看起来模糊。
 Show render details = 显示渲染详情
 One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom). = 游戏上方一条栏显示全部信息：帧率、图形 API 和显卡、游戏实际绘制的画面尺寸与屏幕尺寸、实际使用的抗锯齿或放大器，以及 CPU / GPU / 显存 / 内存占用——来自游戏本身，而非设置。会自动打开 FPS 条（默认在顶部，除非你选了底部）。
+On - no blur = 开 - 无模糊
+The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only changes anything above 720p. On - no blur (GitHub #525): nothing is blurred, but the game's dark colour grading and bloom stay (Off drops them too, as they are one effect with depth of field). = 远处 / 失焦区域的模糊（过场动画、瞄准）。开 - 清晰（Gears 3 和 Judgment）：模糊以渲染分辨率绘制，而不是放大主机的 720p 一半或四分之一分辨率——只有高于 720p 时才有区别。 开 - 无模糊 (GitHub #525)：不进行任何模糊，但保留游戏的暗色调色和泛光（关闭会一并去掉它们，因为它们与景深是同一个效果）。
+Versus bots (Gears 1) = 对战机器人 (Gears 1)
+Gears 1 has no bots of its own: in a Versus match you host (Warzone, Execution, Assassination), this many bots join the smaller team at the start of the match, played by the campaign's Locust AI. A private match can then start with just you. Experimental. = Gears 1 本身没有机器人：在你主持的对战比赛（战区、处决、暗杀）中，比赛开始时这么多机器人会加入人数较少的一方，由战役中的兽族 AI 控制。这样私人比赛也可以只有你一人开始。实验性。
+# 0.7.2: Versus bots per team, Fast menu animations, Players 3 / 4, Prepare partial result, update check, native Linux, save import / account delete
+Versus bots on COG = COG 方的对战机器人
+Game's own (even teams) = 游戏自带（平均分队）
+In a Versus match you host with bots: how many of the lobby's bots join COG; the rest join Locust. Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2. Versus only: Horde, Beast (Gears 3), Wingman and Training Grounds keep their own teams. = 在你主持的带机器人的对战中：大厅里的机器人有多少加入 COG；其余加入兽族（Locust）。例如：COG 方 2 个机器人 + 你，对阵 5 个兽族机器人 → 大厅设为 7 个机器人，此项设为 2。仅限对战：部落模式、野兽模式（Gears 3）、僚机模式和训练场保持各自的队伍。
+COG bots' difficulty = COG 机器人难度
+Locust bots' difficulty = 兽族机器人难度
+In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = 在你主持的对战中：COG方机器人的难度。游戏自带：大厅的机器人难度。不适用于部落模式、野兽模式、僚机模式和训练场。
+In a Versus match you host: the difficulty of the bots on Locust. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = 在你主持的对战中：兽族方机器人的难度。游戏自带：大厅的机器人难度。不适用于部落模式、野兽模式、僚机模式和训练场。
+Casual = 休闲
+Hardcore = 硬核
+Insane = 疯狂
+Not in Gears 1 (no Versus bots there). = Gears 1 中没有（那里没有对战机器人）。
+Fast menu animations = 快速菜单动画
+Menu animations play 8 times faster (the game's own UI animation multiplier), so screens, lists and pop-ups feel snappier. Original: the game as it shipped. = 菜单动画加快 8 倍（游戏自带的界面动画倍率），界面、列表和弹窗更加利落。原版：游戏发售时的样子。
+Gears 2 only. = 仅限 Gears 2。
+This game's build allows two local players - 3 and 4 need its 0.7.2 build or newer. = 此游戏的版本只允许两名本地玩家——3 人和 4 人需要它的 0.7.2 或更新版本。
+Shaders partly prepared = 着色器已部分准备
+{1}: {2} pipelines were prepared ({3} min {4} s). {5} recorded ones could not be prepared yet, because their shaders are saved the first time the game draws them. Play the areas you want once, then prepare again. = {1}：已准备 {2} 个管线（{3} 分 {4} 秒）。有 {5} 个已记录的管线暂时无法准备，因为它们的着色器要在游戏第一次绘制时才会保存。先把想要的区域玩一遍，再重新准备。
+Builds every shader your own play of this game has saved so far, once, so the graphics driver keeps them. The game also does this by itself each time it starts, so you only need it after a graphics driver update, or if you would rather wait here than at the game's start. The game window opens while it works, then closes by itself. = 把你游玩此游戏至今保存的每个着色器构建一次，让显卡驱动保留它们。游戏每次启动时也会自动这样做，所以只有在更新显卡驱动之后，或者你宁愿在这里等待而不是在游戏启动时等待时才需要它。处理期间游戏窗口会打开，完成后自动关闭。
+Nothing to prepare yet - play this game first; its shaders are saved as you play. = 还没有可准备的内容——先玩一下这个游戏；它的着色器会在游玩时保存。
+The texture streaming pool. Bigger = fewer blurry textures waiting to sharpen and less stutter while textures load (Gears 2 especially). Large is the default. The larger sizes leave less memory for the rest of the game. Gears 2: Standard and Large can crash while the Riftworm chapter loads (GitHub #507) - switch to Game's own for that chapter. = 纹理流送池。越大，等待变清晰的模糊纹理越少，纹理加载时的卡顿也越少（尤其是 Gears 2）。默认为大。较大的尺寸会给游戏其余部分留下更少的内存。Gears 2：标准和大在加载 Riftworm 章节时可能崩溃（GitHub #507）——该章节请改用游戏自带。
+Apply = 应用
+- the latest version. = - 最新版本。
+- couldn't check for updates (no update server answered). The log has the details. = - 无法检查更新（没有更新服务器响应）。详情见日志。
+- couldn't check for updates (GitHub didn't answer). = - 无法检查更新（GitHub 没有响应）。
+(native Linux) = （原生 Linux）
+Releases = 发布
+Native Linux build - no Wine or Proton = 原生 Linux 版本——无需 Wine 或 Proton
+Game Mode (gamescope) = 游戏模式 (gamescope)
+- open the AppImage again to put the program files back. = - 再次打开 AppImage 即可放回程序文件。
+Native game: = 原生游戏：
+COGBox on GitHub: releases (Windows and native Linux), the source and the tickets. Opens in your web browser. = GitHub 上的 COGBox：发布版（Windows 和原生 Linux）、源代码和工单。在网页浏览器中打开。
+Native Linux build: frame generation isn't available (its AMD / NVIDIA libraries are Windows-only). = 原生 Linux 版本：帧生成不可用（其 AMD / NVIDIA 库仅限 Windows）。
+Native Linux build only for now. = 目前仅限原生 Linux 版本。
+Not on Linux. = 在 Linux 下不可用。
+Native Linux build: it always runs on Vulkan. = 原生 Linux 版本：始终使用 Vulkan 运行。
+Native Linux build: Vulkan only. = 原生 Linux 版本：仅限 Vulkan。
+Native Linux build: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux. = 原生 Linux 版本：NVIDIA DLSS 帧生成需要 NVIDIA 驱动、DirectX 12 和 Streamline，未在 Linux 上测试。
+On Linux the desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used. = 在 Linux 下，屏幕由桌面或 Steam Deck 的游戏模式管理，因此使用无边框全屏。
+On Linux: other PCs can't join a game you host yet - the games host on port 1000, and Linux keeps the ports below 1024 for administrator programs (games on this PC work). To allow it: sudo sysctl net.ipv4.ip_unprivileged_port_start=1000 = 在 Linux 下：其他电脑暂时无法加入你主持的游戏——游戏在端口 1000 上主持，而 Linux 把 1024 以下的端口留给管理员程序（本机上的游戏可以运行）。要允许：sudo sysctl net.ipv4.ip_unprivileged_port_start=1000
+Needs a newer native build (AMD FSR 3.1 for Linux). = 需要更新的原生版本（Linux 版 AMD FSR 3.1）。
+Upscaling filter = 放大滤镜
+How the picture is enlarged to your screen when the game draws fewer lines than the screen has (720p on a 1080p or 1440p screen, the upscaled 1080p / 768p / 900p): Lanczos (as before) or AMD FidelityFX FSR 1.0 - edge-adaptive upscaling (EASU) followed by its sharpening (RCAS; Sharpening's strength, Medium if Off). Any GPU, light on performance. Not a temporal upscaler: no effect when the game draws at your screen's size or above. = 当游戏绘制的行数少于屏幕时（1080p 或 1440p 屏幕上的 720p、放大后的 1080p / 768p / 900p），画面如何放大到屏幕：Lanczos（与以前相同）或 AMD FidelityFX FSR 1.0——边缘自适应放大（EASU），随后进行锐化（RCAS；强度取自锐化设置，关闭时为中）。任何 GPU 均可，性能开销小。不是时间性放大器：游戏以屏幕尺寸或更高分辨率绘制时没有效果。
+This .zip can't be read (damaged, or not a zip). = 无法读取此 .zip（已损坏，或不是 zip）。
+Not enough free space to unpack the .zip (it needs = 可用空间不足，无法解压 .zip（需要
+The .zip is damaged: = .zip 已损坏：
+didn't unpack. = 未能解压。
+Unpacking the .zip = 正在解压 .zip
+the .desktop file couldn't be written = 无法写入 .desktop 文件
+(native) couldn't be started. = （原生）无法启动。
+Not started from the AppImage - download the new one from = 不是从 AppImage 启动的——请从此处下载新版：
+Couldn't download the update's checksum. Try again later. = 无法下载更新的校验和。请稍后再试。
+Can't write beside the AppImage ( = 无法在 AppImage 旁写入（
+) - is its folder writable? = ）——它的文件夹可写吗？
+The download failed ( = 下载失败（
+Try again later. = 请稍后再试。
+The download didn't match its checksum - nothing was changed. Try again later. = 下载内容与校验和不符——没有做任何更改。请稍后再试。
+The native Linux build doesn't load nvngx_dlss.dll (a Windows DLL). = 原生 Linux 版本不会加载 nvngx_dlss.dll（Windows DLL）。
+Not available in the native Linux build. = 原生 Linux 版本中不可用。
+could not be written - left out. = 无法写入——已略过。
+Some saves could not be copied completely (is the disk full?). Nothing was imported - your current saves are unchanged. The partial copies are in = 部分存档未能完整复制（磁盘满了吗？）。没有导入任何内容——你当前的存档未改变。不完整的副本位于
+in the saves folder. = （在存档文件夹中）。
+The online account was deleted on the server, but its file on this PC couldn't be moved aside (identity.json in that profile's folder) - delete it by hand. = 在线账号已在服务器上删除，但它在这台电脑上的文件无法移走（该档案文件夹中的 identity.json）——请手动删除。
+Your online account was deleted on the server, but this PC couldn't finish cleaning up ( = 你的在线账号已在服务器上删除，但这台电脑未能完成清理（
+the launcher settings couldn't be saved = 无法保存启动器设置
+identity.json couldn't be moved aside = 无法移走 identity.json
+) - check that the COGBox folder isn't read-only. = ）——请检查 COGBox 文件夹是否为只读。
+# 0.7.2: which file a title update mismatch is about (game files or title update)
+Your game files are the release COGBox is made for, so your disc image is fine - getting it again won't help. = 你的游戏文件正是 COGBox 所针对的版本，所以光盘镜像没有问题——重新获取它也无济于事。
+The title update is the file that doesn't fit: use the title update from the console this disc was played on, or another copy of the one the About tab names. = 不匹配的是游戏更新文件：请使用玩过这张光盘的主机上的游戏更新，或“关于”页所列更新的另一份副本。
+The title update is the one COGBox is made for; your game files are from another print or release of the game, so the disc image is the file that doesn't fit this title update. = 游戏更新正是 COGBox 所针对的版本；你的游戏文件来自该游戏的另一批次或另一版本，所以与此更新不匹配的是光盘镜像。
+Camera shake (explosions) = 镜头抖动(爆炸)
+Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2：附近发生爆炸时镜头的震动（手雷、火箭、Boomer、迫击炮、油桶）。关闭即可去除；其他抖动保留各自的选项。
+Look acceleration = 视角加速
+Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 和 Judgment：右摇杆推到底时，镜头会在片刻后加速，使瞄准感觉不均匀。关闭后每个摇杆位置都以恒定速度转动 (GitHub #543)。

@@ -410,3 +410,9 @@ registers = ["r4", "r28"]
 address = 0x82975320  # patch 0066: `bl 82B05DC8` in the pixel-shader constructor 829751C0 (TU6)
 name = "Gow3ShaderCreatedPixel"
 registers = ["r4", "r27"]
+
+# GitHub #525: depth of field without its blur (game_patches.cpp Gow3DofNoBlur, --gow3_dof_no_blur).
+[[entrypoint.midasm_hook]]
+address = 0x823713B4  # `blr` of the leaf that fills the DOF shader vectors
+name = "Gow3DofNoBlur"
+registers = ["r4"]

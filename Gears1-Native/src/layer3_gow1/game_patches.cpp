@@ -1100,3 +1100,19 @@ extern "C" void sub_829F4538(PPCContext& ctx, uint8_t* base) {   // Sleep(ms): l
   }
   __imp__sub_829F4538(ctx, base);
 }
+
+// GitHub #525: depth of field without its blur. In these games depth of field, bloom and the colour grading are one
+// post-process pass, so DepthOfField=False also drops the grading (a brighter, cleaner picture). This leaves the pass on
+// and only zeroes the two blur limits the engine sends to its shader (FDOFShaderParameters: MinMaxBlurClamp x = the
+// most near blur, y = the most far blur; PackedParameters - focus distance, radius, exponent - untouched), so nothing
+// is blurred and the grading and bloom stay. Found by decompiling the parameter set in each game (same function, four
+// builds). Launcher: Depth of field "On - no blur".
+// Site: the DOF parameter set (sub_82538A40, after its bind sub_825389D0): f4 / f5 = the near / far blur limits.
+REXCVAR_DEFINE_BOOL(gow1_dof_no_blur, false, "Gears1",
+                    "GitHub #525: depth of field stays on (colour grading and bloom kept) but blurs nothing");
+void Gow1DofNoBlur(PPCRegister& f4, PPCRegister& f5) {   // first instruction of sub_82538A40
+  static const bool on = REXCVAR_GET(gow1_dof_no_blur);
+  if (!on) return;
+  f4.f64 = 0.0;
+  f5.f64 = 0.0;
+}

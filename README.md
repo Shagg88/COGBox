@@ -92,7 +92,7 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
 - **Windows 10 or 11, 64-bit** (or Linux / Steam Deck through Proton, or a Mac with Apple Silicon through CrossOver -
   both experimental).
 - **A 64-bit CPU with SSE4.2** (roughly 2009 or newer; since 0.7.0 no AVX2 needed).
-- **A graphics card with DirectX 12 (Shader Model 6.5 or newer) or Vulkan 1.3** (under Proton or the native Linux build:
+- **A graphics card with DirectX 12 (Shader Model 6.2 or newer) or Vulkan 1.3** (under Proton or the native Linux build:
   a recent Mesa or NVIDIA driver).
 - **Your own copy of each game** - a disc image (.iso), a Games on Demand copy or the disc's extracted files - and its
   **title update**, copied from your console's `Content\0000000000000000\<title ID>\000B0000\` folder

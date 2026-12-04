@@ -24,7 +24,7 @@ What you need
 - Windows 10 or 11, 64-bit - or Linux / Steam Deck through Proton, or a Mac with Apple Silicon through
   CrossOver (both experimental). A native Linux build is also available (experimental).
 - A 64-bit CPU with SSE4.2 (roughly 2009 or newer; since 0.7.0 no AVX2 needed).
-- A graphics card with DirectX 12 (Shader Model 6.5 or newer) or Vulkan 1.3 (under Proton or the native
+- A graphics card with DirectX 12 (Shader Model 6.2 or newer) or Vulkan 1.3 (under Proton or the native
   Linux build: a recent Mesa or NVIDIA driver).
 - Your own copy of the game, in one of these forms:
     * a disc image (.iso) of the US disc (the Japanese Gears of War 2 and Judgment discs work too),

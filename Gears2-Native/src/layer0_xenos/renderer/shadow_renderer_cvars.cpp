@@ -240,6 +240,9 @@ REXCVAR_DEFINE_INT32(gow2_renderer_load_hold_draws, 1, "Gears2",
 REXCVAR_DEFINE_BOOL(gow2_renderer_d3d12_sm65, false, "Gears2",
                     "0.6.1 (test): D3D12 runs with Shader Model 6.5 shaders even on a device with 6.6 - the path a card that "
                     "only has 6.5 takes");
+REXCVAR_DEFINE_INT32(gow2_renderer_d3d12_shader_model, 0, "Gears2",
+                    "0.7.2 (test): 62-66 = D3D12 runs with at most that Shader Model (6.2-6.6) even on a device with more - "
+                    "the path a card with only that one takes; 0 = the highest the device has");
 REXCVAR_DEFINE_BOOL(gow2_renderer_chapter_hold, false, "Gears2",
                     "0.6.1 (test, off by default). The recipe pack's pipelines whose pixel shader is in a package the "
                     "GAME has opened are 'wanted': they are translated and built before every other list's, also "

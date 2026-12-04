@@ -1539,3 +1539,21 @@ extern "C" void sub_82CF0150(PPCContext& ctx, uint8_t* base) {
   __imp__sub_82CF0150(ctx, base);
 }
 #endif  // GOW3_TU6
+
+// GitHub #525: depth of field without its blur. In these games depth of field, bloom and the colour grading are one
+// post-process pass, so DepthOfField=False also drops the grading (a brighter, cleaner picture). This leaves the pass on
+// and only zeroes the two blur limits the engine sends to its shader (FDOFShaderParameters: MinMaxBlurClamp x = the
+// most near blur, y = the most far blur; PackedParameters - focus distance, radius, exponent - untouched), so nothing
+// is blurred and the grading and bloom stay. Found by decompiling the parameter set in each game (same function, four
+// builds). Launcher: Depth of field "On - no blur".
+// Site: the `blr` of the leaf that fills the two shader vectors (0x823712D0, called by the set sub_823710C0): r4 = the vectors, MinMaxBlurClamp x / y at r4+0x10 / +0x14.
+REXCVAR_DEFINE_BOOL(gow3_dof_no_blur, false, "Gears3",
+                    "GitHub #525: depth of field stays on (colour grading and bloom kept) but blurs nothing");
+void Gow3DofNoBlur(PPCRegister& r4) {   // `blr` at 0x823713B4, after the vectors are stored
+  static const bool on = REXCVAR_GET(gow3_dof_no_blur);
+  if (!on) return;
+  auto* rt = rex::Runtime::instance();
+  if (!rt || r4.u32 < 0x10000) return;
+  uint8_t* p = rt->virtual_membase() + r4.u32 + 0x10;
+  for (int i = 0; i < 8; ++i) p[i] = 0;   // two big-endian 0.0f: no near / far blur
+}

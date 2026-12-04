@@ -13,6 +13,7 @@
 #include "main_menu_exit.h"
 void Gow3InstallFourPlayersIfRequested();  // four_players.cpp (GitHub #403: --ue3_four_local_players)
 void Gow3InstallVersusBotsIfRequested();  // versus_bots.cpp (GitHub #544: --ue3_bots_cog / _difficulty_*)
+void Gow3InstallHordeOpenSessionIfRequested();  // horde_open_session.cpp (GitHub #558: --gow3_horde_open_session)
 #include "unlocks.h"
 #include "gow3_addresses.h"
 
@@ -86,6 +87,7 @@ class Gow3App : public rex::ReXApp {
     Gow3InstallMainMenuExitIfRequested();  // Exit Game: front-end tracking, before the game opens a level
     Gow3InstallFourPlayersIfRequested();  // GitHub #403: 3 / 4 local players
     Gow3InstallVersusBotsIfRequested();  // GitHub #544: Versus bots per team
+    Gow3InstallHordeOpenSessionIfRequested();   // GitHub #558
     Gow3InstallHordeBotCharacters();       // --gow3_horde_bot_characters / --gow3_log_bot_classes (horde_bot_characters.cpp)
     Gow3InstallUnlocks();      // GitHub #174: --gow3_unlock_insane (base disc build)
     Gow3InstallModChapters();  // mods' chapters 32-49 and content packages (mod_chapters.cpp), after their config

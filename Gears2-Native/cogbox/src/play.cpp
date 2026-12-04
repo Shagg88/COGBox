@@ -349,6 +349,23 @@ static std::string prepared_key(App &a, int g)
     return proton::prepared_key(report_graphics_fingerprint(), gs::runs_vulkan(a.cur[g], a.env[g]), COGBOX_VERSION, a.proton);
 }
 
+// 0.7.2 (Discord, a Gears 3 player kept fetching the same ISO after "the title update doesn't match"): which of the
+// two files is the odd one out, from the checks the About tab shows (the game's default.xex and the title update
+// against the releases COGBox is made for), and so which one to replace. Empty when that can't be told.
+static std::string tu_mismatch_advice(const App &a, int g)
+{
+    const GameState &st = a.st[g];
+    const bool gameOk = st.xexKnown && st.xexMatch, tuOk = st.xexpKnown && st.xexpMatch;
+    if (gameOk && !tuOk)
+        return "Your game files are the release COGBox is made for, so your disc image is fine - getting it again won't help. "
+               "The title update is the file that doesn't fit: use the title update from the console this disc was played on, "
+               "or another copy of the one the About tab names.";
+    if (tuOk && !gameOk)
+        return "The title update is the one COGBox is made for; your game files are from another print or release of the "
+               "game, so the disc image is the file that doesn't fit this title update.";
+    return "";
+}
+
 void play_start(App &a, int g, bool prepare)
 {
     if (a.run.proc) return;
@@ -393,7 +410,8 @@ void play_start(App &a, int g, bool prepare)
             ask(a, "tumismatch", g, tr("The title update doesn't match your game files"),
                 std::string(tr("This title update was made for another copy of the game's default.xex (another print or "
                                "release of the game), and the game would most likely crash at start.")) +
-                    " " + tr("Use your game files as they came off the disc (or your Games on Demand copy), with a title update made for them."),
+                    " " + tr("Use your game files as they came off the disc (or your Games on Demand copy), with a title update made for them.") +
+                    (tu_mismatch_advice(a, g).empty() ? std::string() : "\n\n" + tr(tu_mismatch_advice(a, g))),
                 { tr("Play anyway"), tr("Cancel") });
             a.joinLobby[g] = joinCode;
             return;
@@ -403,7 +421,8 @@ void play_start(App &a, int g, bool prepare)
                 std::string(tr("This title update is for another release of the game, and the game would most likely stop at start.")) +
                     " " + tr("Add the title update that matches your copy.") +
                     "\n\n" + tr("Game files") + ": " + x360fs::xbox_version_string(xi.version) + "   " + tr("Title update for") +
-                    ": " + x360fs::xbox_version_string(pi.base_version),
+                    ": " + x360fs::xbox_version_string(pi.base_version) +
+                    (tu_mismatch_advice(a, g).empty() ? std::string() : "\n\n" + tr(tu_mismatch_advice(a, g))),
                 { tr("Play anyway"), tr("Cancel") });   // Shagg: no disc-version button
             a.joinLobby[g] = joinCode;   // "Play anyway" starts again and still joins; main.cpp clears it on Cancel
             return;
@@ -974,12 +993,15 @@ void play_poll(App &a)
     const bool oom = oomLog == 2 || oomCode || (oomLog == 1 && code == 0xC0000409);
     if (oomCode) what += std::string(" - ") + crash_hints::out_of_memory_advice();
     else if (oom) what += std::string(". ") + crash_hints::out_of_memory_text();
-    if (!oom && code != 0 && secs <= 90 && log.find("XEX patch signature hash doesn't match") != std::string::npos)
+    if (!oom && code != 0 && secs <= 90 && log.find("XEX patch signature hash doesn't match") != std::string::npos) {
         what += ". Its log says the title update doesn't match this copy of the game (it was made for another version of "
                 "the game) - add the title update that belongs to your copy (same console and disc) by dropping it onto this window";
+        const std::string advice = tu_mismatch_advice(a, g);   // 0.7.2: which file to replace
+        if (!advice.empty()) what += ". " + advice;   // (ends with its own '.': the line below adds none then)
+    }
     if (!crash.empty()) what += "; it wrote a crash report";
     ask(a, "crash", g, std::string(d.name) + " closed",
-        std::string(d.name) + " closed unexpectedly: " + what + ".\n\n" + (untested_version(a, g) ?
+        std::string(d.name) + " closed unexpectedly: " + what + (what.empty() || what.back() != '.' ? "." : "") + "\n\n" + (untested_version(a, g) ?
         "Your game version or title update is an untested one, so this may be why. Please don't report problems you get with it - "
         "try the expected version first.\n\n" : "") + "Make a problem report (a zip on your desktop) for it? "
         "It holds the log, the settings, a description of this PC and any crash report - no saves, no game files, and your "

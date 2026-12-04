@@ -207,6 +207,7 @@ set(GOW2_SOURCES
     src/layer3_gow2/cheats.cpp
     src/layer3_gow2/four_players.cpp  # GitHub #403: 3 / 4 local players (--ue3_four_local_players)
     src/layer3_gow2/versus_bots.cpp  # GitHub #544: Versus bots per team (--ue3_bots_*)
+    src/layer3_gow2/explosion_shake.cpp  # GitHub #546: no explosion camera shake (--gow2_no_explosion_shake)
     src/layer3_gow2/adaptive_triggers.cpp  # GitHub #245: DualSense trigger effects per weapon (--pad_adaptive_triggers)
     src/layer3_gow2/first_person.cpp  # --gow2_first_person (experimental first-person camera)
 )

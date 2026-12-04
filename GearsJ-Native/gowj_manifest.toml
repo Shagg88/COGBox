@@ -433,3 +433,9 @@ address = 0x827FD5A0
 name = "GowjShadowCap"
 registers = ["r16", "r30"]
 jump_address_on_true = 0x827FD5FC
+
+# GitHub #525: depth of field without its blur (game_patches.cpp GowjDofNoBlur, --gowj_dof_no_blur).
+[[entrypoint.midasm_hook]]
+address = 0x8236993C  # `blr` of the leaf that fills the DOF shader vectors
+name = "GowjDofNoBlur"
+registers = ["r4"]

@@ -538,3 +538,23 @@ registers = ["r4", "r28"]
 address = 0x8263ECF8  # `mflr r12`, the function's first instruction
 name = "Gow2CanvasMaterialTileFit"
 registers = ["f1", "f3", "f4", "f5", "f6", "f7", "f8", "r3"]
+
+# GitHub #554 (sound gone after 10-15 min): the game's audio render callback sub_8296E8A8 waits for its mixer with no
+# timeout (KeWaitForMultipleObjects at 0x8296E948). game_patches.cpp Gow2AudioMixerWaitTimeout gives that wait a
+# timeout (--gow2_audio_mixer_wait_ms); Gow2AudioMixerWaitResult logs a timed-out wait.
+[[entrypoint.midasm_hook]]
+address = 0x8296E944  # `li r3,2`, the last argument before the call
+name = "Gow2AudioMixerWaitTimeout"
+registers = ["r1", "r9"]
+after_instruction = true
+
+[[entrypoint.midasm_hook]]
+address = 0x8296E94C  # `cmpwi cr6,r3,1`, the result check after the call
+name = "Gow2AudioMixerWaitResult"
+registers = ["r3"]
+
+# GitHub #525: depth of field without its blur (game_patches.cpp Gow2DofNoBlur, --gow2_dof_no_blur).
+[[entrypoint.midasm_hook]]
+address = 0x822E27E8  # `mflr r12`, the first instruction of the DOF parameter set
+name = "Gow2DofNoBlur"
+registers = ["f4", "f5"]

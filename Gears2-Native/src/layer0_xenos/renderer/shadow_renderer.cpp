@@ -455,6 +455,7 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     }
     gpu::BackendOptions options;
     options.d3d12_force_sm65 = REXCVAR_GET(gow2_renderer_d3d12_sm65);  // 0.6.1
+    options.d3d12_max_shader_model = REXCVAR_GET(gow2_renderer_d3d12_shader_model);  // 0.7.2
     options.threaded_recording = REXCVAR_GET(gow2_renderer_threaded_recording);
     options.gpu_timestamp_split = REXCVAR_GET(gow2_renderer_gpu_timestamp_split);  // patch 0109
     options.copy_threads = uint32_t(std::clamp(REXCVAR_GET(gow2_renderer_copy_threads), 0, 16));

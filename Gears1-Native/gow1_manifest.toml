@@ -4668,3 +4668,9 @@ registers = ["r4", "r28"]
 address = 0x825BAA4C  # patch 0066: `stw r29,8(r31)` in the pixel-shader constructor 825BA8C8
 name = "Gow1ShaderCreatedPixel"
 registers = ["r11", "r27"]
+
+# GitHub #525: depth of field without its blur (game_patches.cpp Gow1DofNoBlur, --gow1_dof_no_blur).
+[[entrypoint.midasm_hook]]
+address = 0x82538A40  # `mflr r12`, the first instruction of the DOF parameter set
+name = "Gow1DofNoBlur"
+registers = ["f4", "f5"]

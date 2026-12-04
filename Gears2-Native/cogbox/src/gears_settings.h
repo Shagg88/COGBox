@@ -169,6 +169,7 @@ Availability available(const Option& o, Game g, Version ver, const Settings& s, 
 // A single choice greyed: the FPS counter's "Game's own (column)" in Judgment / Gears 1 (PS1 267, 475), and the game
 // languages Gears 1 has no text for; Players counts the game refuses (GitHub #443).
 Availability choice_available(const Option& o, Game g, int index);
+Availability dof_choice_available(Game g, int index, const Environment& env);   // GitHub #525
 // 23 Nov parity pass: the FPS counter's "Game's own (column)" (index 3) in Judgment / Gears 1 needs an exe with
 // --gowj_show_fps / --gow1_show_fps (the engine's own stat fps / stat unit); Gears 2 / 3 always have it.
 Availability fps_own_choice_available(Game g, int index, const Environment& env);

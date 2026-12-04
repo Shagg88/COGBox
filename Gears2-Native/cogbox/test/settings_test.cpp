@@ -1488,6 +1488,21 @@ int summary() {
             s.set("Players", 1);
             const auto two = build_args(game, effective_version(game, s, e), s, e);
             if (std::find(two.begin(), two.end(), "--local_players=2") == two.end()) bad("2 players, game " + std::to_string(g));
+            // 0.7.2 (#403): a saved 3 / 4 survives Store::view (0.7.0 / 0.7.1 turned it into 2 there), so an exe with
+            // ue3_four_local_players plays it as saved; one without plays it as 2
+            for (const bool four : { false, true }) {
+                Environment e4 = e;
+                e4.cap.exe_has = [four](const std::string& n) { return four || n != "ue3_four_local_players"; };
+                Store st4; st4.top["Players"] = 3;
+                for (auto& per : st4.per) per.erase("Players");
+                const Settings s4 = st4.view(game, e4);
+                if (s4.i("Players") != 3) { bad("view kept a saved 4, game " + std::to_string(g)); continue; }
+                const auto a4 = build_args(game, effective_version(game, s4, e4), s4, e4);
+                auto has4 = [&](const std::string& x) { return std::find(a4.begin(), a4.end(), x) != a4.end(); };
+                if (has4("--local_players=4") != four || has4("--local_players=2") == four ||
+                    has4("--ue3_four_local_players=true") != four || played_players(game, s4, e4) != (four ? 3 : 1))
+                    bad(std::string("saved 4 through the store") + (four ? " (four)" : "") + ", game " + std::to_string(g));
+            }
         }
     }
     // GitHub #443: the in-game menu's order= line - Render resolution and Window size by size, as the launcher lists them

@@ -133,6 +133,7 @@ set(GOW1_SOURCES
     src/layer3_gow1/freeze_watchdog.cpp  # 23 Nov: --gow1_freeze_watchdog_seconds (developer)
     src/layer3_gow1/fps_probe.cpp  # 23 Nov: --fps_probe, --kismet_min_delay (from Judgment)
     src/layer3_gow1/four_players.cpp  # GitHub #403: 3 / 4 local players (--ue3_four_local_players)
+    src/layer3_gow1/versus_bots.cpp   # GitHub #308: Versus bots (--gow1_versus_bots)
     src/layer3_gow1/unlocks.cpp
     src/layer3_gow1/cheats.cpp  # GitHub #264: --gow1_cheats
     src/layer3_gow1/adaptive_triggers.cpp  # GitHub #245: DualSense trigger feel per weapon (--pad_adaptive_triggers)

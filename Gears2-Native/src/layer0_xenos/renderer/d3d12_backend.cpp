@@ -1279,34 +1279,39 @@ class D3D12Backend final : public Backend {
     HRESULT smhr = device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof(sm));
     // 0.6.1: nothing the renderer compiles needs a Shader Model 6.6 feature (its own HLSL and the HLSL path use none;
     // the game's shaders are DXBC), so a device with 6.5 at most runs with 6.5 shaders instead of refusing to start.
-    if (FAILED(smhr) || sm.HighestShaderModel < D3D_SHADER_MODEL_6_6 || options.d3d12_force_sm65) {
-      D3D12_FEATURE_DATA_SHADER_MODEL s65{D3D_SHADER_MODEL_6_5};
-      if (SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &s65, sizeof(s65))) &&
-          s65.HighestShaderModel >= D3D_SHADER_MODEL_6_5) {
-        REXLOG_WARN("gow2_renderer: Shader Model 6.6 {} - running with Shader Model 6.5 shaders",
-                    options.d3d12_force_sm65 ? "not used (--gow2_renderer_d3d12_sm65)" : "is not available");
-        sm.HighestShaderModel = D3D_SHADER_MODEL_6_5;
-        smhr = S_OK;
-        g_dxil_shader_model = 65;
-      }
-    } else {
-      g_dxil_shader_model = 66;
+    // 0.7.2 (Discord, a laptop: "Shader Model 6.5 or newer is not available (highest 6.3 ...)"): the same down to 6.2.
+    // The built-in shaders compile unchanged for vs/ps/gs/cs 6.0-6.6 (DXC 1.8, checked one by one), and a search of the
+    // HLSL path (hlsl.cpp) finds no intrinsic newer than 6.0 (no wave, 16-bit, 64-bit or 6.6 features) - its output
+    // for the games' shaders was not compiled at 6.2 - 6.4 yet. 6.2 is the floor because -denorm ftz needs it.
+    unsigned highest = SUCCEEDED(smhr) ? unsigned(sm.HighestShaderModel) : 0u;
+    // Microsoft's advice: an older runtime rejects a model it doesn't know - ask again with lower ones
+    for (D3D_SHADER_MODEL m : {D3D_SHADER_MODEL_6_5, D3D_SHADER_MODEL_6_4, D3D_SHADER_MODEL_6_3, D3D_SHADER_MODEL_6_2,
+                               D3D_SHADER_MODEL_6_1, D3D_SHADER_MODEL_6_0, D3D_SHADER_MODEL_5_1}) {
+      if (highest) break;
+      D3D12_FEATURE_DATA_SHADER_MODEL t{m};
+      if (SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &t, sizeof(t)))) highest = unsigned(t.HighestShaderModel);
     }
-    if (FAILED(smhr) || sm.HighestShaderModel < D3D_SHADER_MODEL_6_5) {
-      // Microsoft's advice: an older runtime rejects a model it doesn't know - ask again with lower ones
-      unsigned highest = FAILED(smhr) ? 0u : unsigned(sm.HighestShaderModel);
-      for (D3D_SHADER_MODEL m : {D3D_SHADER_MODEL_6_5, D3D_SHADER_MODEL_6_4, D3D_SHADER_MODEL_6_3, D3D_SHADER_MODEL_6_2,
-                                 D3D_SHADER_MODEL_6_1, D3D_SHADER_MODEL_6_0, D3D_SHADER_MODEL_5_1}) {
-        if (highest) break;
-        D3D12_FEATURE_DATA_SHADER_MODEL t{m};
-        if (SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &t, sizeof(t)))) highest = unsigned(t.HighestShaderModel);
-      }
+    if (highest > 0x66u) highest = 0x66u;
+    // test switches: --gow2_renderer_d3d12_sm65 (0.6.1) and --gow2_renderer_d3d12_shader_model=62..65 (0.7.2) take
+    // a lower model than the device has - the path a card that only has that one takes
+    unsigned cap = 0x66u;
+    if (options.d3d12_force_sm65) cap = 0x65u;
+    if (options.d3d12_max_shader_model >= 62 && options.d3d12_max_shader_model <= 66)
+      cap = std::min(cap, 0x60u + unsigned(options.d3d12_max_shader_model - 60));
+    const bool capped = highest > cap;
+    if (capped) highest = cap;
+    if (highest < 0x62u) {
       char b[256];
-      std::snprintf(b, sizeof b, "Shader Model 6.5 or newer is not available (query 0x%08X, highest %u.%u, Direct3D 12 runtime: %s)",
+      std::snprintf(b, sizeof b, "Shader Model 6.2 or newer is not available (query 0x%08X, highest %u.%u, Direct3D 12 runtime: %s)",
                     unsigned(smhr), highest >> 4, highest & 15u, runtime.c_str());
       error = b;
       return false;
     }
+    g_dxil_shader_model = 60 + int(highest & 15u);
+    sm.HighestShaderModel = D3D_SHADER_MODEL(highest);
+    if (highest < 0x66u)
+      REXLOG_WARN("gow2_renderer: Shader Model 6.6 {} - running with Shader Model 6.{} shaders",
+                  capped ? "not used (a --gow2_renderer_d3d12_* test switch)" : "is not available", highest & 15u);
     // Older Windows SDK headers retain the matching-size attachment layout.
     // 616 is the oldest header revision verified here, not a runtime requirement.
 #if defined(D3D12_SDK_VERSION) && D3D12_SDK_VERSION >= 616
@@ -1338,7 +1343,7 @@ class D3D12Backend final : public Backend {
           adapter->GetDesc1(&d);
           char name[128] = {};
           WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof(name) - 1, nullptr, nullptr);
-          description_ = std::string("D3D12 ") + name + (g_dxil_shader_model == 65 ? ", Shader Model 6.5" : ", Shader Model 6.6");
+          description_ = std::string("D3D12 ") + name + ", Shader Model 6." + std::to_string(g_dxil_shader_model - 60);
           XenosReportD3D12Device(d.VendorId, d.DeviceId, name);  // GitHub #59: the rendering adapter's vendor id
           adapter->QueryInterface(IID_PPV_ARGS(&adapter3_));  // patch 0032: VideoMemory
           adapter->Release();

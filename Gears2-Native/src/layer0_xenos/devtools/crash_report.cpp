@@ -23,6 +23,7 @@
 #include <xenos/dev_tools.h>
 #include <xenos/crash_dump_ipc.h>
 #include <rex/cvar.h>
+#include <rex/logging/api.h>
 #include <rex/logging/macros.h>
 
 #include <csignal>
@@ -59,8 +60,10 @@ namespace {
 using NtCreateFileFn = NTSTATUS(NTAPI*)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER,
                                         ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 using NtQuerySystemInformationFn = NTSTATUS(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+using NtQueryInformationThreadFn = NTSTATUS(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
 NtCreateFileFn g_nt_create_file = nullptr;
 NtQuerySystemInformationFn g_nt_query_system = nullptr;
+NtQueryInformationThreadFn g_nt_query_thread = nullptr;  // 0.7.2: thread names (ThreadNameInformation, a syscall)
 
 constexpr int kPath = 1024;
 wchar_t g_nt_dir[kPath];  // \??\<absolute crash folder>, no trailing separator
@@ -91,6 +94,7 @@ HANDLE g_ipc_req = nullptr, g_ipc_ack = nullptr, g_ipc_done = nullptr;
 HANDLE g_parent = nullptr;  // r76 L2: the process that started the game (COGBox): its end stops the waits for it
 constexpr DWORD kProbeWaitMs = 2000;      // heap / loader lock probes
 
+HANDLE g_written = nullptr;   // review: the report + minidump are on the disk (before the game-log line)
 HANDLE g_go = nullptr, g_done = nullptr, g_probe_go = nullptr, g_probe_ok = nullptr, g_helper = nullptr;
 DWORD g_helper_tid = 0, g_prober_tid = 0;
 EXCEPTION_POINTERS* volatile g_ep = nullptr;
@@ -258,7 +262,16 @@ int Unwind(CONTEXT c, const uint8_t* stack, size_t len, DWORD64* pc, int max) {
   Rebase(&c, lo, hi, base);
   while (n < max && c.Rip && c.Rsp >= base && c.Rsp + 8 <= end) {
     pc[n++] = c.Rip;
-    if (!ImageOf(c.Rip)) break;
+    if (!ImageOf(c.Rip)) {
+      // 0.7.2 (Gears 3, Discord: "attempted to execute code at an invalid address"): a call through a bad pointer
+      // (a freed vtable, a stale callback) faults with RIP at the target, outside every image; the return address
+      // the call pushed is then at RSP. Taken only for the first frame and only when it points into an image.
+      const DWORD64 ret = *reinterpret_cast<const DWORD64*>(c.Rsp);
+      if (n != 1 || !ImageOf(ret)) break;
+      c.Rip = ret;
+      c.Rsp += 8;
+      continue;
+    }
     const DWORD64 rsp = c.Rsp;
     if (!UnwindStep(&c)) break;
     Rebase(&c, lo, hi, base);
@@ -309,6 +322,34 @@ void PutFrame(int i, DWORD64 rip, bool modules) {
   Put(" ");
   PutHex(rip - reinterpret_cast<DWORD64>(base));
   Put("\n");
+}
+
+// 0.7.2: the thread's name (SetThreadDescription: the SDK's and the drivers' threads have one), through
+// NtQueryInformationThread(ThreadNameInformation = 38) into a fixed buffer - no heap, unlike GetThreadDescription.
+void PutThreadName(DWORD tid) {
+  if (!g_nt_query_thread) return;
+  HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid);
+  if (!h) return;
+  alignas(8) static uint8_t buf[sizeof(UNICODE_STRING) + 512];
+  ULONG got = 0;
+  if (g_nt_query_thread(h, 38, buf, sizeof(buf), &got) >= 0) {
+    const auto* us = reinterpret_cast<const UNICODE_STRING*>(buf);
+    const DWORD64 lo = reinterpret_cast<DWORD64>(buf), hi = lo + sizeof(buf);
+    const DWORD64 at = reinterpret_cast<DWORD64>(us->Buffer);
+    if (us->Length && at >= lo && at + us->Length <= hi) {
+      char name[128];
+      size_t n = 0;
+      for (USHORT i = 0; i < us->Length / 2 && n + 1 < sizeof(name); ++i) {
+        const wchar_t w = us->Buffer[i];
+        name[n++] = w >= 0x20 && w < 0x7F ? static_cast<char>(w) : '?';
+      }
+      name[n] = 0;
+      Put(" \"");
+      Put(name);
+      Put("\"");
+    }
+  }
+  CloseHandle(h);
 }
 
 // ---- every other thread: state, wait reason, CPU time, stack ----------------------------------------------------
@@ -363,6 +404,7 @@ void PutThreads(DWORD crash_tid) {
         if (tid == g_helper_tid || tid == g_prober_tid) continue;
         Put("thread ");
         PutDec(tid);
+        PutThreadName(tid);
         static const char* const kState[] = {"initialized", "ready", "running", "standby",
                                              "terminated", "waiting", "transition", "deferred ready"};
         Put(" ");
@@ -608,7 +650,20 @@ void WriteReport(EXCEPTION_POINTERS* ep, DWORD tid) {
   PutHex(reinterpret_cast<DWORD64>(er.ExceptionAddress));
   Put(" thread ");
   PutDec(tid);
+  PutThreadName(tid);
   Put("\n");
+  {  // 0.7.2: the faulting address's module, on the first line's own (the stack below repeats it)
+    void* base = ImageOf(reinterpret_cast<DWORD64>(er.ExceptionAddress));
+    char mod[MAX_PATH];
+    if (base) ImageName(base, mod, sizeof(mod));
+    Put("in ");
+    Put(base ? mod : "no module (JIT code, freed code or a bad call target)");
+    if (base) {
+      Put(" +");
+      PutHex(reinterpret_cast<DWORD64>(er.ExceptionAddress) - reinterpret_cast<DWORD64>(base));
+    }
+    Put("\n");
+  }
   if (er.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er.NumberParameters >= 2) {
     const ULONG_PTR k = er.ExceptionInformation[0];
     Put("access violation: ");
@@ -616,6 +671,11 @@ void WriteReport(EXCEPTION_POINTERS* ep, DWORD tid) {
     Put(" address ");
     PutHex(er.ExceptionInformation[1]);
     Put("\n");
+    if (k == 8) {  // 0.7.2: an execute fault - where the bad jump or call came from
+      Put("execute fault: the code jumped or called to a non-executable address; if it was a call, stack frame #01 "
+          "is the caller (the return address at RSP; after a jmp or a tail call it is the caller's caller), and a register in the call's operand (often rax / rcx / r8 as "
+          "a vtable or callback pointer) points at what it read the target from - see the memory rows below\n");
+    }
   }
   if (er.ExceptionCode == EXCEPTION_STACK_OVERFLOW) Put("stack overflow\n");
   if (er.NumberParameters == 2 && er.ExceptionInformation[1] == kReasonMark) {
@@ -705,6 +765,20 @@ void WriteReport(EXCEPTION_POINTERS* ep, DWORD tid) {
   Section();
   if (g_txt != INVALID_HANDLE_VALUE) CloseHandle(g_txt);
   g_txt = INVALID_HANDLE_VALUE;
+  if (g_written) SetEvent(g_written);   // the crashing thread now waits only briefly for the log line below
+
+  // 0.7.2 (Gears 3 on Vulkan, Discord: the game log just stopped, no crash line): one line in the game's own log,
+  // then a flush of what the logger still holds - the last thing done, after the report and the minidump are on the
+  // disk, and only when the process heap lock is free (the logger allocates). If the crashed thread holds the
+  // logger's own lock this blocks, and the crashing thread's bounded wait ends the process as before.
+  if (HeapLockFree()) {
+    char file[22];  // crash-YYYYMMDD-HHMMSS (name's .dmp ending is past it)
+    for (int i = 0; i < 21; ++i) file[i] = static_cast<char>(name[i]);
+    file[21] = 0;
+    REXLOG_CRITICAL("crash: exception {:08X} at {:016X} on thread {} - report {}.txt / .dmp in the crash folder",
+                    static_cast<unsigned>(er.ExceptionCode), reinterpret_cast<DWORD64>(er.ExceptionAddress), tid, file);
+    rex::FlushLogging();
+  }
 }
 
 DWORD WINAPI HelperMain(void*) {
@@ -712,6 +786,32 @@ DWORD WINAPI HelperMain(void*) {
   WriteReport(g_ep, g_crash_tid);
   SetEvent(g_done);
   return 0;
+}
+
+LPTOP_LEVEL_EXCEPTION_FILTER g_foreign = nullptr;   // a filter that replaced ours (a driver, an overlay, SDL...)
+
+LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep);
+
+// review (0.7.2): SetUnhandledExceptionFilter is process-wide and last-one-wins - a graphics driver, an overlay or a
+// library that installs its own after us left crashes unreported (Discord: Gears 3 on Vulkan). Every 2 s ours is put
+// back; the one found in its place is remembered and called after our report, so it still sees the crash.
+DWORD WINAPI FilterGuardMain(void*) {
+  for (;;) {
+    Sleep(2000);
+    const LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(OnCrash);
+    if (prev && prev != OnCrash && prev != g_foreign) {
+      g_foreign = prev;
+      HMODULE m = nullptr;
+      wchar_t path[MAX_PATH] = L"?";
+      if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCWSTR>(prev), &m))
+        GetModuleFileNameW(m, path, MAX_PATH);
+      char narrow[MAX_PATH];
+      WideCharToMultiByte(CP_UTF8, 0, path, -1, narrow, MAX_PATH, nullptr, nullptr);
+      REXLOG_WARN("crash report: another crash handler had replaced ours ({}) - ours is back, it is called after "
+                  "our report", narrow);
+    }
+  }
 }
 
 LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
@@ -734,11 +834,18 @@ LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
     while (WaitForSingleObject(g_done, 1000) == WAIT_TIMEOUT) {
       const ULONGLONG ms = GetTickCount64() - t0;
       if (ms >= kReportWaitMs && (!g_dumping || ms >= ULONGLONG(kReportWaitMs) + kDumpWaitMs)) break;
+      // review: once the report and the minidump are written, the game-log line may block on a logger lock another
+      // thread holds - give it 2 s, not the whole 30
+      if (g_written && WaitForSingleObject(g_written, 0) == WAIT_OBJECT_0) {
+        WaitForSingleObject(g_done, 2000);
+        break;
+      }
     }
   } else {
     WriteReport(ep, me);  // the helper couldn't be made at start
     if (g_done) SetEvent(g_done);
   }
+  if (g_foreign && g_foreign != OnCrash) return g_foreign(ep);   // the handler we put aside still gets the crash
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -878,6 +985,7 @@ void XenosInstallCrashHandler() {
   if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
     g_nt_create_file = reinterpret_cast<NtCreateFileFn>(GetProcAddress(ntdll, "NtCreateFile"));
     g_nt_query_system = reinterpret_cast<NtQuerySystemInformationFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
+    g_nt_query_thread = reinterpret_cast<NtQueryInformationThreadFn>(GetProcAddress(ntdll, "NtQueryInformationThread"));
     g_wine = GetProcAddress(ntdll, "wine_get_version") != nullptr;
   }
   g_wer_here = !g_wine && WerDumpsHere(exe_name, abs);
@@ -932,6 +1040,7 @@ void XenosInstallCrashHandler() {
   }
 
   g_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  g_written = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   g_go = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   g_probe_go = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   g_probe_ok = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -949,6 +1058,8 @@ void XenosInstallCrashHandler() {
   GetEnvironmentVariableW(L"USERNAME", g_private_names[0], 64);
   GetEnvironmentVariableW(L"COMPUTERNAME", g_private_names[1], 64);
   SetUnhandledExceptionFilter(OnCrash);
+  if (HANDLE t = CreateThread(nullptr, 64 * 1024, FilterGuardMain, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr))
+    CloseHandle(t);
   _set_invalid_parameter_handler(OnInvalidParameter);  // P0-2
   _set_purecall_handler(OnPureCall);
   std::signal(SIGABRT, OnAbort);

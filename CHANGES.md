@@ -56,6 +56,21 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
 - **Gears 3 split screen keeps player 2's progress (#523)**: with online play on, every local player was given player
   1's online ID, so player 2's medals and stats went under player 1. Each player now has an ID of their own, and player
   2-4's existing saves are re-signed for it at start-up (a copy kept first) instead of being reset (runtime 087).
+- **Split screen for three and four players (#403)**: Players 3 and 4 are offered again. Each game's own two-player
+  limit (the front end's check in Gears 2, 3 and Judgment, adding a player in Gears 1) is lifted in memory, and the
+  launcher offers 3 / 4 only with a game build that has this; with an older build a saved 3 or 4 is played as 2, with a
+  note. Gears 2's campaign stays at two players (the game has no third COG there); its Horde takes more. Untested in
+  game yet.
+- **DirectX 12 on graphics cards with Shader Model 6.2 - 6.4** (Discord: a laptop with 6.3 was refused with "Shader
+  Model 6.5 or newer is not available"): COGBox now runs with the highest shader model the card has, down to 6.2; nothing
+  it compiles needs more. Vulkan still needs 1.3 (docs/gpu-minimums.md: what 1.2 would take, and why DirectX 11 is not
+  planned). Untested on such a card yet.
+- **"The title update doesn't match" says which file to replace**: when the game files are the release COGBox is made
+  for, the message says the disc image is fine and the title update is the file that doesn't fit (and the other way
+  round), before the start and after a crash - instead of leaving players to fetch the same disc image again.
+- **Crash reports for calls to a bad address** ("attempted to execute code at an invalid address"): the report now
+  names the code that made the call, the faulting module, and each thread's name, and the game's log gets a line
+  naming the report.
 - **Native Linux build** (from deadlynch's COGBox-linux, now part of COGBox): its launcher's releases link, GitHub
   button and problem reports point to COGBox's own GitHub page. Pull requests for it are welcome there.
 - **The native Linux AppImage updates itself**: at start (Settings: Check for updates) it looks for a newer COGBox
@@ -75,6 +90,40 @@ Contributions merged (thanks to everyone who sent them):
 - **South America matchmaking region** (PR #547, Flippage; runtime 085).
 - **Hungarian translation** for 0.7.1 (PR #540, hevesij) and **launcher texts that skipped the translation** (PR #503,
   KiltedKernel).
+
+- **Live stats are kept again (all four games)**: the runtime read the stats message with the player's ID 4 bytes too
+  early, so every stats write was skipped as unreadable (seen as "views pointer 00000001" in logs) and the local stats
+  store stayed empty. Found in a #556 log and matches Xenia Edge's reading of the same message.
+
+- **Judgment: the loading screen after Monroe Commons ends again above 30 fps** (#556, PR #557 by flipperflaps): at
+  high frame rates the courtyard finished loading before the level's script was listening for it, so the "loaded"
+  signal was lost and the loading movie never ended. The listener is now switched on first.
+  `--gowj_courtyard_loading_fix=false` = the game's own behaviour.
+
+- **Gears 2: the sound no longer stops for good after 10-15 minutes** (#554, #542; Steam Deck and Linux reports): the
+  game's audio code waited for its own mixer with no time limit, so one missed wake-up silenced the game until a
+  restart. The cause was a runtime change made after 0.6.9 (how a set event reports its earlier state, patch 138),
+  now off again in all four games (`--cogbox_event_state_shadow=true` = the 0.7.0 / 0.7.1 behaviour). As a backstop,
+  that wait also gives up after 250 ms and carries on, so the worst case is a short gap
+  (`--gow2_audio_mixer_wait_ms=0` = the game's own wait).
+
+- **Gears 1: Versus bots (experimental)** (#308): Gears 1 never had bots. In a Versus match you host (Warzone,
+  Execution, Assassination), Settings > Gameplay > "Versus bots (Gears 1)" adds 1-8 bots to the smaller team at the
+  start of the match, played by the campaign's Locust AI; a private match can then start with just you.
+
+- **Gears 3: a public Horde match you host stays open (experimental)** (#558): when matchmaking finds no Horde match
+  and you host one, the game shrank the session to the players already in it, so with one player nobody could find or
+  join it. With `--gow3_horde_open_session` the free slots stay open.
+
+- **Gears 2: explosions without the camera shake** (#546): Settings > Graphics > "Camera shake (explosions)" Off
+  removes the jolt when a grenade, rocket, Boomer shot, mortar or barrel explodes near you.
+
+- **Gears 3 / Judgment: "Look acceleration" option** (#543): Controls > Look acceleration Off turns the camera at a
+  steady speed for each stick position instead of speeding up while the stick is held over.
+
+- **Sound log for #554** (Gears 2 sound gone after 10-15 minutes on Steam Deck): the audio health log also says whether
+  the audio thread is stuck inside the game's own audio code, waiting for the sound output, or running, so the next
+  report says which side stopped.
 
 ## 0.7.1
 

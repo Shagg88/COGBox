@@ -457,3 +457,27 @@ Gears 3 and Judgment use the same runtime.
   longer bytecode in new guest memory (the Script array's pointer first, then its size; the new code must start with the
   old one and end in EX_EndOfScript). Gears 3's versus_bots.cpp appends statements this way. Apply after 147; the hunk
   sits after FindUe3Function's namespace block, so it applies to the Windows SDK and to the Linux diff's xam_msg.cpp.
+
+- `sdk-patch149-session-write-stats-layout.diff` (0.7.2, runtime 089): XSessionWriteStats arrives as 24 bytes - the 64-bit
+  xuid is 8-byte aligned at +8, then the view count (+16) and views pointer (+20). It was read as 20 bytes (xuid at +4),
+  so the xuid's low half became the view count and the real count (1) the views pointer: every stats write of all four
+  games was skipped as "views pointer 00000001" (patch 128's guard). Found in a #556 Judgment log; Xenia Edge a662458f
+  reads the message the same way. A 20-byte message (none seen) is still read the old way.
+
+- `sdk-patch151-audio-worker-health.diff` (0.7.2, not built yet; log only): the patch 145 audio health log also says what
+  the audio worker thread is doing whenever it warns, and once a minute - "inside the game's callback XXXXXXXX for N s",
+  "paused", "waiting for a credit for N s" or "running" - with, per audio client, the callbacks run, the credits the
+  worker took, the credits the output gave back and the credits left (audio_maxqframes + given back - taken; reset
+  when the client registers). For #554 (Gears 2 sound gone after 10-15 min on Proton,
+  the game running on): flipperflaps traced Judgment's render callback (0x82C35F08, Gears 3 0x82B59430: wakes the
+  game's mixer, then waits for its two events with no timeout); Gears 2 TU6 has the same shape at 0x8296E8A8 (sets an
+  event, then waits for two events with no timeout while it holds a critical section). A mixer that never signals,
+  credits that never come back and an output that stopped asking now read differently in the log.
+
+- `sdk-patch152-event-state-shadow-off.diff` (0.7.2, not built yet; after 151): `--cogbox_event_state_shadow` (patch
+  138) is off by default again. GitHub #554: Gears 2's sound stopped for good after 10-15 minutes on Steam Deck /
+  Linux, a regression since 0.6.9; with the switch off the tester (Jericho) played the spot where it happened three
+  times without losing sound. No game reads the previous state 138 returns (Gears 2's 13 KeSetEvent / 4 KeResetEvent
+  sites ignore it; NtSetEvent only checks the status), so what differs is timing: 132's zero-timeout host wait in every
+  Set / Reset, which 138 skips. The cause in the game's audio code is not proven; the Gears 2 mixer-wait timeout
+  (game_patches.cpp, --gow2_audio_mixer_wait_ms) stays as the backstop.

@@ -1,0 +1,21 @@
+From: Shagg <343598286+Shagg88@users.noreply.github.com>
+Subject: [PATCH] patch152 (GitHub #554): --cogbox_event_state_shadow off by default (Gears 2 sound gone after 10-15 min on Proton with it on)
+
+diff --git a/src/system/xevent.cpp b/src/system/xevent.cpp
+--- a/src/system/xevent.cpp
++++ b/src/system/xevent.cpp
+@@ -15,8 +15,12 @@
+ #include <rex/system/xevent.h>
+ 
+ // COGBox patch 138 (how-audit): the previous state from the shadow state (no host call), or as patch 132 did.
+-REXCVAR_DEFINE_BOOL(cogbox_event_state_shadow, true, "Kernel",
+-                    "COGBox patch 138 (on by default, runtime 081): KeSetEvent / KeResetEvent / NtSetEvent return the previous signal state "
++// COGBox patch 152 (GitHub #554): off by default again. With it on, Gears 2's sound stopped for good after 10-15
++// minutes on Steam Deck / Linux (Proton) - not in 0.6.9, before 132 / 138; with --cogbox_event_state_shadow=false the
++// tester could not get it back in three runs of the same spot. The game never reads the previous state it returns, so
++// what changed is the host wait 132 does in every Set / Reset (138 skips it): it is kept until the cause is known.
++REXCVAR_DEFINE_BOOL(cogbox_event_state_shadow, false, "Kernel",
++                    "COGBox patch 138 (off by default since patch 152, GitHub #554): KeSetEvent / KeResetEvent / NtSetEvent return the previous signal state "
+                     "from a state the event keeps (as Xenia Edge does) instead of a zero-timeout wait on the host event "
+                     "before every Set / Reset (patch 132: one more kernel call each; a wineserver round trip under Wine "
+                     "without fsync / esync). false = as patch 132");

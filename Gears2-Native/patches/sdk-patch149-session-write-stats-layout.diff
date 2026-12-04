@@ -1,0 +1,26 @@
+diff --git a/src/kernel/xam/apps/xgi_app.cpp b/src/kernel/xam/apps/xgi_app.cpp
+--- a/src/kernel/xam/apps/xgi_app.cpp
++++ b/src/kernel/xam/apps/xgi_app.cpp
+@@ -782,12 +782,18 @@
+       return X_E_SUCCESS;
+     }
+     case 0x000B0025: {
+-      assert_true(!buffer_length || buffer_length == 20);
++      // COGBox patch 149: XSessionWriteStats(hSession, xuid, dwNumViews, pViews, pOverlapped) arrives as 24 bytes - the
++      // 64-bit xuid is 8-byte aligned, so it starts at +8 after 4 bytes of padding (Xenia Edge a662458f reads it there too).
++      // The 20-byte reading took the xuid's low half as the view count and the view count (1) as the views pointer, so
++      // every stats write in all four games was skipped (patch 128's "views pointer 00000001"; GitHub #556 Judgment log).
++      // A 20-byte message (none seen) is still read the old way.
++      assert_true(!buffer_length || buffer_length == 24 || buffer_length == 20);
++      const bool packed20 = buffer_length == 20;
+ 
+       uint32_t obj_ptr = memory::load_and_swap<uint32_t>(buffer + 0);
+-      uint64_t xuid = memory::load_and_swap<uint64_t>(buffer + 4);
+-      uint32_t num_views = memory::load_and_swap<uint32_t>(buffer + 12);
+-      uint32_t views_ptr = memory::load_and_swap<uint32_t>(buffer + 16);
++      uint64_t xuid = memory::load_and_swap<uint64_t>(buffer + (packed20 ? 4 : 8));
++      uint32_t num_views = memory::load_and_swap<uint32_t>(buffer + (packed20 ? 12 : 16));
++      uint32_t views_ptr = memory::load_and_swap<uint32_t>(buffer + (packed20 ? 16 : 20));
+ 
+       REXKRNL_DEBUG("XSessionWriteStats({:08X}, {:016X}, {:08X}, {:08X})", obj_ptr, xuid, num_views,
+                     views_ptr);

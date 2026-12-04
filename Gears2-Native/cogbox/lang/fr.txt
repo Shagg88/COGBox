@@ -1164,7 +1164,6 @@ resume = reprendre
 # 0.4.9: Launcher: 4:3, FSR on Vulkan, DLSS model, frame generation
 Aspect ratio = Format d'image
 Auto = Auto
-16:10 and 4:3 tell the game the screen's shape, so it makes a picture of that shape and lays out its HUD itself (16:10: a taller view, for a Steam Deck or a 16:10 laptop). Auto = 16:10 on a 16:10 screen, else 16:9 (4:3 is untested: choose it yourself). Not with Ultrawide. = 16:10 et 4:3 indiquent au jeu la forme de l'écran : il crée lui-même une image de cette forme et dispose son HUD (16:10 : une vue plus haute, pour un Steam Deck ou un portable 16:10). Auto = 16:10 sur un écran 16:10, sinon 16:9 (le 4:3 n'est pas testé : choisissez-le vous-même). Pas avec Ultra-large.
 needs the next runtime (SDK patch 70) = nécessite le prochain runtime (patch SDK 70)
 not checked yet = pas encore vérifié
 this build has no DLSS file = ce build n'a pas de fichier DLSS
@@ -2050,3 +2049,82 @@ sharpest for your screen = la plus nette pour votre écran
 With Ultrawide on, each choice draws a wider but shorter picture than its name - its real size is shown next to it. Pick the one marked "sharpest for your screen": a smaller one is stretched up and looks blurry. = Avec Ultrawide, chaque choix dessine une image plus large mais moins haute que son nom - sa vraie taille est indiquée à côté. Choisissez celui marqué "la plus nette pour votre écran" : un plus petit est étiré et paraît flou.
 Show render details = Afficher les détails du rendu
 One bar over the game with everything: frame rate, the graphics API and card, the picture size the game draws against your screen, the anti-aliasing or upscaler really in use, and CPU / GPU / video memory / memory use - from the game itself, not the settings. Turns the FPS bar on by itself (at the top unless you chose the bottom). = Une seule barre sur le jeu avec tout : la fréquence d'images, l'API graphique et la carte, la taille d'image que le jeu dessine face à votre écran, l'anticrénelage ou l'upscaler réellement utilisé, et l'utilisation CPU / GPU / mémoire vidéo / mémoire - venant du jeu lui-même, pas des réglages. Active la barre FPS d'elle-même (en haut, sauf si vous avez choisi en bas).
+On - no blur = Activée - sans flou
+The blur of distant / out-of-focus areas (cutscenes, aiming). On - sharp (Gears 3 and Judgment): the blur is drawn at the render resolution instead of the console's half or quarter of 720p enlarged - it only changes anything above 720p. On - no blur (GitHub #525): nothing is blurred, but the game's dark colour grading and bloom stay (Off drops them too, as they are one effect with depth of field). = Le flou des zones lointaines / hors mise au point (cinématiques, visée). Activée - nette (Gears 3 et Judgment) : le flou est dessiné à la résolution de rendu au lieu de la moitié ou du quart de 720p de la console agrandi - cela ne change quelque chose qu'au-dessus de 720p. Activée - sans flou (GitHub #525) : rien n'est flouté, mais l'étalonnage sombre et le bloom du jeu restent (Désactivée les retire aussi, car ils forment un seul effet avec la profondeur de champ).
+Versus bots (Gears 1) = Bots en Versus (Gears 1)
+Gears 1 has no bots of its own: in a Versus match you host (Warzone, Execution, Assassination), this many bots join the smaller team at the start of the match, played by the campaign's Locust AI. A private match can then start with just you. Experimental. = Gears 1 n'a pas de bots : dans un match Versus que vous hébergez (Zone de guerre, Exécution, Assassinat), ce nombre de bots rejoint la plus petite équipe au début du match, joués par l'IA Locust de la campagne. Un match privé peut alors commencer avec vous seul. Expérimental.
+# 0.7.2: Versus bots per team, Fast menu animations, Players 3 / 4, Prepare partial result, update check, native Linux, save import / account delete
+Versus bots on COG = Bots Versus chez les COG
+Game's own (even teams) = Celui du jeu (équipes égales)
+In a Versus match you host with bots: how many of the lobby's bots join COG; the rest join Locust. Example: 2 bots on COG + you against 5 Locust bots = set the lobby to 7 bots and this to 2. Versus only: Horde, Beast (Gears 3), Wingman and Training Grounds keep their own teams. = Dans une partie Versus avec bots que vous hébergez : combien des bots du salon rejoignent les COG ; les autres rejoignent les Locust. Exemple : 2 bots chez les COG + vous contre 5 bots Locust - réglez le salon sur 7 bots et ceci sur 2. Versus uniquement : Horde, Bête (Gears 3), Wingman et Training Grounds gardent leurs propres équipes.
+COG bots' difficulty = Difficulté des bots COG
+Locust bots' difficulty = Difficulté des bots Locust
+In a Versus match you host: the difficulty of the bots on COG. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = Dans une partie Versus que vous hébergez : la difficulté des bots chez les COG. Celui du jeu : la difficulté des bots du salon. Pas en Horde, Bête, Wingman ni Training Grounds.
+In a Versus match you host: the difficulty of the bots on Locust. Game's own = the lobby's bot difficulty. Not Horde, Beast, Wingman or Training Grounds. = Dans une partie Versus que vous hébergez : la difficulté des bots chez les Locust. Celui du jeu : la difficulté des bots du salon. Pas en Horde, Bête, Wingman ni Training Grounds.
+Casual = Occasionnel
+Hardcore = Hardcore
+Insane = Démentiel
+Not in Gears 1 (no Versus bots there). = Pas dans Gears 1 (pas de bots Versus).
+Fast menu animations = Animations de menu rapides
+Menu animations play 8 times faster (the game's own UI animation multiplier), so screens, lists and pop-ups feel snappier. Original: the game as it shipped. = Les animations des menus sont 8 fois plus rapides (le multiplicateur d'animation d'interface du jeu), donc écrans, listes et fenêtres paraissent plus vifs. Original : le jeu tel qu'il est sorti.
+Gears 2 only. = Gears 2 uniquement.
+This game's build allows two local players - 3 and 4 need its 0.7.2 build or newer. = La version de ce jeu permet deux joueurs locaux - 3 et 4 demandent sa version 0.7.2 ou plus récente.
+Shaders partly prepared = Shaders préparés en partie
+{1}: {2} pipelines were prepared ({3} min {4} s). {5} recorded ones could not be prepared yet, because their shaders are saved the first time the game draws them. Play the areas you want once, then prepare again. = {1} : {2} pipelines ont été préparés ({3} min {4} s). {5} enregistrés n'ont pas encore pu l'être, car leurs shaders sont sauvegardés la première fois que le jeu les dessine. Jouez une fois les zones voulues, puis préparez de nouveau.
+Builds every shader your own play of this game has saved so far, once, so the graphics driver keeps them. The game also does this by itself each time it starts, so you only need it after a graphics driver update, or if you would rather wait here than at the game's start. The game window opens while it works, then closes by itself. = Construit une fois chaque shader que vos parties de ce jeu ont sauvegardé jusqu'ici, pour que le pilote graphique les garde. Le jeu le fait aussi de lui-même à chaque démarrage : ce n'est utile qu'après une mise à jour du pilote graphique, ou si vous préférez attendre ici plutôt qu'au lancement du jeu. La fenêtre du jeu s'ouvre pendant le travail, puis se ferme d'elle-même.
+Nothing to prepare yet - play this game first; its shaders are saved as you play. = Rien à préparer pour l'instant - jouez d'abord à ce jeu ; ses shaders sont sauvegardés pendant que vous jouez.
+The texture streaming pool. Bigger = fewer blurry textures waiting to sharpen and less stutter while textures load (Gears 2 especially). Large is the default. The larger sizes leave less memory for the rest of the game. Gears 2: Standard and Large can crash while the Riftworm chapter loads (GitHub #507) - switch to Game's own for that chapter. = Le pool de streaming des textures. Plus grand : moins de textures floues en attente de netteté et moins de saccades pendant leur chargement (surtout Gears 2). Grande est la valeur par défaut. Les grandes tailles laissent moins de mémoire au reste du jeu. Gears 2 : Standard et Grande peuvent planter pendant le chargement du chapitre du Riftworm (GitHub #507) - passez à Celui du jeu pour ce chapitre.
+Apply = Appliquer
+- the latest version. = - la dernière version.
+- couldn't check for updates (no update server answered). The log has the details. = - impossible de chercher les mises à jour (aucun serveur de mise à jour n'a répondu). Le journal donne les détails.
+- couldn't check for updates (GitHub didn't answer). = - impossible de chercher les mises à jour (GitHub n'a pas répondu).
+(native Linux) = (Linux natif)
+Releases = Versions
+Native Linux build - no Wine or Proton = Version Linux native - sans Wine ni Proton
+Game Mode (gamescope) = Mode Jeu (gamescope)
+- open the AppImage again to put the program files back. = - rouvrez l'AppImage pour remettre les fichiers du programme.
+Native game: = Jeu natif :
+COGBox on GitHub: releases (Windows and native Linux), the source and the tickets. Opens in your web browser. = COGBox sur GitHub : versions (Windows et Linux natif), le code source et les tickets. S'ouvre dans votre navigateur.
+Native Linux build: frame generation isn't available (its AMD / NVIDIA libraries are Windows-only). = Version Linux native : la génération d'images n'est pas disponible (ses bibliothèques AMD / NVIDIA n'existent que sous Windows).
+Native Linux build only for now. = Pour l'instant uniquement dans la version Linux native.
+Not on Linux. = Pas sous Linux.
+Native Linux build: it always runs on Vulkan. = Version Linux native : elle tourne toujours sous Vulkan.
+Native Linux build: Vulkan only. = Version Linux native : Vulkan uniquement.
+Native Linux build: NVIDIA DLSS frame generation needs NVIDIA's driver, DirectX 12 and Streamline, untested on Linux. = Version Linux native : la génération d'images NVIDIA DLSS demande le pilote NVIDIA, DirectX 12 et Streamline, non testés sous Linux.
+On Linux the desktop or the Steam Deck's Game Mode owns the screen, so borderless fullscreen is used. = Sous Linux, le bureau ou le Mode Jeu du Steam Deck gère l'écran, donc le plein écran sans bordure est utilisé.
+On Linux: other PCs can't join a game you host yet - the games host on port 1000, and Linux keeps the ports below 1024 for administrator programs (games on this PC work). To allow it: sudo sysctl net.ipv4.ip_unprivileged_port_start=1000 = Sous Linux : les autres PC ne peuvent pas encore rejoindre une partie que vous hébergez - les jeux hébergent sur le port 1000, et Linux réserve les ports sous 1024 aux programmes administrateur (les jeux sur ce PC fonctionnent). Pour l'autoriser : sudo sysctl net.ipv4.ip_unprivileged_port_start=1000
+Needs a newer native build (AMD FSR 3.1 for Linux). = Demande une version native plus récente (AMD FSR 3.1 pour Linux).
+Upscaling filter = Filtre d'agrandissement
+How the picture is enlarged to your screen when the game draws fewer lines than the screen has (720p on a 1080p or 1440p screen, the upscaled 1080p / 768p / 900p): Lanczos (as before) or AMD FidelityFX FSR 1.0 - edge-adaptive upscaling (EASU) followed by its sharpening (RCAS; Sharpening's strength, Medium if Off). Any GPU, light on performance. Not a temporal upscaler: no effect when the game draws at your screen's size or above. = Comment l'image est agrandie à votre écran quand le jeu dessine moins de lignes que l'écran n'en a (720p sur un écran 1080p ou 1440p, les 1080p / 768p / 900p mis à l'échelle) : Lanczos (comme avant) ou AMD FidelityFX FSR 1.0 - agrandissement adapté aux contours (EASU) suivi de son renforcement de netteté (RCAS ; force de Netteté, Moyen si désactivée). Tout GPU, peu coûteux. Pas un upscaler temporel : sans effet quand le jeu dessine à la taille de votre écran ou plus.
+This .zip can't be read (damaged, or not a zip). = Ce .zip est illisible (endommagé, ou pas un zip).
+Not enough free space to unpack the .zip (it needs = Pas assez d'espace libre pour décompresser le .zip (il faut
+The .zip is damaged: = Le .zip est endommagé :
+didn't unpack. = n'a pas été décompressé.
+Unpacking the .zip = Décompression du .zip
+the .desktop file couldn't be written = le fichier .desktop n'a pas pu être écrit
+(native) couldn't be started. = (natif) n'a pas pu démarrer.
+Not started from the AppImage - download the new one from = Pas lancé depuis l'AppImage - téléchargez la nouvelle depuis
+Couldn't download the update's checksum. Try again later. = Impossible de télécharger la somme de contrôle de la mise à jour. Réessayez plus tard.
+Can't write beside the AppImage ( = Impossible d'écrire à côté de l'AppImage (
+) - is its folder writable? = ) - son dossier est-il accessible en écriture ?
+The download failed ( = Le téléchargement a échoué (
+Try again later. = Réessayez plus tard.
+The download didn't match its checksum - nothing was changed. Try again later. = Le téléchargement ne correspondait pas à sa somme de contrôle - rien n'a été modifié. Réessayez plus tard.
+The native Linux build doesn't load nvngx_dlss.dll (a Windows DLL). = La version Linux native ne charge pas nvngx_dlss.dll (une DLL Windows).
+Not available in the native Linux build. = Indisponible dans la version Linux native.
+could not be written - left out. = n'a pas pu être écrit - laissé de côté.
+Some saves could not be copied completely (is the disk full?). Nothing was imported - your current saves are unchanged. The partial copies are in = Certaines sauvegardes n'ont pas pu être copiées entièrement (le disque est-il plein ?). Rien n'a été importé - vos sauvegardes actuelles sont inchangées. Les copies partielles sont dans
+in the saves folder. = dans le dossier des sauvegardes.
+The online account was deleted on the server, but its file on this PC couldn't be moved aside (identity.json in that profile's folder) - delete it by hand. = Le compte en ligne a été supprimé sur le serveur, mais son fichier sur ce PC n'a pas pu être mis de côté (identity.json dans le dossier de ce profil) - supprimez-le à la main.
+Your online account was deleted on the server, but this PC couldn't finish cleaning up ( = Votre compte en ligne a été supprimé sur le serveur, mais ce PC n'a pas pu finir le nettoyage (
+the launcher settings couldn't be saved = les réglages du launcher n'ont pas pu être enregistrés
+identity.json couldn't be moved aside = identity.json n'a pas pu être mis de côté
+) - check that the COGBox folder isn't read-only. = ) - vérifiez que le dossier de COGBox n'est pas en lecture seule.
+# 0.7.2: which file a title update mismatch is about (game files or title update)
+Your game files are the release COGBox is made for, so your disc image is fine - getting it again won't help. = Vos fichiers de jeu sont la version pour laquelle COGBox est fait, votre image disque est donc bonne - la récupérer à nouveau n'aidera pas.
+The title update is the file that doesn't fit: use the title update from the console this disc was played on, or another copy of the one the About tab names. = La mise à jour du titre est le fichier qui ne correspond pas : utilisez celle de la console sur laquelle ce disque a été joué, ou une autre copie de celle que nomme l'onglet À propos.
+The title update is the one COGBox is made for; your game files are from another print or release of the game, so the disc image is the file that doesn't fit this title update. = La mise à jour du titre est celle pour laquelle COGBox est fait ; vos fichiers de jeu viennent d'un autre pressage ou d'une autre version du jeu, c'est donc l'image disque qui ne correspond pas à cette mise à jour.
+Camera shake (explosions) = Tremblement de la caméra (explosions)
+Gears 2: the jolt of the camera when something explodes near you (grenades, rockets, Boomers, mortars, barrels). Off removes it; other shakes keep their own options. = Gears 2 : la secousse de la caméra quand quelque chose explose près de vous (grenades, roquettes, Boomers, mortiers, barils). Désactivé la supprime ; les autres tremblements gardent leurs propres options.
+Look acceleration = Accélération de la visée
+Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543). = Gears 3 et Judgment : en poussant le stick droit à fond, la caméra accélère après un instant, ce qui rend la visée irrégulière. Désactivée, elle tourne à vitesse constante pour chaque position du stick (GitHub #543).
