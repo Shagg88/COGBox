@@ -60,6 +60,8 @@ def read_summary(b):
             n = u32()
             if flags not in (0, 1, 2, 4) or n > 100000 or (flags == 0) != (n == 0):
                 continue
+            if skip != extra and n == 0:  # (review) a search hit must be a real chunk table
+                continue
             chunks = []
             for _ in range(n):
                 uo, us, co, cs = struct.unpack_from(">4I", b, pos)
@@ -93,7 +95,8 @@ def main():
             cin = Path(td) / f"c{i}.bin"
             cout = Path(td) / f"c{i}.out"
             cin.write_bytes(b[co:co + cs])
-            r = subprocess.run([str(TOOL), str(cin), str(cout)], capture_output=True, text=True)
+            r = subprocess.run([str(TOOL), str(cin), str(cout)], capture_output=True, text=True, errors="replace",
+                               timeout=120)
             if r.returncode != 0:
                 raise SystemExit(f"chunk {i} failed: {r.stdout} {r.stderr}")
             data = cout.read_bytes()
