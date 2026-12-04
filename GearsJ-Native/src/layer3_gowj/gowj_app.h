@@ -131,13 +131,14 @@ class GowjApp : public rex::ReXApp {
     game_default("gow2_renderer_memexport", "true");
     // Blood decals, and the light passes drawn over a surface, flickered off as the camera moved (worst with DLSS): no
     // depth write and a greater-or-equal test against the floor's own depth, which rounds the same on the console but
-    // not here. The decal offset raised to 0.01 as Gears 1 does (job 713), and - new for Judgment - those draws nudged
-    // 2 float24 steps toward passing (job 712's switch, off in every other game).
+    // not here. The decal offset raised to 0.01 as Gears 1 does (job 713). GitHub #545 (0.7.2): the overlay depth nudge
+    // of 2 float24 steps that came with it (job 712's switch) made blood show through pillars and sandbags, a noise
+    // stripe in cutscenes and Paduk's testimony glitch - the reporter's runs with it at 0 were clean (with only a smaller
+    // decal bias they were not) - so it is off again, as in every other game.
     game_default("gow2_renderer_decal_min_bias", "0.01");
     // GitHub #526 (as Gears 3): text magnified with point sampling looks like 2x2 blocks above 1x - job b2480: Judgment's
     // title-screen "PRESS START" at 2x is exactly its 1x text enlarged; linear magnification of 8-bit / DXT4_5 textures
     game_default("gow2_renderer_scaled_point_mag_linear", "true");
-    game_default("gow2_renderer_overlay_depth_nudge", "2");
     game_default("gow2_renderer_resolution_scale_threshold", "1120");
     //  - per-object motion vectors for DLSS / FSR (#147 / #150): on (Shagg 11-06, tested clean); Gears 1 keeps it off
     game_default("gow2_upscale_object_motion", "true");

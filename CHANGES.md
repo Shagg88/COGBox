@@ -122,6 +122,10 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   download in your content, but each COGBox game keeps its content in its own folder and the runtime only listed the
   running game's. COGBox now shows Gears 3 the other games' content (SDK patch 154). You need the gold weapon download
   installed in COGBox's Gears 2.
+- **Judgment: blood no longer shows through pillars and sandbags** (#545): since 0.6.6, decals and other overlays were
+  nudged toward the camera to stop blood flickering with DLSS; that nudge put them in front of nearer objects (and caused
+  a noise stripe in some cutscenes and a glitch in Paduk's testimony). It is off again, as in the other games
+  (`--gow2_renderer_overlay_depth_nudge=2` = the 0.6.6-0.7.1 behaviour). Blood may flicker a little with DLSS on.
 - **Gears 3 and Judgment: smooth text above 1x render scale** (#526, not yet tested in game): menu and subtitle letters
   were stair-stepped at 2x (and DLSS / FSR on top): the game draws its text from a glyph texture with point sampling,
   which at 2x shows each texel as a 2x2 block. Above 1x, Gears 3 and Judgment (the same at 2x, job b2480) now magnify

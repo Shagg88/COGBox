@@ -284,7 +284,6 @@ fails when a `game_default()` switch is not listed here, so a new one gets revie
 | `gow2_ao_add_radius` |  |  | 35 |  |
 | `gow2_ao_add_power` |  |  | 1.6 |  |
 | `gow2_upscale_scene_after_fog` |  |  |  | true |
-| `gow2_renderer_overlay_depth_nudge` |  |  |  | 2 |
 | `ue3_ini_bundle_dir` | WarGame\Config\Xenon\Cooked |  |  |  |
 | `gow2_renderer_force_aniso` | 16 (only with `gow1_aniso16`) |  |  |  |
 | `gow2_renderer_force_trilinear` | true (only with `gow1_trilinear`) |  |  |  |
