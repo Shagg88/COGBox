@@ -2196,7 +2196,7 @@ static void about_tab(App &a, int g)
         const bool wineShortcut = a.wine;
 #endif
         // 0.6.2 Proton / CrossOver review: under Wine a .lnk lands inside the prefix - the button says how instead
-        if (tool("COGBox shortcut")) {   // short: the grid cell is a quarter of the column
+        if (tool("Desktop shortcut: COGBox")) {
             if (wineShortcut) ask(a, "shortcutwine", g, "Desktop shortcut", a.mac ?
                 std::string("In CrossOver, use Run Command, add --play ") + d.key + " after CogBox.exe and choose Save Command as a Launcher - it starts this game straight away." :
                 std::string("Add CogBox.exe to Steam again and set its Launch Options to --play ") + d.key + " - it starts this game straight away.", { "OK" });
@@ -2204,14 +2204,13 @@ static void about_tab(App &a, int g)
                 if (make_shortcut("COGBox", "", "Gears of War native PC ports - launcher", err)) set_message(a, "A COGBox shortcut is on your desktop.", false);
                 else set_message(a, "The shortcut couldn't be made: " + err, true); }
         }
-        ui_tip("Puts a COGBox shortcut on your desktop. To pin it to the taskbar or Start, right-click it and choose Pin.");
-        if (tool("Game shortcut", !wineShortcut)) {
+        ui_tip("To pin one to the taskbar or Start, right-click the shortcut and choose Pin (Windows doesn't let programs do that themselves).");
+        if (tool(std::string("Desktop shortcut: ") + d.name, !wineShortcut)) {
             std::string err;
             if (make_shortcut(d.name, std::string("--play ") + d.key, std::string("Play ") + d.name + " through COGBox", err))
                 set_message(a, std::string("A ") + d.name + " shortcut is on your desktop.", false);
             else set_message(a, "The shortcut couldn't be made: " + err, true);
         }
-        ui_tip((std::string(tr("Puts a desktop shortcut that starts")) + " " + d.name + " " + tr("through COGBox. To pin it to the taskbar or Start, right-click it and choose Pin.")).c_str());
         {   // Shagg 31 Oct: what this release needs players to test (k_helpTest)
             std::string list;
             for (const HelpTest &h : k_helpTest) if (h.games & (1u << g)) list += std::string("\n  -  ") + tr(h.text);
