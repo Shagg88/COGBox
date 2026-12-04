@@ -124,6 +124,9 @@ Contributions merged (thanks to everyone who sent them):
 - **Sound log for #554** (Gears 2 sound gone after 10-15 minutes on Steam Deck): the audio health log also says whether
   the audio thread is stuck inside the game's own audio code, waiting for the sound output, or running, so the next
   report says which side stopped.
+- **RecompLauncher**: `recomplauncher.json` now names the logs folders (COGBox's and each game's), so a crash report
+  sent from RecompLauncher carries the newest log; adds an Open Mods Folder button for each game; and says what the
+  Linux build needs (glibc 2.41, Vulkan 1.3). COGBox itself is unchanged.
 
 ## 0.7.1
 

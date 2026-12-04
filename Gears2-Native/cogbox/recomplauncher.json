@@ -107,11 +107,78 @@
     "allowed": false,
     "reason": "COGBox has its own picture options (sharpening, HDR, upscalers). A ReShade dxgi.dll beside the games can break DLSS and frame generation."
   },
+  "folders": {
+    "logs": [
+      {
+        "path": "{install}/logs"
+      },
+      {
+        "path": "{install}/Gears1/logs"
+      },
+      {
+        "path": "{install}/Gears2/logs"
+      },
+      {
+        "path": "{install}/Gears3/logs"
+      },
+      {
+        "path": "{install}/Judgment/logs"
+      }
+    ],
+    "mods-gears1": [
+      {
+        "path": "{install}/Gears1/mods"
+      }
+    ],
+    "mods-gears2": [
+      {
+        "path": "{install}/Gears2/mods"
+      }
+    ],
+    "mods-gears3": [
+      {
+        "path": "{install}/Gears3/mods"
+      }
+    ],
+    "mods-judgment": [
+      {
+        "path": "{install}/Judgment/mods"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "mods-gears1",
+      "label": "Open Gears of War Mods Folder",
+      "open": "mods-gears1"
+    },
+    {
+      "id": "mods-gears2",
+      "label": "Open Gears of War 2 Mods Folder",
+      "open": "mods-gears2"
+    },
+    {
+      "id": "mods-gears3",
+      "label": "Open Gears of War 3 Mods Folder",
+      "open": "mods-gears3"
+    },
+    {
+      "id": "mods-judgment",
+      "label": "Open Gears of War: Judgment Mods Folder",
+      "open": "mods-judgment"
+    }
+  ],
   "system": {
     "windows": {
       "version": "10",
       "graphics": {
         "d3d12": "12_0"
+      }
+    },
+    "linux": {
+      "glibc": "2.41",
+      "graphics": {
+        "vulkan": "1.3"
       }
     }
   },
