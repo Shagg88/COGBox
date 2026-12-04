@@ -79,10 +79,14 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
   DualSense adaptive triggers in all four games (experimental, off by default). One click gives every game the same
   keys (matched by action), and Judgment can use the original Gears button layout.
 - **Audio options:** output device, speaker setup (stereo, 5.1, 7.1) and night mode.
-- **Split-screen co-op** for 2 players in all four games (the games' own limit), and **System Link** LAN co-op
-  (experimental).
+- **Split-screen co-op** for 2 players in all four games, and 3 or 4 players since 0.7.2 (experimental; Gears 2's
+  campaign stays at 2), plus **System Link** LAN co-op (experimental).
 - **Online multiplayer** (0.6.0, off by default): peer to peer through COGBox's own matchmaking. All players need the
   latest COGBox release (the same one) for a smooth game.
+- **Versus bots:** uneven teams and a difficulty per team (Gears 2, Gears 3, Judgment), and bots in Gears 1 Versus
+  (experimental). **Public Horde stays open** for players to join (Gears 3, experimental).
+- **Your choice of the original's rough edges:** depth of field without the blur, no camera shake from explosions
+  (Gears 2), look acceleration off (Gears 3, Judgment), fast menu animations (Gears 2).
 - **Insane from the start**, **achievements** in all four games, chapter select, and an **in-game menu**
   (Back + Start, or F1) to change settings or quit.
 - **DLC and mods**, every language your copy has, and screenshots with **\\**.
@@ -129,6 +133,20 @@ or hard drive). Whatever it replaces - saves and saved game progress - is moved 
 folder in the game's saves folder (the **Saves** button opens it), never deleted.
 
 **Box art:** press **UPDATE ART** to download HD box art and backgrounds.
+
+**New in 0.7.2 and where to find it** (rest the mouse on any option in COGBox to see what it does):
+- **Depth of field: On - no blur** (all four games): a game's **Graphics** tab > **Depth of field**.
+- **Camera shake (explosions): Off** (Gears 2): **Graphics** tab.
+- **Look acceleration: Off** (Gears 3, Judgment): **Controls** tab.
+- **Versus bots on COG**, **COG bots' difficulty**, **Locust bots' difficulty** (Gears 2, 3, Judgment): **Gameplay**
+  tab. Set the bot count in the game's lobby as usual; this says how many of them join COG (the rest join Locust).
+  Versus matches you host only.
+- **Versus bots (Gears 1)** (experimental): **Gameplay** tab, 1-8 bots join the smaller team in a Versus match you host.
+- **Public Horde stays open** (Gears 3, experimental): **Gameplay** tab.
+- **Players: 3 or 4** (split screen, experimental): **Gameplay** tab, one controller each.
+- **Fast menu animations** (Gears 2): **Gameplay** tab.
+- **Gold Lancer and Gold Hammerburst in Gears 3**: automatic when Gears 2's gold weapon download is installed in
+  COGBox's Gears 2.
 
 **Updating:** use the update button in COGBox, or unpack a new release over the old folder - your games, saves and
 settings are kept.
@@ -241,6 +259,22 @@ confirmed on a big DLC folder yet - if it still happens to you, please tell us o
 
 The full text, including takedown requests, is in [`LEGAL.md`](LEGAL.md); what COGBox stores and sends is in
 [`PRIVACY.md`](PRIVACY.md). Want to help? See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Help us test
+
+We need players to try COGBox on as many setups as possible, and to tell us what works as well as what doesn't:
+- **Systems:** native Linux (the AppImage), Steam Deck / SteamOS, other Linux distributions through Proton, Mac
+  (CrossOver), AMD and Intel graphics cards, Vulkan, older or low-end PCs, laptops, and ultrawide or high-refresh
+  monitors.
+- **Play:** whole campaigns in each game (does every chapter play to the end?), split screen with 2, 3 and 4 players,
+  online matches (hosting and joining, Versus and Horde), System Link, and long sessions (sound, stutter, crashes
+  after an hour or more).
+- **Options:** anything marked experimental (Gears 1 Versus bots, Public Horde stays open, 3-4 player split screen,
+  HDR, frame generation, DLSS / FSR), controllers (PlayStation, Switch, Steam Deck, keyboard and mouse) and mods / DLC.
+- **Your own copy:** if your disc or title update shows as "untested", tell us whether it works.
+
+Report on our [Discord](https://discord.gg/Y6qGbzBKQZ) or in a [GitHub issue](https://github.com/Shagg88/COGBox/issues),
+with **Make a problem report** from the launcher if something went wrong.
 
 ## What's coming
 
