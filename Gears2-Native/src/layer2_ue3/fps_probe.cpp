@@ -89,6 +89,48 @@ struct Classes {
   uint32_t op = 0, event = 0, delay = 0, pawn = 0, streaming = 0, controller = 0;
 };
 
+// GitHub #556: the transition state of the game, engine, world and local controllers - every bool / int / byte / float /
+// name / object property whose name speaks of travel, loading, movies, chapters, saving or waiting (the Kismet ops and
+// streaming levels alone showed nothing pending when Judgment's loading screen hung).
+void DumpState() {
+  static const char* const kWords[] = {"Travel", "Transition", "Pending", "Loading", "Movie", "Chapter", "Checkpoint", "Save",
+                                       "Wait", "Cine", "Matinee", "Seamless", "URL", "MapChange", "Prepar", "Commit", "Gating",
+                                       "Result", "Valor", "Scoreboard", "Fade", "Profile", "Storage", "Async", "Block"};
+  auto wanted = [](const std::string& n) {
+    for (const char* w : kWords) if (n.find(w) != std::string::npos) return true;
+    return false;
+  };
+  for (const char* cname : {"GameEngine", "GameInfo", "WorldInfo", "PlayerController", "GameViewportClient"}) {
+    const uint32_t cls = obj::FindClass(cname);
+    if (!cls) continue;
+    int shown = 0;
+    for (uint32_t o : obj::FindInstancesOf(cls)) {
+      if (shown++ >= 4) break;
+      const uint32_t oc = obj::ClassOf(o);
+      std::string line;
+      for (uint32_t p : obj::PropertiesOf(oc)) {
+        const std::string pn = obj::ObjectName(p), pt = obj::ObjectName(obj::ClassOf(p));
+        if (!wanted(pn)) continue;
+        const int off = obj::PropertyOffset(oc, pn.c_str());
+        if (off < 0) continue;
+        const uint32_t a = o + uint32_t(off), w = obj::Read32(a);
+        std::string v;
+        if (pt == "BoolProperty") v = (w & obj::BoolMask(oc, pn.c_str())) ? "1" : "0";
+        else if (pt == "IntProperty") v = std::to_string(int32_t(w));
+        else if (pt == "FloatProperty") v = std::to_string(AsFloat(w));
+        else if (pt == "ByteProperty") v = std::to_string(w >> 24);
+        else if (pt == "NameProperty") v = obj::Name(w);
+        else if (pt == "ObjectProperty" || pt == "ClassProperty") v = w ? obj::ObjectName(w) : "None";
+        else if (pt == "StrProperty") { const uint32_t d = w, c = obj::Read32(a + 4); v = d && c ? "<str " + std::to_string(c) + ">" : "\"\""; }
+        else continue;
+        line += " " + pn + "=" + v;
+        if (line.size() > 1800) { line += " ..."; break; }
+      }
+      REXLOG_INFO("fps_probe:   state {} ({}):{}", obj::ObjectName(o), obj::ObjectName(oc), line.empty() ? " -" : line);
+    }
+  }
+}
+
 std::mutex g_dump_mutex;
 std::atomic<int64_t> g_last_dump{0};   // Clock ticks of the last dump (0: none)
 
@@ -134,6 +176,7 @@ void Dump(const Classes& c, OffCache& offs, const std::string& why) {
     }
     REXLOG_INFO("fps_probe:   {} streaming level object(s)", n);
   }
+  DumpState();
 }
 
 Classes g_classes;

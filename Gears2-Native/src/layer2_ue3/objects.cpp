@@ -913,6 +913,14 @@ std::vector<uint32_t> FindInstancesOfRange(uint32_t cls, uint32_t first, uint32_
   return out;
 }
 
+std::vector<uint32_t> PropertiesOf(uint32_t cls) {
+  std::vector<uint32_t> out;
+  for (uint32_t c = cls, guard = 0; c && guard < 64; c = Read32(c + g_L.super), guard++)
+    for (uint32_t f = Read32(c + g_L.children), n = 0; f && n < 10000; f = Read32(f + g_L.next), n++)
+      if (ObjectName(ClassOf(f)).find("Property") != std::string::npos) out.push_back(f);
+  return out;
+}
+
 int PropertyOffset(uint32_t cls, const char* property) {
   const uint32_t p = FindProperty(cls, property);
   return p ? int(Read32(p + g_L.prop_offset)) : -1;
