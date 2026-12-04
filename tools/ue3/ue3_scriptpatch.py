@@ -184,11 +184,17 @@ def main():
             print(f"== {path}: NEW function (no disc export) - not decoded")
             continue
         print(f"== TU {path}  flags={ue3script.flag_names(f.flags, ue3script.FUNC_FLAGS)} bytes={f.code_end - f.code_start}")
+        wide = ue3script.wide_script(f.pkg)
         try:
-            for l in ue3script.locals_of(f):
-                print("   " + l)
+            if not wide:  # locals_of reads the 575 property layout
+                for l in ue3script.locals_of(f):
+                    print("   " + l)
             lines, ok, consumed = ue3script.decompile(world, f)
             print("\n".join(lines))
+            # Gears 3 / Judgment: the patch holds the bytecode's in-memory size of bytes (object references 8 bytes there,
+            # 4 in the file form), so a decode that reached EndOfScript has read the whole function
+            if wide and not ok and lines and lines[-1].endswith("<EndOfScript>"):
+                ok = True
             if not ok:
                 bad += 1
                 print(f"  !! decode ended at 0x{consumed:X}, code size 0x{f.code_end - f.code_start:X}")
