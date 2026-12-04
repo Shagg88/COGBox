@@ -129,9 +129,9 @@ def apply(world, patch):
         p.exports.append(e)
     p.imports = p.imports + patch.imports
     paths = {}
-    for i in range(len(p.exports)):
+    for i in range(base_exports):  # (review) disc functions only: an appended export may have no data
         if p.obj_class(i + 1) == "Function":
-            paths[p.obj_path(i + 1)] = i + 1
+            paths.setdefault(p.obj_path(i + 1), i + 1)
     out = []
     code_at = []
     for name, path, code in patch.scripts:
@@ -144,7 +144,11 @@ def apply(world, patch):
         if idx is None:
             out.append((path, None))
             continue
-        f = world.read_function(p, idx)
+        try:
+            f = world.read_function(p, idx)
+        except Exception:  # noqa: BLE001
+            out.append((path, None))
+            continue
         f.code_start, f.code_end = at, at + len(code)
         f.patched = True
         out.append((path, f))
@@ -180,9 +184,9 @@ def main():
             print(f"== {path}: NEW function (no disc export) - not decoded")
             continue
         print(f"== TU {path}  flags={ue3script.flag_names(f.flags, ue3script.FUNC_FLAGS)} bytes={f.code_end - f.code_start}")
-        for l in ue3script.locals_of(f):
-            print("   " + l)
         try:
+            for l in ue3script.locals_of(f):
+                print("   " + l)
             lines, ok, consumed = ue3script.decompile(world, f)
             print("\n".join(lines))
             if not ok:
