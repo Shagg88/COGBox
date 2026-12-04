@@ -464,7 +464,7 @@ Gears 3 and Judgment use the same runtime.
   games was skipped as "views pointer 00000001" (patch 128's guard). Found in a #556 Judgment log; Xenia Edge a662458f
   reads the message the same way. A 20-byte message (none seen) is still read the old way.
 
-- `sdk-patch151-audio-worker-health.diff` (0.7.2, not built yet; log only): the patch 145 audio health log also says what
+- `sdk-patch151-audio-worker-health.diff` (0.7.2, in runtime 090; log only): the patch 145 audio health log also says what
   the audio worker thread is doing whenever it warns, and once a minute - "inside the game's callback XXXXXXXX for N s",
   "paused", "waiting for a credit for N s" or "running" - with, per audio client, the callbacks run, the credits the
   worker took, the credits the output gave back and the credits left (audio_maxqframes + given back - taken; reset
@@ -474,7 +474,7 @@ Gears 3 and Judgment use the same runtime.
   event, then waits for two events with no timeout while it holds a critical section). A mixer that never signals,
   credits that never come back and an output that stopped asking now read differently in the log.
 
-- `sdk-patch152-event-state-shadow-off.diff` (0.7.2, not built yet; after 151): `--cogbox_event_state_shadow` (patch
+- `sdk-patch152-event-state-shadow-off.diff` (0.7.2, in runtime 090; after 151): `--cogbox_event_state_shadow` (patch
   138) is off by default again. GitHub #554: Gears 2's sound stopped for good after 10-15 minutes on Steam Deck /
   Linux, a regression since 0.6.9; with the switch off the tester (Jericho) played the spot where it happened three
   times without losing sound. No game reads the previous state 138 returns (Gears 2's 13 KeSetEvent / 4 KeResetEvent
@@ -482,7 +482,7 @@ Gears 3 and Judgment use the same runtime.
   Set / Reset, which 138 skips. The cause in the game's audio code is not proven; the Gears 2 mixer-wait timeout
   (game_patches.cpp, --gow2_audio_mixer_wait_ms) stays as the backstop.
 
-- `sdk-patch154-cross-title-content.diff` (0.7.2, not built yet; after 152): XContentCreateCrossTitleEnumerator
+- `sdk-patch154-cross-title-content.diff` (0.7.2, in runtime 090; after 152): XContentCreateCrossTitleEnumerator
   (XamContentAggregateCreateEnumerator) honours its title ID. GitHub #548: Gears 3 unlocks the Gold Lancer / Gold
   Hammerburst when Gears 2's gold weapon DLC is in the player's content (GearMenuPC.CheckForGears2GoldDLC ->
   OnlineContentInterface.ReadCrossTitleContentList). The enumerator ignored that argument and listed only the running

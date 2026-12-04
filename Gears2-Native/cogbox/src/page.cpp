@@ -225,8 +225,9 @@ void env_refresh(App &a, int g)
             if (file_exists(f)) e.other_achievements += (e.other_achievements.empty() ? "" : ";") + std::string(k_tid[o]) + "=" + f;
         }
         // GitHub #548 (SDK patch 154): the other games' content folders - Gears 3 looks for Gears 2's gold weapon DLC
+        // (review: only Gears 3 asks for another game's content - the other three keep the listing they had until tested)
         e.other_content.clear();
-        for (int o = 0; o < G_COUNT; o++) {
+        for (int o = 0; o < G_COUNT && g == G_GEARS3; o++) {
             if (o == g) continue;
             const std::string d = game_user_dir(o);
             if (dir_exists(d)) e.other_content += (e.other_content.empty() ? "" : ";") + std::string(k_tid[o]) + "=" + safe(d);

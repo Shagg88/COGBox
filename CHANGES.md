@@ -71,25 +71,16 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
 - **Crash reports for calls to a bad address** ("attempted to execute code at an invalid address"): the report now
   names the code that made the call, the faulting module, and each thread's name, and the game's log gets a line
   naming the report.
-- **Native Linux build** (from deadlynch's COGBox-linux, now part of COGBox): its launcher's releases link, GitHub
-  button and problem reports point to COGBox's own GitHub page. Pull requests for it are welcome there.
+- **Native Linux build** (from deadlynch's COGBox-linux, now part of COGBox): an AppImage with the COGBox launcher and
+  native Linux builds of the four games (Vulkan; needs glibc 2.41 and Vulkan 1.3). It has the FSR 1.0 picture filter and
+  native FSR 3.1, and online play works as on Windows. Settings in each game's `native-extra-args.txt` take precedence
+  over the launcher's. Its launcher's releases link, GitHub button and problem reports point to COGBox's own GitHub
+  page. Pull requests for it are welcome there.
 - **The native Linux AppImage updates itself**: at start (Settings: Check for updates) it looks for a newer COGBox
   release that has the Linux AppImage; Update on the About tab downloads it, checks its SHA-256 and replaces the AppImage
   you started (same file name and path, the previous one kept as `.old`), then restarts it.
 - README: save import and DLC are where the launcher has them, the requirements read the same in both READMEs, and
   HDR10 is marked experimental.
-
-Contributions merged (thanks to everyone who sent them):
-
-- **Gears 1: real occlusion queries** (PR #532, deadlynch): the title-screen freeze that kept them off in Gears 1 since
-  0.3.0 is fixed (its older XDK marks the pending report in another half), so Gears 1 gets them like the other games.
-- **Vulkan: cheaper texture creation** in new-area bursts (PR #533, deadlynch) and **copy workers for guest-memory
-  uploads** behind `--gow2_renderer_copy_threads` (PR #534, deadlynch; 0 = off, the default).
-- **Gears 2: Fast menu animations** option (PR #531, ripdajacker) and **title-update config files no longer override a
-  mod's ini edits** (PR #529, ripdajacker).
-- **South America matchmaking region** (PR #547, Flippage; runtime 085).
-- **Hungarian translation** for 0.7.1 (PR #540, hevesij) and **launcher texts that skipped the translation** (PR #503,
-  KiltedKernel).
 
 - **Live stats are kept again (all four games)**: the runtime read the stats message with the player's ID 4 bytes too
   early, so every stats write was skipped as unreadable (seen as "views pointer 00000001" in logs) and the local stats
@@ -102,9 +93,9 @@ Contributions merged (thanks to everyone who sent them):
 
 - **Gears 2: the sound no longer stops for good after 10-15 minutes** (#554, #542; Steam Deck and Linux reports): the
   game's audio code waited for its own mixer with no time limit, so one missed wake-up silenced the game until a
-  restart. The cause was a runtime change made after 0.6.9 (how a set event reports its earlier state, patch 138),
-  now off again in all four games (`--cogbox_event_state_shadow=true` = the 0.7.0 / 0.7.1 behaviour). As a backstop,
-  that wait also gives up after 250 ms and carries on, so the worst case is a short gap
+  restart. The most likely cause is a runtime change made after 0.6.9 (how a set event reports its earlier state, patch 138),
+  now off again in all four games (a tester who lost sound at the same spot every time kept it with this off) (`--cogbox_event_state_shadow=true` = the 0.7.0 / 0.7.1 behaviour). As a backstop,
+  that wait also gives up after 250 ms and carries on (not yet tested in game), so the worst case is a short gap
   (`--gow2_audio_mixer_wait_ms=0` = the game's own wait).
 
 - **Gears 1: Versus bots (experimental)** (#308): Gears 1 never had bots. In a Versus match you host (Warzone,
@@ -115,29 +106,45 @@ Contributions merged (thanks to everyone who sent them):
   and you host one, the game shrank the session to the players already in it, so with one player nobody could find or
   join it. With `--gow3_horde_open_session` the free slots stay open.
 
-- **Depth of field without the blur, all four games** (#525): Settings > Graphics > Depth of field has a new choice,
+- **Depth of field without the blur, all four games** (#525, not yet tested in game): Settings > Graphics > Depth of field has a new choice,
   "On - no blur": the game keeps its depth-of-field pass (and what the pass does to the picture) but the blur itself is
   zero, so far and near objects stay sharp. "On" and "Off" are as before.
-- **Gears 2: explosions without the camera shake** (#546): Settings > Graphics > "Camera shake (explosions)" Off
+- **Gears 2: explosions without the camera shake** (#546, not yet tested in game): Settings > Graphics > "Camera shake (explosions)" Off
   removes the jolt when a grenade, rocket, Boomer shot, mortar or barrel explodes near you.
 
-- **Gears 3 / Judgment: "Look acceleration" option** (#543): Controls > Look acceleration Off turns the camera at a
+- **Gears 3 / Judgment: "Look acceleration" option** (#543, not yet tested in game): Controls > Look acceleration Off turns the camera at a
   steady speed for each stick position instead of speeding up while the stick is held over.
 
 - **Sound log for #554** (Gears 2 sound gone after 10-15 minutes on Steam Deck): the audio health log also says whether
   the audio thread is stuck inside the game's own audio code, waiting for the sound output, or running, so the next
   report says which side stopped.
-- **Gears 3 gets the Gold Lancer and Gold Hammerburst from Gears 2** (#548): Gears 3 looks for Gears 2's gold weapon
+- **Gears 3 gets the Gold Lancer and Gold Hammerburst from Gears 2** (#548, not yet tested in game): Gears 3 looks for Gears 2's gold weapon
   download in your content, but each COGBox game keeps its content in its own folder and the runtime only listed the
   running game's. COGBox now shows Gears 3 the other games' content (SDK patch 154). You need the gold weapon download
   installed in COGBox's Gears 2.
-- **Gears 3: smooth text above 1x render scale** (#526): menu and subtitle letters were stair-stepped at 2x (and DLSS /
+- **Gears 3: smooth text above 1x render scale** (#526, not yet tested in game): menu and subtitle letters were stair-stepped at 2x (and DLSS /
   FSR on top): the game draws its text from a glyph texture with point sampling, which at 2x shows each texel as a
   2x2 block. Above 1x, Gears 3 now magnifies those textures smoothly (`--gow2_renderer_scaled_point_mag_linear`); 1x
   is unchanged.
+- **Online lobbies hold up better** (master server): replacing a lobby happens in one step (no half-replaced lobby
+  when two requests race), player counts are checked, a lobby survives a short loss of the signaling connection, and
+  the search cache is kept when a change is refused. This is a server update: it reaches players when the server is
+  updated, not with the download.
 - **RecompLauncher**: `recomplauncher.json` now names the logs folders (COGBox's and each game's), so a crash report
   sent from RecompLauncher carries the newest log; adds an Open Mods Folder button for each game; and says what the
   Linux build needs (glibc 2.41, Vulkan 1.3). COGBox itself is unchanged.
+
+Contributions merged (thanks to everyone who sent them):
+
+- **Gears 1: real occlusion queries** (PR #532, deadlynch): the title-screen freeze that kept them off in Gears 1 since
+  0.3.0 is fixed (its older XDK marks the pending report in another half), so Gears 1 gets them like the other games.
+- **Vulkan: cheaper texture creation** in new-area bursts (PR #533, deadlynch) and **copy workers for guest-memory
+  uploads** behind `--gow2_renderer_copy_threads` (PR #534, deadlynch; 0 = off, the default).
+- **Gears 2: Fast menu animations** option (PR #531, ripdajacker) and **title-update config files no longer override a
+  mod's ini edits** (PR #529, ripdajacker).
+- **South America matchmaking region** (PR #547, Flippage; in the runtime since 0.7.2).
+- **Hungarian translation** for 0.7.1 (PR #540, hevesij) and **launcher texts that skipped the translation** (PR #503,
+  KiltedKernel).
 
 ## 0.7.1
 

@@ -718,6 +718,10 @@ std::vector<Option> make_options(Game g) {
              "(they respawn every wave). It does nothing in Versus, in the lobbies or in someone else's game. For bots in Versus "
              "use the lobby's own bot setting.", 0),
         "hordebots");
+    // GitHub #558 (Gears 3): a hosted public Horde session keeps its open slots (horde_open_session.cpp)
+    add(make("HordeOpenSession", "Public Horde stays open (experimental)", Tab::Gameplay, Kind::Bool, OWN, 0,
+             "In a public Horde match you host, the free places stay open so other players can still find and join it (the game otherwise closes the match to the players already in it). Untested with several players; turn it off if joining fails.", 0),
+        "hordeopen");
     // GitHub #544 (Gears 3): Versus bots - uneven teams and a difficulty per team (versus_bots.cpp, in the game's own
     // AddBot). The lobby's bot count still decides how many bots there are.
     add(choice("VersusBotsCog", "Versus bots on COG", Tab::Gameplay, OWN,
@@ -1259,7 +1263,7 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
         if (!cap_exe(env, "First-person camera (experimental): the game's own camera at eye level"))
             return no(not_yet(gi, "needs its next build"));
     } else if (f == "versusbots") {   // GitHub #544
-        if (g != Game::Gears3 && g != Game::Judgment && g != Game::Gears2) return no("Not in Gears 1 (no Versus bots there).");
+        if (g != Game::Gears3 && g != Game::Judgment && g != Game::Gears2) return no("Gears 1 has its own: Versus bots (Gears 1).");
         if (!cap_exe(env, "ue3_bots_cog")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "g2explosionshake") {   // GitHub #546
         if (g != Game::Gears2) return no("Gears 2 only for now.");
@@ -1267,6 +1271,9 @@ Availability can(Game g, const std::string& f, Version ver, const Environment& e
     } else if (f == "g1versusbots") {   // GitHub #308
         if (g != Game::Gears1) return no("Gears 1 only - the other games have the lobby's own bots.");
         if (!cap_exe(env, "GitHub #308: Versus (Warzone, Execution, Assassination)")) return no(not_yet(gi, "needs its next build"));
+    } else if (f == "hordeopen") {   // GitHub #558
+        if (g != Game::Gears3) return no("Gears 3 only.");
+        if (!cap_exe(env, "GitHub #558: a public Horde match you host keeps its free slots open")) return no(not_yet(gi, "needs its next build"));
     } else if (f == "hordebots") {   // GitHub #89 (Gears 3), #237 (Gears 2)
         if (g != Game::Gears3 && g != Game::Gears2) return no("Gears 2 and 3 only.");
         if (!cap_exe(env, g == Game::Gears2 ? "gow2_horde_bots" : "gow3_horde_bots")) return no(not_yet(gi, "needs its next build"));
@@ -2485,6 +2492,7 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
     if (isG3) {
         if (scale > 1) a.push_back("--gow2_renderer_resolution_scale_threshold=1120");
 
+        if (avail("HordeOpenSession") && on("HordeOpenSession")) a.push_back("--gow3_horde_open_session=true");   // GitHub #558
         if (avail("HordeBots") && on("HordeBots")) {
             a.push_back("--gow3_horde_bots=true");   // GitHub #89
             // 0.6.5 (Discord: four Horde bots all Marcus): bots added mid-match load the character they're named after

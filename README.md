@@ -145,6 +145,16 @@ settings are kept.
    Vulkan and starts it again by itself. You can choose either under **Graphics > Graphics API on Proton / Wine**.
 5. Add your games with **Look for my games** or **Choose a folder...** (your Linux files are under `Z:`).
 
+### Native Linux build (AppImage, experimental)
+
+Since 0.7.2 there is also a native Linux build: `COGBox-linux-<version>-x86_64.AppImage` on the releases page. It has
+the COGBox launcher and native Linux builds of the four games (Vulkan), so no Proton is needed. It needs **glibc 2.41
+or newer** and **Vulkan 1.3**. Start it from anywhere: it installs its program files, games and saves in
+`~/.local/share/COGBox-linux`, or in the folder it sits in when that is a COGBox folder (to share its games and saves),
+or where `COGBOX_HOME` points. It checks for updates at start (Settings: Check for
+updates) and **Update** on the About tab replaces the AppImage with the new one. Settings in a game's
+`native-extra-args.txt` take precedence over the launcher's. Problems: report them on GitHub as for Windows.
+
 ### Recommended settings for Steam Deck
 
 COGBox no longer changes settings by itself on a Steam Deck (0.7.0). These are the settings we recommend. Set them on
