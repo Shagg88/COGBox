@@ -901,7 +901,7 @@ void play_poll(App &a)
                                                         "in a row - treated as DirectX 12 not working here");
         } else if (drew)
             append_line(join(a.run.logDir, "args.txt"), "launcher: exit code 3 after the renderer drew frames - DirectX 12 did start; "
-                                                        "kept (not moved to Vulkan)");
+                                                        "kept (not moved to Vulkan; a second time in a row moves it)");
     } else {
         a.dx12EarlyExits[g] = 0;   // any other end of a play starts the count again
     }
