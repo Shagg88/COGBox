@@ -83,6 +83,8 @@ struct App {
     bool updateBroken = false;     // 0.7.0 (review A S10): an unfinished update could not be rolled back - no Play
     bool closeAfterPlay = false;   // 0.6.6 (GitHub #374): started with --play - close once that game ends normally
     Ini ini;
+    // 0.7.3 (GitHub #564): options newer than this version get a NEW tag until changed ([Launcher] NewFrom / NewSeen)
+    std::string newFrom;
     GameState st[G_ALL];
     Cover cover[G_ALL];
     Cover backdrop[G_ALL];          // covers\<key>-background.jpg (downloaded with Get box art)

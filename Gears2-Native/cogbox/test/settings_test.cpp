@@ -759,6 +759,15 @@ int summary() {
                     if (got != want) { std::cout << "FAIL texture cache (game " << int(g) << ", cap " << cap << ", packs " << packs
                                                  << ", pick " << pick << ", vram " << vram << "): '" << got << "'\n"; ++fails; }
                 }
+    // 0.7.3 (GitHub #564): NEW tags - version compare and the options' first versions
+    {
+        struct { const char* a; const char* b; bool want; } vc[] = { { "0.7.3", "0.7.2", true }, { "0.7.2", "0.7.3", false },
+            { "0.7.3", "0.7.3", false }, { "0.10.0", "0.9.9", true }, { "0.7.3", "", true }, { "", "0.7.2", false }, { "0.7.3", "0.7", true } };
+        for (const auto& t : vc) if (version_newer(t.a, t.b) != t.want) { std::cout << "FAIL version_newer(" << t.a << ", " << t.b << ")\n"; ++fails; }
+        for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
+            for (const char* id : { "AimFriction", "G1Shadows", "LookAccel" })
+                if (find_option(g, id) && std::string(option_since(id)).empty()) { std::cout << "FAIL option_since(" << id << ") empty\n"; ++fails; }
+    }
     // social step 3: with the multiplayer server enabled the games start online; without, none of it
     for (int on = 0; on <= 1; ++on) {
         Environment e; e.update_ready = true;

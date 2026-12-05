@@ -2140,3 +2140,7 @@ Gears 1 has its own: Shadows (Gears 1). = Gears 1 ha i suoi: Ombre (Gears 1).
 Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = Disattivato spegne i volumi d'ombra di Gears 1 (l'interruttore del suo motore). Non testato: non si sa ancora cosa toglie né quanto fa guadagnare.
 Aim friction = Attrito di mira
 Gears 3 and Judgment: the camera turns slower while the crosshair is over an enemy (the game's aim assist). Off keeps the same turn speed on and off a target. Also applies online (GitHub #543). = Gears 3 e Judgment: la telecamera ruota più lentamente mentre il mirino è su un nemico (l'assistenza alla mira del gioco). Disattivato mantiene la stessa velocità di rotazione sopra e fuori da un bersaglio. Vale anche online (GitHub #543).
+# 0.7.3: NEW tags on options added in an update (GitHub #564)
+NEW = NUOVO
+Clear the NEW tags when COGBox starts again = Togli le etichette NUOVO al prossimo avvio di COGBox
+Options added in an update are marked NEW until you change them. On: the tags go when you next start COGBox. = Le opzioni aggiunte con un aggiornamento sono segnate NUOVO finché non le cambi. Attivo: le etichette spariscono al prossimo avvio di COGBox.

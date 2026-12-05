@@ -1163,6 +1163,28 @@ const std::vector<Option>& options(Game g) {
                                                          make_options(Game::Gears1) };
     return all[static_cast<int>(g)];
 }
+const char* option_since(const std::string& id) {   // 0.7.3 (#564): add a line here with each new option
+    static const std::pair<const char*, const char*> k[] = {
+        { "ShakeExplosion", "0.7.2" }, { "LookAccel", "0.7.2" }, { "UiAnimSpeed", "0.7.2" }, { "HordeOpenSession", "0.7.2" },
+        { "VersusBotsCog", "0.7.2" }, { "VersusBotsDiffCog", "0.7.2" }, { "VersusBotsDiffLocust", "0.7.2" },
+        { "AimFriction", "0.7.3" }, { "G1Shadows", "0.7.3" } };
+    for (const auto& [i, v] : k) if (id == i) return v;
+    return "";
+}
+bool version_newer(const std::string& a, const std::string& b) {
+    if (a.empty()) return false;
+    if (b.empty()) return true;
+    auto parts = [](const std::string& s) { std::vector<int> v; int n = 0; bool any = false;
+        for (char ch : s) { if (ch >= '0' && ch <= '9') { n = n * 10 + (ch - '0'); any = true; } else if (ch == '.') { v.push_back(n); n = 0; any = false; } else break; }
+        if (any || !v.empty()) v.push_back(n); return v; };
+    const std::vector<int> x = parts(a), y = parts(b);
+    for (size_t i = 0; i < std::max(x.size(), y.size()); ++i) {
+        const int p = i < x.size() ? x[i] : 0, q = i < y.size() ? y[i] : 0;
+        if (p != q) return p > q;
+    }
+    return false;
+}
+
 const Option* find_option(Game g, const std::string& id) {
     for (const Option& o : options(g)) if (o.id == id) return &o;
     return nullptr;

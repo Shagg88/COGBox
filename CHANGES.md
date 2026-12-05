@@ -2,6 +2,9 @@
 
 ## 0.7.3 (in progress)
 
+- **NEW tags on options added in an update** (GitHub #564, mihaisg): an option that came with a COGBox version newer than
+  the one you ran before shows a small amber NEW tag until you change it. LAUNCHER tab: "Clear the NEW tags when COGBox
+  starts again" removes them at the next start instead. A first start of COGBox tags nothing. 11 translations.
 - **Texture cache: Auto is now 1 GB on graphics cards with 4 GB or more** (512 MB below that, or when the card's
   memory is unknown). A Discord RTX 3050 log showed stutter from textures thrown out of the 512 MB cache and loaded
   again. With a texture pack, Auto stays at 2 GB (1 GB on cards under 6 GB).

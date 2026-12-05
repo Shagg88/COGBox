@@ -1259,6 +1259,18 @@ static void option_row(App &a, int g, const gs::Option &o)
     ImGui::PushID(o.id.c_str());
     ImVec2 rowA = ImGui::GetCursorScreenPos();
     row_label(o.label.c_str(), "", av.ok);
+    // 0.7.3 (GitHub #564): a NEW tag on options added since the version this player ran before, until changed
+    const bool isNew = gs::version_newer(gs::option_since(o.id), a.newFrom) &&
+                       ("," + a.ini.get("Launcher", "NewSeen") + ",").find("," + o.id + ",") == std::string::npos;
+    if (isNew) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const char* tag = tr("NEW");
+        const ImVec2 ts = ImGui::CalcTextSize(tag);
+        const float pad = S(4), x = at.x - ts.x - pad * 3.0f, y = at.y + (ImGui::GetFrameHeight() - ts.y) * 0.5f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(x - pad, y - S(1)), ImVec2(x + ts.x + pad, y + ts.y + S(1)), ImGui::GetColorU32(col::amber), S(3));
+        dl->AddText(ImVec2(x, y), IM_COL32(0, 0, 0, 255), tag);
+    }
     if (!av.ok) ImGui::BeginDisabled();
     ImGui::SetNextItemWidth(g_ctrlW);
     double v = a.cur[g].has(o.id) ? a.cur[g].f(o.id) : o.def;
@@ -1512,6 +1524,11 @@ static void option_row(App &a, int g, const gs::Option &o)
                            : "At this render resolution this choice keeps the scene at full size, so the upscaler only anti-aliases "
                              "(no extra frames). Quality and Ultra performance need a 3x render resolution (4K).",
                     col::amber);
+    }
+    if (changed && nv != v && isNew) {   // 0.7.3 (#564): changing it clears its NEW tag
+        std::string seen = a.ini.get("Launcher", "NewSeen");
+        a.ini.set("Launcher", "NewSeen", seen.empty() ? o.id : seen + "," + o.id);
+        a.ini.save();
     }
     if (changed && nv != v) {
         // 0.6.3: Custom chosen with no custom layout saved yet starts from the layout that was chosen (Southpaw ...)
@@ -2249,6 +2266,9 @@ static void about_tab(App &a, int g)
         if (ImGui::Checkbox(tr("Check GitHub for a newer COGBox at start"), &chk)) { a.ini.seti("Updates", "Check", chk ? 1 : 0); a.ini.save(); }
         ui_tip("Only the release page's address is asked for; nothing about you or this PC is sent.");
     }
+    bool newClear = a.ini.geti("Launcher", "NewClearOnRestart", 0) != 0;   // 0.7.3 (GitHub #564)
+    if (ImGui::Checkbox(tr("Clear the NEW tags when COGBox starts again"), &newClear)) { a.ini.seti("Launcher", "NewClearOnRestart", newClear ? 1 : 0); a.ini.save(); }
+    ui_tip("Options added in an update are marked NEW until you change them. On: the tags go when you next start COGBox.");
     bool askq = ask_before_closing(a.ini);   // GitHub #443 ([Launcher] AskQuit; PR #444's text)
     if (ImGui::Checkbox(tr("Ask before closing COGBox"), &askq)) { a.ini.seti("Launcher", "AskQuit", askq ? 1 : 0); a.ini.save(); }
     ui_tip("EXIT, Esc and Start on the library ask \"Close COGBox?\" first. Off: they close COGBox at once. While a game is running "

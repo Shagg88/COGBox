@@ -158,6 +158,10 @@ struct Option {
 // defaults). 40 options (PR #43: RealOcclusion); see options_count_by_tab() in the test.
 const std::vector<Option>& options(Game g);
 const Option* find_option(Game g, const std::string& id);
+// 0.7.3 (GitHub #564, mihaisg): the COGBox version an option first appeared in ("" = older than the NEW tags), and a
+// "is a newer than b" version compare ("0.7.3" > "0.7.2"; "" is older than any version)
+const char* option_since(const std::string& id);
+bool version_newer(const std::string& a, const std::string& b);
 const char* tab_name(Tab t);
 
 // PS1 263 Can: the reason a feature is greyed for the game (ok = available). Uses env.cap for the exe of `ver`.

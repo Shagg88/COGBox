@@ -948,6 +948,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     set_current_profile((int)a.ini.geti("Profiles", "Current", 1));   // 0.5.0: profiles
     i18n_load(a.ini.get("Launcher", "Language").empty() ? "auto" : a.ini.get("Launcher", "Language"));   // 0.2.0
     a.ini.path = join(exe_dir(), "CogBox.ini");
+    {   // 0.7.3 (GitHub #564): NEW tags - options newer than the version this player ran before. A first start ever
+        // tags nothing (every option is new to them); "clear on restart" moves the mark up at each start.
+        const std::string last = a.ini.get("Launcher", "LastVersion");
+        if (last.empty()) a.ini.set("Launcher", "NewFrom", COGBOX_VERSION);
+        else if (last != COGBOX_VERSION) { a.ini.set("Launcher", "NewFrom", last); a.ini.set("Launcher", "NewSeen", ""); }
+        else if (a.ini.geti("Launcher", "NewClearOnRestart", 0)) a.ini.set("Launcher", "NewFrom", COGBOX_VERSION);
+        a.ini.set("Launcher", "LastVersion", COGBOX_VERSION);
+        a.newFrom = a.ini.get("Launcher", "NewFrom", COGBOX_VERSION);
+        a.ini.save();
+    }
     social_restart(a);   // social step 3: the SOCIAL tab's worker, when the multiplayer server is enabled
     // job 523: Wine / Proton (Linux, Steam Deck) - ntdll has wine_get_version there
     a.wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
