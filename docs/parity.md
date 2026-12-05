@@ -26,6 +26,8 @@ Launcher-only options (ini edits) that parity_check cannot see:
 - **Look acceleration (#543)**: Gears 3 and Judgment (GearPlayerInput.bViewAccelEnabled=FALSE in GearInput.ini). Gears 1
   and Gears 2's packages have bViewAccelEnabled too (seen 4 Dec); whether it is on by default there is not checked yet -
   a gap to look at after 0.7.2.
+- **Aim friction (#543, 0.7.3)**: Gears 3 and Judgment (GearWeapon.FrictionMultiplierRange=(X=1.f,Y=1.f) in GearWeapon /
+  GearWeaponMP / GearWeaponFFA.ini). Gears 1 / 2 have friction too (G2 GearWeapon, G1 WarWeapon) - not offered there yet.
 
 ## On hold (Shagg)
 

@@ -2136,3 +2136,5 @@ In a public Horde match you host, the free places stay open so other players can
 Native Linux build available = 提供原生 Linux 版本
 You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = 你正在通过 Proton 或 Wine 运行 COGBox。COGBox 还有原生 Linux 版本（AppImage，实验性）：无需 Proton，并会自行更新。请从发布页面下载，设为可执行后启动。这里的游戏和存档不会被移动；请在新版本中添加一次游戏。
 Open the download page = 打开下载页面
+Aim friction = 瞄准减速
+Gears 3 and Judgment: the camera turns slower while the crosshair is over an enemy (the game's aim assist). Off keeps the same turn speed on and off a target. Also applies online (GitHub #543). = Gears 3 和 Judgment：准星停在敌人身上时镜头转动变慢（游戏自带的瞄准辅助）。关闭后，在目标上和目标外转动速度相同。在线时同样生效（GitHub #543）。

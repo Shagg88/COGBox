@@ -562,6 +562,13 @@ std::vector<Option> make_options(Game g) {
         add(choice("LookAccel", "Look acceleration", Tab::Controls, OWN, { "Original", "Off" }, 0,
                    "Gears 3 and Judgment: holding the right stick fully over speeds the camera up after a moment, which "
                    "makes aiming feel uneven. Off turns at one steady speed for each stick position (GitHub #543).", 0), "iniedit");
+    // GitHub #543 (videos: the turn slows down over an enemy): the game's aim friction. GearWeapon.FrictionMultiplierRange
+    // (X=0.125,Y=0.55) in Xbox360-GearWeapon/-MP/-FFA.ini scales the turn rate while the crosshair is over a target
+    // (vehicle and mounted guns override it with 0.55..0.55); (X=1,Y=1) = no slowdown. Adhesion (the pull) is left as is.
+    if (g == Game::Gears3 || g == Game::Judgment)
+        add(choice("AimFriction", "Aim friction", Tab::Controls, OWN, { "Original", "Off" }, 0,
+                   "Gears 3 and Judgment: the camera turns slower while the crosshair is over an enemy (the game's aim "
+                   "assist). Off keeps the same turn speed on and off a target. Also applies online (GitHub #543).", 0), "iniedit");
     add(choice("PromptStyle", "Button prompt style", Tab::Controls, SH,
                { "Automatic", "Xbox One", "PlayStation", "Nintendo Switch", "Steam Deck / Steam Controller", "Original" }, 0,
                "Which controller's buttons the game shows. Automatic follows the controller in use; Original keeps "
@@ -2929,6 +2936,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         // values were tuned against the game's own dead zone).
         if ((isG3 || isGJ) && avail("LookAccel") && s.i("LookAccel") == 1)   // GitHub #543: no view acceleration
             ini.push_back("GearInput.ini|GearGame.GearPlayerInput|bViewAccelEnabled=FALSE");
+        if ((isG3 || isGJ) && avail("AimFriction") && s.i("AimFriction") == 1)   // GitHub #543: no aim friction
+            for (const char* wf : { "GearWeapon.ini", "GearWeaponMP.ini", "GearWeaponFFA.ini" })
+                ini.push_back(std::string(wf) + "|GearGame.GearWeapon|FrictionMultiplierRange=(X=1.f,Y=1.f)");
         if (dzBind) {
             const std::string fi = std::string(isG1 ? "WarInput.ini" : "GearInput.ini") + "|Engine.PlayerInput|~=";
             auto zero = [&](const char* axis, const char* speed, const char* dz) {

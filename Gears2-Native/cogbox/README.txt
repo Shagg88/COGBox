@@ -105,6 +105,8 @@ How to use what is new in 0.7.2 (each option has a description: rest the mouse o
 - Camera shake (explosions) (Gears 2, #546): Gears 2's Graphics tab > Camera shake (explosions) > Off.
 - Look acceleration (Gears 3 and Judgment, #543): the game's Controls tab > Look acceleration > Off. The camera then
   turns at one steady speed for each stick position.
+- Aim friction (Gears 3 and Judgment, #543): the game's Controls tab > Aim friction > Off. The camera no longer slows
+  down while the crosshair is over an enemy (also online).
 - Versus bots per team (Gears 2, Gears 3, Judgment, #544): Gameplay tab > Versus bots on COG, COG bots' difficulty and
   Locust bots' difficulty. Set the bot count in the game's lobby as usual; "Versus bots on COG" says how many of them
   join COG (the rest join Locust). Example: you + 2 COG bots against 5 Locust bots = 7 bots in the lobby, 2 here.
