@@ -2140,3 +2140,5 @@ Open the download page = ダウンロードページを開く
 Shadows (Gears 1) = 影 (Gears 1)
 Gears 1 has its own: Shadows (Gears 1). = Gears 1 には専用の設定があります: 影 (Gears 1)。
 Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = オフにすると Gears 1 のシャドウボリューム (エンジン自身のスイッチ) が無効になります。未テスト: 何が消え、どれだけ軽くなるかはまだ分かりません。
+Aim friction = エイム減速
+Gears 3 and Judgment: the camera turns slower while the crosshair is over an enemy (the game's aim assist). Off keeps the same turn speed on and off a target. Also applies online (GitHub #543). = Gears 3 と Judgment：照準が敵に重なっている間、カメラの回転が遅くなります（ゲームのエイムアシスト）。オフにすると、標的の上でも外でも回転速度が同じになります。オンラインでも適用されます（GitHub #543）。

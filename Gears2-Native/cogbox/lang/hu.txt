@@ -2050,3 +2050,5 @@ Open the download page = Letöltési oldal megnyitása
 Shadows (Gears 1) = Árnyékok (Gears 1)
 Gears 1 has its own: Shadows (Gears 1). = A Gears 1-nek saját van: Árnyékok (Gears 1).
 Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = A Ki kikapcsolja a Gears 1 árnyéktérfogatait (a motorja saját kapcsolója). Nem tesztelt: még nem tudni, mit vesz el és mit nyer.
+Aim friction = Célzási súrlódás
+Gears 3 and Judgment: the camera turns slower while the crosshair is over an enemy (the game's aim assist). Off keeps the same turn speed on and off a target. Also applies online (GitHub #543). = Gears 3 és Judgment: a kamera lassabban fordul, amíg a célkereszt egy ellenségen van (a játék célzássegítése). Ki: ugyanaz a fordulási sebesség célponton és azon kívül. Online is érvényes (GitHub #543).

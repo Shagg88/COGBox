@@ -186,6 +186,13 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
 - **Gears 3 / Judgment: "Look acceleration" option** (#543, not yet tested in game): Controls > Look acceleration Off turns the camera at a
   steady speed for each stick position instead of speeding up while the stick is held over.
 
+- **Gears 3 / Judgment: "Aim friction" option** (#543, opt-in, not yet tested in game): Controls > Aim friction Off keeps
+  the turn speed the same while the crosshair is over an enemy (GearWeapon.FrictionMultiplierRange (X=1,Y=1) in the
+  weapon inis; the game slows turning to 12.5-55 % there). The reporter's other two points are the game's own design and
+  were not changed: looking up and down is 250 against 300 for turning (LookUpScale / LookRightScale), and with look
+  acceleration on the turn ramps up by 2.5x (aiming 3x) but the pitch only by 1.5x (2x). Look acceleration is also
+  skipped on any frame the aim friction applies, which is why "Look acceleration: Off" alone changed little over enemies.
+
 - **Sound log for #554** (Gears 2 sound gone after 10-15 minutes on Steam Deck): the audio health log also says whether
   the audio thread is stuck inside the game's own audio code, waiting for the sound output, or running, so the next
   report says which side stopped.

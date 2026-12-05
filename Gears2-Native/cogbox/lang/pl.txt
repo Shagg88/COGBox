@@ -2138,3 +2138,5 @@ Open the download page = Otwórz stronę pobierania
 Shadows (Gears 1) = Cienie (Gears 1)
 Gears 1 has its own: Shadows (Gears 1). = Gears 1 ma własne: Cienie (Gears 1).
 Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = Wył. wyłącza bryły cieni Gears 1 (własny przełącznik jego silnika). Nieprzetestowane: nie wiadomo jeszcze, co usuwa i co daje.
+Aim friction = Tarcie celowania
+Gears 3 and Judgment: the camera turns slower while the crosshair is over an enemy (the game's aim assist). Off keeps the same turn speed on and off a target. Also applies online (GitHub #543). = Gears 3 i Judgment: kamera obraca się wolniej, gdy celownik jest na przeciwniku (wspomaganie celowania gry). Wyłączone zachowuje tę samą prędkość obrotu na celu i poza nim. Działa także online (GitHub #543).

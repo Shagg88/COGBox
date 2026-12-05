@@ -138,6 +138,7 @@ folder in the game's saves folder (the **Saves** button opens it), never deleted
 - **Depth of field: On - no blur** (all four games): a game's **Graphics** tab > **Depth of field**.
 - **Camera shake (explosions): Off** (Gears 2): **Graphics** tab.
 - **Look acceleration: Off** (Gears 3, Judgment): **Controls** tab.
+- **Aim friction: Off** (Gears 3, Judgment, 0.7.3): **Controls** tab.
 - **Versus bots on COG**, **COG bots' difficulty**, **Locust bots' difficulty** (Gears 2, 3, Judgment): **Gameplay**
   tab. Set the bot count in the game's lobby as usual; this says how many of them join COG (the rest join Locust).
   Versus matches you host only.

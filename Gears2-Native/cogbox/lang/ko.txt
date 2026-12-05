@@ -2138,3 +2138,5 @@ Open the download page = 다운로드 페이지 열기
 Shadows (Gears 1) = 그림자 (Gears 1)
 Gears 1 has its own: Shadows (Gears 1). = Gears 1에는 전용 설정이 있습니다: 그림자 (Gears 1).
 Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = 끄면 Gears 1의 그림자 볼륨(엔진 자체 스위치)이 꺼집니다. 미검증: 무엇이 사라지고 얼마나 이득인지 아직 모릅니다.
+Aim friction = 조준 감속
+Gears 3 and Judgment: the camera turns slower while the crosshair is over an enemy (the game's aim assist). Off keeps the same turn speed on and off a target. Also applies online (GitHub #543). = Gears 3 및 Judgment: 조준선이 적 위에 있는 동안 카메라가 더 느리게 회전합니다(게임의 조준 보조). 끄면 대상 위와 밖에서 같은 회전 속도를 유지합니다. 온라인에서도 적용됩니다(GitHub #543).
