@@ -106,11 +106,7 @@ void XenosRendererFatal(const std::string& why, bool vulkan);   // d3d12_backend
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#ifdef _WIN32
-#include <intrin.h>
-#else
-#include <x86intrin.h>  // Linux port: __rdtsc
-#endif
+#include <xenos/tsc.h>  // part timers: the time-stamp counter, or CLOCK_MONOTONIC on Linux with an unstable TSC
 #include <span>
 #include <cstring>
 #include <deque>
@@ -1523,7 +1519,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   void OnDraw(const RegisterFile& regs, gx::PrimitiveType primitive, uint32_t index_count,
               const ObservedIndexBuffer* index_buffer, bool major_mode_explicit) override {
     if (!backend_ || backend_->IsLost()) return;
-    const uint64_t t0 = __rdtsc();
+    const uint64_t t0 = ::tsc_clock::Now();
     XenosTimelineMark(2, kTlRenFirstDraw, true);
     fill_.valid = false;  // job 185
     if (queries_mode_ == QueriesMode::kStrict) {
@@ -1574,7 +1570,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     }
     EndParts();
-    const double ms = double(__rdtsc() - t0) * MsPerTick();
+    const double ms = double(::tsc_clock::Now() - t0) * MsPerTick();
     cpu_ms_ += ms;
     stats_.cpu_ms += ms;
   }
@@ -1583,7 +1579,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   void OnZpd(const RegisterFile&, const rex::graphics::ObservedZpd& zpd) override {
     XENOS_SITE(1);
     if (queries_mode_ == QueriesMode::kOff || !backend_ || backend_->IsLost()) return;
-    const uint64_t t0 = __rdtsc();
+    const uint64_t t0 = ::tsc_clock::Now();
     const bool strict = queries_mode_ == QueriesMode::kStrict;  // PR #43
     const bool answer = queries_mode_ == QueriesMode::kAnswer || strict;
     // 19 Nov (job 2114: OnZpd ~6% of the renderer thread): every begin and end polled the oldest pending answer (two
@@ -1629,7 +1625,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       // Our answer is this query's own count, so the begin snapshot the game subtracts must be 0 (the SDK leaves the
       // begin report as it was: job 113 saw stale memory there).
       if (answer && report) std::memset(report, 0, rr::queries::kReportBytes);
-      cpu_ms_ += double(__rdtsc() - t0) * MsPerTick();
+      cpu_ms_ += double(::tsc_clock::Now() - t0) * MsPerTick();
       return;
     }
     ++occ_stats_.ends;
@@ -1676,7 +1672,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
         }
         if (q.handle) backend_->ReleaseOcclusionQuery(q.handle);
       }
-      cpu_ms_ += double(__rdtsc() - t0) * MsPerTick();
+      cpu_ms_ += double(::tsc_clock::Now() - t0) * MsPerTick();
       return;
     }
     bool from_cache = false;
@@ -1695,7 +1691,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       occ_pending_.push_back(PendingOcclusion{zpd.report_address, q.handle, frame_, sequence, estimate, complete,
                                               uint32_t(attempted), q.scale ? q.scale : res_scale_});  // 0149: q, not the reset occ_open_
     }
-    cpu_ms_ += double(__rdtsc() - t0) * MsPerTick();
+    cpu_ms_ += double(::tsc_clock::Now() - t0) * MsPerTick();
   }
 
   // Our counts that have landed (never waits): learn them and, when answering, correct reports still holding our
@@ -1807,7 +1803,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   }
   bool PollGpuIdle() {
     if (!StrictQueries() || !backend_ || occ_pending_.empty()) return false;
-    const uint64_t t0 = __rdtsc();
+    const uint64_t t0 = ::tsc_clock::Now();
     // 0.6.1 (review P1): this path had no per-frame limit (the draw path above allows 4) - with strict queries it is
     // the likely source of the ~130 submissions a frame. Counted per cause in the summary; the limit is opt-in.
     const int32_t idle_limit = REXCVAR_GET(gow2_renderer_queries_idle_submits);
@@ -1818,15 +1814,15 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       occ_closed_in_batch_ = 0;
     }
     PollOcclusion();
-    cpu_ms_ += double(__rdtsc() - t0) * MsPerTick();
+    cpu_ms_ += double(::tsc_clock::Now() - t0) * MsPerTick();
     return !occ_pending_.empty();
   }
 
   // Frame log (PR #43, legoliamneeson): name a slow step of the swap (20 ms or more) while the frame log is on.
   template<class F> void FrameStep(const char* site, F&& work) {
-    const uint64_t start = __rdtsc();
+    const uint64_t start = ::tsc_clock::Now();
     work();
-    const uint64_t ticks = __rdtsc() - start;
+    const uint64_t ticks = ::tsc_clock::Now() - start;
     const double ms = double(ticks) * MsPerTick();
     if (XenosFrameLogOn()) {
       for (auto& step : frame_steps_) {
@@ -1884,7 +1880,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     rr::TextureCache::SetPhaseTiming(part_level_ != 0);  // review 19 Nov #6
     if (part_level_ == 2 && part_level_prev_ != 2 && backend_) part_upload_mark_ = backend_->Stats().upload_bytes;
     part_level_prev_ = part_level_;
-    const uint64_t t0 = __rdtsc();
+    const uint64_t t0 = ::tsc_clock::Now();
     BeginParts();
     PartScope frame_scope(*this, kPartFrame);
     XENOS_SITE(1);
@@ -2069,7 +2065,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     last_copy_draw_ = 0;
     drawn_since_copy_ = 0;
     EndParts();
-    const double ms = cpu_ms_ + double(__rdtsc() - t0) * MsPerTick();
+    const double ms = cpu_ms_ + double(::tsc_clock::Now() - t0) * MsPerTick();
     cpu_ms_ = 0;
     cpu_sum_ += ms;
     cpu_max_ = std::max(cpu_max_, ms);
@@ -9308,11 +9304,16 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   static double MsPerTick() {
     static const double ratio = [] {
       const auto c0 = std::chrono::steady_clock::now();
-      const uint64_t t0 = __rdtsc();
+      const uint64_t t0 = ::tsc_clock::Now();
       while (std::chrono::steady_clock::now() - c0 < std::chrono::milliseconds(20)) {
       }
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
-      const uint64_t ticks = __rdtsc() - t0;
+      const uint64_t ticks = ::tsc_clock::Now() - t0;
+#ifndef _WIN32
+      if (!::tsc_clock::IsReliable())
+        REXLOG_INFO("gow2_renderer: the kernel does not use the TSC as its clock source (cores out of step); "
+                    "the CPU timers read CLOCK_MONOTONIC");
+#endif
       return ticks ? ms / double(ticks) : 0.0;
     }();
     return ratio;
@@ -9420,7 +9421,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       parts_on_ = false;
       return;
     }
-    part_mark_ = __rdtsc();
+    part_mark_ = ::tsc_clock::Now();
     part_line_ = 0;
     part_cur_ = kPartOther;
     parts_on_ = true;
@@ -9588,7 +9589,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // Switch); a stretch over 20 ms is kept (start and end line) for the HITCH line, so "state 2505 ms" names the code.
   void ChargePart(uint32_t line = 0) {
     if (!parts_on_) return;
-    const uint64_t now = __rdtsc();
+    const uint64_t now = ::tsc_clock::Now();
     const uint64_t dt = now - part_mark_;
     part_ticks_[part_cur_] += dt;
     // Patch 0153: level 1 keeps only this sum and the rare long stretch (an integer compare); level 2 adds the
@@ -11200,14 +11201,14 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // pipeline, and on which path - "render-thread pipeline waits" in the log.
     // perf072: time-stamp counter, not the steady clock - three clock reads on every draw were ~1.5% of the renderer
     // thread (RtlQueryPerformanceCounter in the b2398e profiles); same milliseconds through MsPerTick.
-    const uint64_t rtw_t0 = __rdtsc();
+    const uint64_t rtw_t0 = ::tsc_clock::Now();
     // (review) each step's own time; the longest step names the wait, not the last label set
     uint64_t rtw_step_t0 = rtw_t0;
     double rtw_step_max = 0.0;
     const char* rtw_path = async_pso ? "async request" : standin_sync ? "stand-in, built now" : "built on the render thread";
     const char* rtw_longest = rtw_path;
     auto rtw_mark = [&](const char* next) {
-      const uint64_t now = __rdtsc();
+      const uint64_t now = ::tsc_clock::Now();
       const double ms = double(now - rtw_step_t0) * MsPerTick();
       if (ms > rtw_step_max) rtw_step_max = ms, rtw_longest = rtw_path;
       rtw_path = next;
@@ -11284,7 +11285,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       }
     }
     rtw_mark(rtw_path);   // closes the last step
-    if (const double rtw_ms = double(__rdtsc() - rtw_t0) * MsPerTick(); rtw_ms >= 2.0) {   // 0.7.0
+    if (const double rtw_ms = double(::tsc_clock::Now() - rtw_t0) * MsPerTick(); rtw_ms >= 2.0) {   // 0.7.0
       ++rtw_count_;
       rtw_ms_ += rtw_ms;
       if (rtw_ms > 50.0) ++rtw_over50_;
@@ -14094,9 +14095,9 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       if (rcp_async_) rcp_n_.async_adopted += cache_->AdoptLater(1.0);
       return false;
     }
-    const uint64_t t0 = __rdtsc();
+    const uint64_t t0 = ::tsc_clock::Now();
     const bool more = DrainRecipePack(true);
-    cpu_ms_ += double(__rdtsc() - t0) * MsPerTick();
+    cpu_ms_ += double(::tsc_clock::Now() - t0) * MsPerTick();
     ++rcp_n_.idle_slices;
     return more;
   }
