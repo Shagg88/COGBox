@@ -642,6 +642,10 @@ class Backend {
   virtual void SetViewport(const Viewport& viewport) = 0;
   virtual void SetScissor(const Rect& scissor) = 0;
   virtual void SetStencilRef(uint8_t ref) = 0;
+  // 0.7.3 (from ReXGlue v0.13.0, "faces now get their own stencil reference"): two-sided stencil with a different
+  // reference per face (RB_STENCILREFMASK / _BF). Only where PerFaceStencilRef(); else the renderer sets the single one.
+  virtual bool PerFaceStencilRef() const { return false; }
+  virtual void SetStencilRefs(uint8_t front, uint8_t back) { (void)back; SetStencilRef(front); }
   // Patch 0089 (Canary cc4981a, --gow2_renderer_msaa_sample_positions=xenos): rasterize MSAA draws at these sample
   // positions (1/16 pixel units, `count` of them; count 0 = the API's standard pattern). Kept until changed. Backends
   // without programmable sample positions ignore it (SamplePositionsSupported() false).

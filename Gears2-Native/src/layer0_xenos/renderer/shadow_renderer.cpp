@@ -9705,7 +9705,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     index_ptr_ = &indices_;
     cached_ib_ = nullptr;
     backend_->SetPipeline(m.pipeline);
-    backend_->SetStencilRef(ds.single_ref);
+    if (ds.front.ref != ds.back.ref && backend_->PerFaceStencilRef())  // 0.7.3 (ReXGlue v0.13.0)
+      backend_->SetStencilRefs(ds.front.ref, ds.back.ref);
+    else
+      backend_->SetStencilRef(ds.single_ref);
     gpu::TextureHandle rts[gpu::GraphicsPipelineDesc::kMaxColor] = {};
     backend_->SetRenderTargets(0, rts, target.texture);
     if (gpu_by_target_) NoteDrawTarget(&target);
@@ -11202,7 +11205,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // Draw, then repeat a clear on the other targets that share its tiles.
     textures_part.Switch(kPartRecord);
     backend_->SetPipeline(pipeline);
-    backend_->SetStencilRef(ds.single_ref);
+    if (ds.front.ref != ds.back.ref && backend_->PerFaceStencilRef())  // 0.7.3 (ReXGlue v0.13.0)
+      backend_->SetStencilRefs(ds.front.ref, ds.back.ref);
+    else
+      backend_->SetStencilRef(ds.single_ref);
     if (draw_colour) {
       float blend_constant[4];
       rr::HostBlendConstant(ps.blend, blend_constant);  // 0.7.0 (Canary 4cc584f47): constant-alpha colour factors

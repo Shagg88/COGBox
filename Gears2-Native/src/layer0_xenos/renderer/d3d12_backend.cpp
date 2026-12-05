@@ -892,6 +892,26 @@ class CommandListProxy {
     Put(kOMSetStencilRef);
     Pod(ref);
   }
+  // 0.7.3 (ReXGlue v0.13.0): ID3D12GraphicsCommandList8 - one stencil reference per face (OPTIONS14 checked by the caller)
+  void OMSetFrontAndBackStencilRef(UINT front, UINT back) {
+    FlushBarriers();
+    if (!threaded_) return DoSetFrontAndBackStencilRef(real_, front, back);
+    Put(kOMSetFrontAndBackStencilRef);
+    Pod(front);
+    Pod(back);
+  }
+  static void DoSetFrontAndBackStencilRef(ID3D12GraphicsCommandList* l, UINT front, UINT back) {
+#if defined(D3D12_SDK_VERSION) && D3D12_SDK_VERSION >= 610
+    ID3D12GraphicsCommandList8* l8 = nullptr;
+    if (SUCCEEDED(l->QueryInterface(IID_PPV_ARGS(&l8))) && l8) {
+      l8->OMSetFrontAndBackStencilRef(front, back);
+      l8->Release();
+      return;
+    }
+#endif
+    (void)back;
+    l->OMSetStencilRef(front);
+  }
   void OMSetBlendFactor(const FLOAT rgba[4]) {
     FlushBarriers();
     if (!threaded_) return real_->OMSetBlendFactor(rgba);
@@ -932,7 +952,7 @@ class CommandListProxy {
     kSetComputeRoot32BitConstants, kSetComputeRootDescriptorTable, kDispatch, kResourceBarrier, kBeginQuery, kEndQuery,
     kResolveQueryData, kBeginEvent, kEndEvent, kSetDescriptorHeaps, kSetGraphicsRootSignature, kSetGraphicsRootSrv,
     kSetGraphicsRootDescriptorTable, kSetGraphicsRootCbv, kOMSetRenderTargets, kIASetPrimitiveTopology,
-    kRSSetViewports, kRSSetScissorRects, kOMSetStencilRef, kOMSetBlendFactor, kSetGraphicsRootUav,
+    kRSSetViewports, kRSSetScissorRects, kOMSetStencilRef, kOMSetFrontAndBackStencilRef, kOMSetBlendFactor, kSetGraphicsRootUav,
     kSetSamplePositions, kDecompressDepth,  // patch 0089
     kCallback  // perf072: RecordNative
   };
@@ -1174,6 +1194,12 @@ class CommandListProxy {
           break;
         }
         case kOMSetStencilRef: l->OMSetStencilRef(r.Pod<UINT>()); break;
+        case kOMSetFrontAndBackStencilRef: {  // 0.7.3
+          const UINT front = r.Pod<UINT>();
+          const UINT back = r.Pod<UINT>();
+          DoSetFrontAndBackStencilRef(l, front, back);
+          break;
+        }
         case kSetSamplePositions: {  // patch 0089
           const D3D12_SAMPLE_POSITION* p = r.Array<D3D12_SAMPLE_POSITION>(n);
           DoSetSamplePositions(l, n, p);
@@ -1325,6 +1351,13 @@ class D3D12Backend final : public Backend {
       stencil_ref_export_ = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &o, sizeof(o))) &&
                             o.PSSpecifiedStencilRefSupported;
     }
+#if defined(D3D12_SDK_VERSION) && D3D12_SDK_VERSION >= 610
+    {  // 0.7.3 (ReXGlue v0.13.0): a stencil reference per face
+      D3D12_FEATURE_DATA_D3D12_OPTIONS14 o14{};
+      per_face_stencil_ref_ = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS14, &o14, sizeof(o14))) &&
+                              o14.IndependentFrontAndBackStencilRefMaskSupported;
+    }
+#endif
     {  // patch 0089: SetSamplePositions and ResolveSubresourceRegion need tier 1 (Canary: they remove the device without)
       D3D12_FEATURE_DATA_D3D12_OPTIONS2 o2{};
       sample_positions_ = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS2, &o2, sizeof(o2))) &&
@@ -2295,9 +2328,12 @@ class D3D12Backend final : public Backend {
     scissor_ = s;
   }
   void SetGuestWritable(bool writable) override { guest_writable_ = writable; }
-  void SetStencilRef(uint8_t ref) override {
-    if (stencil_ref_ != ref) stencil_dirty_ = true;
-    stencil_ref_ = ref;
+  void SetStencilRef(uint8_t ref) override { SetStencilRefs(ref, ref); }
+  bool PerFaceStencilRef() const override { return per_face_stencil_ref_; }  // 0.7.3
+  void SetStencilRefs(uint8_t front, uint8_t back) override {
+    if (stencil_ref_ != front || stencil_ref_back_ != back) stencil_dirty_ = true;
+    stencil_ref_ = front;
+    stencil_ref_back_ = per_face_stencil_ref_ ? back : front;
   }
   // Patch 0089: wanted sample positions, recorded with the next draw / clear when they differ from the list's.
   bool SamplePositionsSupported() const override { return sample_positions_; }
@@ -3495,6 +3531,7 @@ class D3D12Backend final : public Backend {
 
  private:
   bool stencil_ref_export_ = false, mixed_attachment_sizes_ = false;
+  bool per_face_stencil_ref_ = false;  // 0.7.3: D3D12_OPTIONS14 IndependentFrontAndBackStencilRefMaskSupported
   uint32_t wait_site_ = 0;  // which call site the current WaitForFence belongs to (0 = called by the renderer)
   struct Shader {
     ShaderStage stage = ShaderStage::kVertex;
@@ -4070,7 +4107,8 @@ class D3D12Backend final : public Backend {
       scissor_dirty_ = false;
     }
     if (stencil_dirty_) {
-      list_->OMSetStencilRef(stencil_ref_);
+      if (stencil_ref_ != stencil_ref_back_) list_->OMSetFrontAndBackStencilRef(stencil_ref_, stencil_ref_back_);  // 0.7.3
+      else list_->OMSetStencilRef(stencil_ref_);
       stencil_dirty_ = false;
     }
     ApplySamplePositions();  // patch 0089
@@ -5638,6 +5676,7 @@ class D3D12Backend final : public Backend {
   Viewport viewport_;
   Rect scissor_;
   uint8_t stencil_ref_ = 0;
+  uint8_t stencil_ref_back_ = 0;  // 0.7.3: SetStencilRefs (== stencil_ref_ without per-face support)
   PipelineHandle pipeline_ = 0;
   D3D12_GPU_VIRTUAL_ADDRESS root_cbv_[8] = {};
   std::vector<uint8_t> cbv_shadow_[8];

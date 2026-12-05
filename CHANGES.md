@@ -2,6 +2,10 @@
 
 ## 0.7.3 (in progress)
 
+- **Two-sided stencil gets its own back-face reference** (from ReXGlue v0.13.0, Shagg: take what helps from it). Where
+  the game gives front and back faces different stencil references, Vulkan sets each face's own. Direct3D 12 does the
+  same where the driver supports it (OPTIONS14); without that support it keeps the single reference, as before. The
+  other v0.13.0 renderer fix, one present semaphore per swapchain image, has been in COGBox since SDK patch 133.
 - **Dead code removed** (Shagg 5 Dec). Everything behind the recipe packs and the package shader reader - off by default
   and no longer passed by the launcher since 0.7.1 - is gone. That covers:
   - the chapter recipe pack, chapter recipes, chapter hold, the old "prepare all" path and predicted maps;

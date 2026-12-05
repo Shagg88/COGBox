@@ -1149,9 +1149,13 @@ class VulkanBackend final : public Backend {
     dirty_scissor_ = true;
   }
   void SetGuestWritable(bool writable) override { guest_writable_ = writable; }  // patch 0089 (V5b bookkeeping)
-  void SetStencilRef(uint8_t ref) override {
-    if (ref == stencil_ref_) { ++stats_.state_calls_skipped; return; }
-    stencil_ref_ = ref;
+  void SetStencilRef(uint8_t ref) override { SetStencilRefs(ref, ref); }
+  // 0.7.3 (ReXGlue v0.13.0): the reference per face - dynamic state per face in Vulkan, always supported
+  bool PerFaceStencilRef() const override { return true; }
+  void SetStencilRefs(uint8_t front, uint8_t back) override {
+    if (front == stencil_ref_ && back == stencil_ref_back_) { ++stats_.state_calls_skipped; return; }
+    stencil_ref_ = front;
+    stencil_ref_back_ = back;
     dirty_stencil_ = true;
   }
   void SetBlendConstant(const float* rgba) override {
@@ -3297,7 +3301,15 @@ class VulkanBackend final : public Backend {
     }
     if (dirty_viewport_) { vk_.vkCmdSetViewport(cmd_, 0, 1, &viewport_); dirty_viewport_ = false; }
     if (dirty_scissor_) { vk_.vkCmdSetScissor(cmd_, 0, 1, &scissor_); dirty_scissor_ = false; }
-    if (dirty_stencil_) { vk_.vkCmdSetStencilReference(cmd_, VK_STENCIL_FACE_FRONT_AND_BACK, stencil_ref_); dirty_stencil_ = false; }
+    if (dirty_stencil_) {
+      if (stencil_ref_ == stencil_ref_back_) {
+        vk_.vkCmdSetStencilReference(cmd_, VK_STENCIL_FACE_FRONT_AND_BACK, stencil_ref_);
+      } else {  // 0.7.3: two-sided stencil with its own back reference
+        vk_.vkCmdSetStencilReference(cmd_, VK_STENCIL_FACE_FRONT_BIT, stencil_ref_);
+        vk_.vkCmdSetStencilReference(cmd_, VK_STENCIL_FACE_BACK_BIT, stencil_ref_back_);
+      }
+      dirty_stencil_ = false;
+    }
     if (dirty_blend_) { vk_.vkCmdSetBlendConstants(cmd_, blend_); dirty_blend_ = false; }
     if (dirty_sets_) {
       const VkDescriptorSet sets[3] = {cb_set_, cur_view_set_, cur_sampler_set_};
@@ -5041,6 +5053,7 @@ class VulkanBackend final : public Backend {
   VkViewport viewport_{0, 1, 1, -1, 0, 1};
   VkRect2D scissor_{{0, 0}, {1, 1}};
   uint8_t stencil_ref_ = 0;
+  uint8_t stencil_ref_back_ = 0;  // 0.7.3: SetStencilRefs
   float blend_[4] = {};
   bool dirty_views_ = true, dirty_samplers_ = true, dirty_sets_ = true, dirty_cb_ = true;
   bool dirty_viewport_ = true, dirty_scissor_ = true, dirty_stencil_ = true, dirty_blend_ = true;
