@@ -346,6 +346,7 @@ name = "Gow2PatchTextureStatsOff"
 registers = ["r3"]
 return_on_true = true
 
+
 # 0x829783A8: the render thread's D3D query poll (GetData), called in a loop by sub_82807588 (job 178).
 [[entrypoint.midasm_hook]]
 address = 0x82992348  # TU6: base 0x829783A8
