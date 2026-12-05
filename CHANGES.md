@@ -2,6 +2,9 @@
 
 ## 0.7.3 (in progress)
 
+- **Back + Start opens the in-game menu on Linux / Steam gaming mode again** (GitHub #566, BrewerBomb): the menu read only
+  the first connected controller slot, which under Steam Input can be a silent virtual pad. It now merges every
+  connected slot (buttons and triggers combined, each stick from the slot that moves it most).
 - **Controller input in the \\ snapshot** (diagnostics): each of the 600 frames in the snapshot now ends with the
   first player's pad state (buttons, triggers, both sticks), so a report of a stuck button, drift or a missed press
   can be checked without asking again. SDK patch 158, read-only.

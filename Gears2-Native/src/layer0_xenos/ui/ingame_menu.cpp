@@ -523,16 +523,21 @@ void PollPads() {
     bool connected = false;
     rex::input::InputSystem* input_sys = InputSys();
     if (input_sys) {
-      for (uint32_t i = 0; i < 4 && !connected; ++i) {
+      // GitHub #566 (Bazzite / Steam gaming mode): the first connected slot is not always the pad that sends input (Steam
+      // Input's virtual pad beside the real one, as in #108), so the menu read a silent slot and Back + Start never
+      // opened it. Every connected slot is merged now: buttons and triggers combined, each stick from the slot that
+      // moves it most.
+      auto bigger = [](SHORT a, int16_t b) { return static_cast<SHORT>(std::abs(int(b)) > std::abs(int(a)) ? b : a); };
+      for (uint32_t i = 0; i < 4; ++i) {
         rex::input::X_INPUT_STATE st = {};
         if (input_sys->GetStateForUI(i, &st) == rex::X_RESULT(0)) {   // X_ERROR_SUCCESS
-          pad.wButtons = static_cast<uint16_t>(st.gamepad.buttons);   // the same bit layout as XInput
-          pad.bLeftTrigger = st.gamepad.left_trigger;
-          pad.bRightTrigger = st.gamepad.right_trigger;
-          pad.sThumbLX = static_cast<int16_t>(st.gamepad.thumb_lx);
-          pad.sThumbLY = static_cast<int16_t>(st.gamepad.thumb_ly);
-          pad.sThumbRX = static_cast<int16_t>(st.gamepad.thumb_rx);
-          pad.sThumbRY = static_cast<int16_t>(st.gamepad.thumb_ry);
+          pad.wButtons |= static_cast<uint16_t>(st.gamepad.buttons);   // the same bit layout as XInput
+          pad.bLeftTrigger = std::max<BYTE>(pad.bLeftTrigger, st.gamepad.left_trigger);
+          pad.bRightTrigger = std::max<BYTE>(pad.bRightTrigger, st.gamepad.right_trigger);
+          pad.sThumbLX = bigger(pad.sThumbLX, static_cast<int16_t>(st.gamepad.thumb_lx));
+          pad.sThumbLY = bigger(pad.sThumbLY, static_cast<int16_t>(st.gamepad.thumb_ly));
+          pad.sThumbRX = bigger(pad.sThumbRX, static_cast<int16_t>(st.gamepad.thumb_rx));
+          pad.sThumbRY = bigger(pad.sThumbRY, static_cast<int16_t>(st.gamepad.thumb_ry));
           connected = true;
         }
       }
