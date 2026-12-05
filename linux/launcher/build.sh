@@ -17,10 +17,20 @@ INC="-I$HERE/win32 -Ithird_party/imgui -Ithird_party -Isrc -I../src/layer2_ue3/i
 CXX="clang++ $OPT $CPU -std=c++17 -w $DEFS $INC"
 CC="clang $OPT $CPU -w"
 objs=()
+# 0.7.3 hotfix: an object is rebuilt when its source OR ANY HEADER IT INCLUDES is newer (the compiler's -MMD list).
+# Before, only the .cpp and windows.h were compared: 0.7.3 added a member to App (app.h) and the 14 launcher files that
+# include app.h but did not change kept their 0.7.2 objects - two layouts of App in one program, and the launcher
+# crashed at start (std::string assign through a wrong offset; Discord "0.7.3 AppImage is inoperable").
+stale() {   # $1 object: true when it or its dependency list is missing, or any listed file is newer
+  local o=$1 d=$1.d f
+  [ -f "$o" ] && [ -f "$d" ] || return 0
+  for f in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$d"); do [ "$f" -nt "$o" ] && return 0; done
+  return 1
+}
 build() {   # $1 source, $2 object name, $3 compiler line
   local o=$OUT/obj/$2.o
   objs+=("$o")
-  if [ ! -f "$o" ] || [ "$1" -nt "$o" ] || [ "$HERE/win32/windows.h" -nt "$o" ]; then $3 -c "$1" -o "$o"; fi
+  if stale "$o"; then $3 -MMD -MF "$o.d" -c "$1" -o "$o"; fi
 }
 for f in third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp \
          third_party/imgui/imgui_widgets.cpp third_party/imgui/imgui_impl_sdl3.cpp third_party/imgui/imgui_impl_sdlrenderer3.cpp; do

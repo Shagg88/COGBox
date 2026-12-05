@@ -728,6 +728,11 @@ bool wine_host_is_linux()
         typedef void(__cdecl *HostFn)(const char **sysname, const char **release);
         auto fn = reinterpret_cast<HostFn>(reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_host_version")));
         if (!fn) return false;
+        // 0.7.3 hotfix: the native Linux launcher answers these Wine calls itself (linux/launcher/win32) with
+        // wine_get_version = "native" - it is not running through Proton / Wine, so no "native build exists" notice
+        typedef const char *(__cdecl *VerFn)();
+        auto ver = reinterpret_cast<VerFn>(reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")));
+        if (ver && ver() && std::string(ver()) == "native") return false;
         const char *sys = nullptr, *rel = nullptr;
         fn(&sys, &rel);
         return sys && std::string(sys) == "Linux";

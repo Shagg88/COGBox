@@ -20,7 +20,9 @@ elif [ -f "$BESIDE/CogBox.ini" ] || [ -f "$BESIDE/CogBox.exe" ]; then DATA="$BES
 else DATA="${XDG_DATA_HOME:-$HOME/.local/share}/COGBox-linux"; fi
 VER="$(cat "$SRC/VERSION")"
 mkdir -p "$DATA" || { echo "COGBox-linux: can't create $DATA" >&2; exit 1; }
-if [ "$(cat "$DATA/.cogbox-linux-version" 2>/dev/null)" != "$VER" ]; then
+# (0.7.3 hotfix, Discord report) also when the launcher itself is missing: a folder with the version mark but no CogBox
+# (copied without it, or a failed copy) used to end in "AppRun: line 48: .../CogBox: No such file or directory"
+if [ "$(cat "$DATA/.cogbox-linux-version" 2>/dev/null)" != "$VER" ] || [ ! -x "$DATA/CogBox" ]; then
   echo "COGBox-linux $VER: installing the program files in $DATA"
   # everything but the game-exe folders (port*), the player's option files kept when present. Staged first, then each
   # file replaced by a new one (cp --remove-destination): the launcher or a game may be running from the old files,

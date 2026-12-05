@@ -33,7 +33,9 @@ cp -a "$W/libsdl/." "$A/usr/lib/"
 # o SDL3 liga a libdecor direto (NEEDED, não dlopen): sem ela no sistema (NixOS, distros mínimas) o launcher nem abre.
 # Vai junto, do container (a mesma glibc 2.41 dos binários); só depende de libwayland-client, que todo desktop tem.
 podman run --rm -v "$A/usr/lib:/out:z" --userns=keep-id cogbox-void-build cp -L /usr/lib/libdecor-0.so.0 /out/
-echo "$VER" > "$P/VERSION"
+# 0.7.3 hotfix: APPIMAGE_REV makes a rebuilt AppImage of the same release a new VERSION, so AppRun copies its program
+# files over a broken install of that release (the file name and the updater keep the release tag)
+echo "$VER${APPIMAGE_REV:+-$APPIMAGE_REV}" > "$P/VERSION"
 cp "$HERE/AppRun" "$A/AppRun"
 cp "$REPO/Gears2-Native/cogbox/recomplauncher.json" "$A/recomplauncher.json"   # 0.7.2: RecompLauncher reads it from the image's root
 cp "$HERE/cogbox-linux.desktop" "$A/"
