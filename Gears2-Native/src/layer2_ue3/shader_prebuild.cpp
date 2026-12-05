@@ -64,6 +64,7 @@
 #include <fstream>
 #include <atomic>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -81,6 +82,9 @@
 #include <unordered_set>
 #include <vector>
 
+// 0.7.3: see LogPackageOpen
+REXCVAR_DEFINE_BOOL(ue3_package_log, true, "UE3",
+                    "Log the first open of each game package (level / streaming area) with the time since start");
 REXCVAR_DEFINE_BOOL(ue3_shader_prebuild, false, "Gears2",
                     "Patch 0068: when the game opens a package, read its pixel shaders from the file and have our "
                     "renderer build them before their first draw (needs SDK patch 32 and the DXBC shader path). "
@@ -845,7 +849,26 @@ void RaisePacedReaders() {
   }
 }
 
+// 0.7.3 (Shagg 5 Dec: diagnostics without asking players again): the first open of each game package (.xxx), with the
+// time since start - which level / streaming area every hitch, freeze or crash line below it belongs to. Localised
+// packages (_LOC_) are left out; at most 800 lines a session. Read-only, one line per package name.
+void LogPackageOpen(const std::filesystem::path* host_path) {
+  if (!host_path || !REXCVAR_GET(ue3_package_log)) return;
+  static std::mutex m;
+  static std::set<std::string> seen;
+  static const auto t0 = std::chrono::steady_clock::now();
+  const std::string name = Lower(host_path->filename().string());
+  if (name.size() <= 4 || !name.ends_with(".xxx") || name.find("_loc_") != std::string::npos) return;
+  {
+    std::lock_guard<std::mutex> lock(m);
+    if (seen.size() >= 800 || !seen.insert(name).second) return;
+  }
+  const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  REXLOG_INFO("ue3_package: opened {} at {:.1f} s", host_path->filename().string(), s);
+}
+
 void OnFileOpened(std::string_view guest_path, const std::filesystem::path* host_path) {
+  LogPackageOpen(host_path);
   std::vector<FileOpenListener> listeners;
   {
     std::lock_guard<std::mutex> lock(g_chain_mutex);
@@ -1115,6 +1138,11 @@ void Ue3ShaderPrebuildChainFileOpened(void (*listener)(std::string_view, const s
 }
 
 void Ue3InstallShaderPrebuildIfRequested() {
+#ifdef REX_FILESYSTEM_FILE_OPEN_OBSERVER
+  // 0.7.3: the package log needs the observer even when the shader reader is off (OnFileOpened returns before the
+  // reader's part without g_prebuild); every game calls this at start
+  if (REXCVAR_GET(ue3_package_log)) rex::filesystem::SetFileOpenObserver(&OnFileOpened);
+#endif
   if (!REXCVAR_GET(ue3_shader_prebuild)) return;
   if (!XenosPrebuildWanted()) {
     REXLOG_INFO("ue3_shader_prebuild: off - our renderer is not running the DXBC shader path");

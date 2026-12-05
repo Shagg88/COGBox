@@ -1077,6 +1077,7 @@ bool make_report(App &a, int g, const std::string &session, const std::string &w
     const GameDef &d = game_def(g);
     GameState &st = a.st[g];
     std::vector<ReportFile> files;
+    std::vector<std::string> snapPngs;
     // the session's own files (log, args.txt, crash reports and dumps)
     WIN32_FIND_DATAW fd;
     HANDLE f = FindFirstFileW(widen(join(session, "*")).c_str(), &fd);
@@ -1087,9 +1088,20 @@ bool make_report(App &a, int g, const std::string &session, const std::string &w
             for (char &c : lo) c = (char)tolower((unsigned char)c);
             bool text = lo.size() > 4 && (lo.rfind(".txt") == lo.size() - 4 || lo.rfind(".log") == lo.size() - 4 || lo.rfind(".toml") == lo.size() - 5 ||
                                           lo.rfind(".csv") == lo.size() - 4);   // .csv: the frame log's per-frame file
+            if (lo.rfind("snapshot-", 0) == 0 && lo.size() > 4 && lo.rfind(".png") == lo.size() - 4) {   // 0.7.3: \ key copies
+                snapPngs.push_back(n);
+                continue;
+            }
             files.push_back({ "session/" + n, join(session, n), text });
         } while (FindNextFileW(f, &fd));
         FindClose(f);
+    }
+    {   // 0.7.3: the \ key's screenshot copies - the newest 8 (names sort by time; each a few MB); their frame text files
+        // (snapshot-*-frames.txt) are all taken above
+        std::sort(snapPngs.begin(), snapPngs.end());
+        const size_t from = snapPngs.size() > 8 ? snapPngs.size() - 8 : 0;
+        for (size_t k = from; k < snapPngs.size(); ++k)
+            files.push_back({ "session/" + snapPngs[k], join(session, snapPngs[k]), false });
     }
     {   // 0.7.2 (SDK patch 147, GitHub #507): the game engine's own log (Launch.log), which the runtime now lets it write
         HANDLE l = FindFirstFileW(widen(join(join(session, "game-logs"), "*.log")).c_str(), &fd);

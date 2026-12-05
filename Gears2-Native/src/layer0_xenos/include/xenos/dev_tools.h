@@ -2,6 +2,7 @@
 // Developer tools that work for any 360 title: crash report, scripted gamepad, image dump.
 #pragma once
 
+#include <filesystem>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -367,6 +368,10 @@ struct XenosFrameWaitStep {
   XenosWaitClock& clock_;
 };
 bool XenosFrameLogOn();
+// 0.7.3 (the \ key): the frame log writes its last 600 frames to snapshot-<time>-frames.txt in the session's log folder
+void XenosFrameLogRequestSnapshot();
+// The session's log folder (the folder of --log_file; else --gow2_crash_dir; else the current folder)
+std::filesystem::path XenosSessionLogDir();
 void XenosFrameAddWait(uint32_t kind, double ms, uint32_t waits = 1);  // a wait measured by its caller
 void XenosFrameGuestSwap();  // GPU thread: the game handed over a frame (its swap)
 

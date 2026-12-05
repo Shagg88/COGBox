@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-REXCVAR_DEFINE_INT32(gow1_freeze_watchdog_seconds, 0, "Gears 1",
+REXCVAR_DEFINE_INT32(gow1_freeze_watchdog_seconds, 10, "Gears 1",
                      "Developer (23 Nov, the strict-queries freeze): when no frame has been presented for this many "
                      "seconds after the first one, log every guest thread's state and every host thread's stack "
                      "(read-only, log-only; a long load can also trigger it). 0 = off (default)");

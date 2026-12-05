@@ -2366,6 +2366,9 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
               "--gow2_shader_cache_dir=" + q(env.shader_cache_dir) };
         if (useUpdate) a.push_back("--update_data_root=" + q(env.update_data_root));
     }
+    // 0.7.3 (Shagg 5 Dec: diagnostics without asking players again): every save / profile write with its player and
+    // path in the log (SDK patch 56/57's trace; saves are rare, so a few lines a session). #523 needed this.
+    if (cap_rt(env, "cogbox_save_trace")) a.push_back("--cogbox_save_trace=true");
     // social step 1: one online account per profile for all four games (only a runtime that has the option)
     if (!env.identity_dir.empty() && cap_rt(env, "net_identity_dir")) a.push_back("--net_identity_dir=" + q(env.identity_dir));
     // social step 3: the COGBox multiplayer server, when the player enabled it in the SOCIAL tab

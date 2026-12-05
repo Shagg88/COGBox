@@ -50,11 +50,16 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <ctime>
 #include <vector>
 
-REXCVAR_DEFINE_BOOL(gow2_frame_log, false, "Gears2",
-                    "Frame log: every frame's time and its cause - <log name>-frames.csv next to the log, a summary "
-                    "line every --gow2_frame_log_every frames and a line per spike (all three games)");
+// 0.7.3 (Shagg 5 Dec: "add proper diagnostics to the rest of the logs so we can figure every issue out without
+// constantly asking the end users for more info"): on by default - a summary line every 600 frames and up to 12 spike
+// lines per window (the CSV stays off), plus the last 600 frames kept in memory for the \ key's snapshot.
+REXCVAR_DEFINE_BOOL(gow2_frame_log, true, "Gears2",
+                    "Frame log: every frame's time and its cause - a summary line every --gow2_frame_log_every frames, "
+                    "a line per spike, the last 600 frames for the \\ key's snapshot, and with --gow2_frame_log_csv "
+                    "<log name>-frames.csv next to the log (all four games)");
 REXCVAR_DEFINE_INT32(gow2_frame_log_every, 600, "Gears2", "Frame log: frames per summary line (0 = no summary lines)");
 // perf049: xenos::FrameLimiter (frame_limiter.h, all four games' exact frame caps) sleeps on a high-resolution timer to
 // this many microseconds before each frame's deadline, then yield-spins. 0.4.8 used 1000 (up to ~6% of a core at 60).
@@ -116,6 +121,25 @@ struct GuestFrame {
   double wait_ms[kXenosWaitCount] = {};
   uint32_t waits[kXenosWaitCount] = {};
 };
+
+// 0.7.3: the last kSnapRows shown frames, compact, for the \ key's snapshot (written on the renderer thread only)
+constexpr size_t kSnapRows = 600;
+struct SnapRow {
+  uint64_t i = 0;
+  float t_s = 0, frame = 0, game = 0, rend_cpu = 0, gpu_wait = 0, hold = 0, pipe = 0, gpu = 0, game_cpu = 0, upload = 0;
+  float w[kXenosWaitCount] = {};
+  uint32_t draws = 0, skipped = 0, pipes = 0, shaders = 0;
+  uint8_t flag = 0;  // 1 spike, 2 stall
+  char cause[40] = {};
+};
+std::atomic<uint32_t> g_snap_requests{0};
+
+std::filesystem::path SessionDir() {
+  const std::string log = rex::cvar::Query<std::string>("log_file");
+  if (!log.empty()) return std::filesystem::u8path(log).parent_path();
+  const std::string dir = REXCVAR_GET(gow2_crash_dir);
+  return dir.empty() ? std::filesystem::current_path() : std::filesystem::u8path(dir);
+}
 
 class FrameLog {
  public:
@@ -263,11 +287,77 @@ class FrameLog {
             f.shaders_new, f.upload_mb);
       }
     }
+    // ---- snapshot ring (0.7.3) ----
+    {
+      SnapRow& r = ring_[ring_n_++ % kSnapRows];
+      r.i = i;
+      r.t_s = float(TicksToMs(now - t0_) / 1000.0);
+      r.frame = float(frame_ms);
+      r.game = have_guest ? float(g.ms) : 0.f;
+      r.rend_cpu = float(rend_other);
+      r.gpu_wait = float(f.gpu_wait_ms);
+      r.hold = float(f.hold_ms);
+      r.pipe = float(f.pipeline_wait_ms);
+      r.gpu = float(f.gpu_ms);
+      r.game_cpu = float(game_cpu);
+      r.upload = float(f.upload_mb);
+      for (uint32_t k = 0; k < kXenosWaitCount; ++k) r.w[k] = float(g.wait_ms[k]);
+      r.draws = f.draws;
+      r.skipped = f.skipped_draws;
+      r.pipes = f.pipelines_new;
+      r.shaders = f.shaders_new;
+      r.flag = stall ? 2 : spike ? 1 : 0;
+      std::snprintf(r.cause, sizeof(r.cause), "%s", cause.c_str());
+    }
+    if (g_snap_requests.load(std::memory_order_relaxed) != snap_done_) {
+      snap_done_ = g_snap_requests.load(std::memory_order_relaxed);
+      WriteSnapshot(i);
+    }
     const int every = REXCVAR_GET(gow2_frame_log_every);
     if (every > 0 && w_.frame.size() + w_.stalls >= size_t(every)) Summary(i);
   }
 
  private:
+  // 0.7.3: the \ key. The rows are copied here (renderer thread, ~600 x 100 bytes) and formatted and written by a
+  // thread of their own, so the frame that takes the snapshot costs a copy, not a file write.
+  void WriteSnapshot(uint64_t last) {
+    const size_t n = std::min<size_t>(ring_n_, kSnapRows);
+    std::vector<SnapRow> rows(n);
+    for (size_t k = 0; k < n; ++k) rows[k] = ring_[(ring_n_ - n + k) % kSnapRows];
+    const double avg = avg_;
+    std::thread([rows = std::move(rows), last, avg] {
+      const std::time_t now = std::time(nullptr);
+      std::tm tm{};
+#ifdef _WIN32
+      localtime_s(&tm, &now);
+#else
+      localtime_r(&now, &tm);
+#endif
+      char stamp[32];
+      std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
+      const std::filesystem::path path = SessionDir() / (std::string("snapshot-") + stamp + "-frames.txt");
+      std::string t;
+      t.reserve(rows.size() * 200 + 2048);
+      t += std::format("COGBox diagnostic snapshot (the \\ key) at shown frame {} - the last {} frames, oldest first.\n"
+                       "Running average {:.2f} ms. flag: S = spike, L = stall over 250 ms (load / pause).\n"
+                       "Columns (ms unless noted): frame, time since first frame (s), frame time, game frame, game own "
+                       "CPU, game GPU waits, game query waits, GPU thread WAIT_REG_MEM, GPU thread waiting for renderer, "
+                       "renderer own CPU, renderer waiting for our GPU, shader hold, pipeline waits, our GPU, draws, "
+                       "skipped draws, new pipelines, new shaders, uploads (MB), flag, cause\n",
+                       last, rows.size(), avg);
+      for (const SnapRow& r : rows)
+        t += std::format("{} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} "
+                         "{} {} {} {} {:.2f} {} {}\n",
+                         r.i, r.t_s, r.frame, r.game, r.game_cpu, r.w[0], r.w[1], r.w[2], r.w[3], r.rend_cpu, r.gpu_wait,
+                         r.hold, r.pipe, r.gpu, r.draws, r.skipped, r.pipes, r.shaders, r.upload,
+                         r.flag == 2 ? "L" : r.flag == 1 ? "S" : "-", r.cause);
+      std::ofstream f(path, std::ios::binary | std::ios::trunc);
+      if (f) f.write(t.data(), std::streamsize(t.size()));
+      REXLOG_INFO("cogbox_snapshot: {} {} ({} frames)", f ? "saved" : "could not save", path.filename().string(),
+                  rows.size());
+    }).detach();
+  }
+
   static constexpr size_t kPendingMax = 8;
   static constexpr double kStallMs = 250.0;
 
@@ -394,6 +484,9 @@ class FrameLog {
   double avg_ = 0.0, prev_ms_ = 0.0;
   uint64_t warm_ = 0;
   Window w_;
+  SnapRow ring_[kSnapRows];  // 0.7.3: the \ key's snapshot rows (renderer thread)
+  uint64_t ring_n_ = 0;
+  uint32_t snap_done_ = 0;
   bool csv_ = REXCVAR_GET(gow2_frame_log_csv), csv_started_ = false;
   uint64_t csv_rows_ = 0;
   std::string csv_buf_;
@@ -411,6 +504,10 @@ FrameLog& Log() {
 }  // namespace
 
 bool XenosFrameLogOn() { return REXCVAR_GET(gow2_frame_log); }
+
+// 0.7.3: the \ key - the renderer thread writes the last 600 frames at its next shown frame (frame log on)
+void XenosFrameLogRequestSnapshot() { g_snap_requests.fetch_add(1, std::memory_order_relaxed); }
+std::filesystem::path XenosSessionLogDir() { return SessionDir(); }
 
 void XenosFrameWaitBegin(uint32_t kind, XenosWaitClock& clock) {
   if (kind >= kXenosWaitCount || !REXCVAR_GET(gow2_frame_log)) return;

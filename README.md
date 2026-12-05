@@ -227,6 +227,10 @@ your settings and your PC's specs (no saves or game files, and your Windows user
 itself: open a [ticket on GitHub](https://github.com/Shagg88/COGBox/issues), say what you were doing and attach the
 zip.
 
+For a stutter, a wrong picture or anything else that doesn't close the game: press **\\** (the screenshot key) the
+moment it happens, keep playing or quit, then use **Make a problem report** in the launcher. Each press saves what the
+game was doing over the last few seconds, so we can usually find the cause without asking you for more.
+
 Common causes: a CPU older than about 2009 (no SSE4.2), an old graphics driver, or a different release of the game than the port is made for
 (COGBox warns you when you add it).
 

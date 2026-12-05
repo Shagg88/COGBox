@@ -2,6 +2,20 @@
 
 ## 0.7.3 (in progress)
 
+- **The \\ key now also saves a diagnostic snapshot, and the logs say more on their own** (Shagg: solve problems without
+  asking players for more information each time). One press of \\ (the screenshot key) still saves the screenshot to
+  Pictures\\COGBox, and now also writes into the session's log folder - which **Make a problem report** takes - a copy of
+  the screenshot and `snapshot-<time>-frames.txt`: the last 600 frames, each with its time and what it went on (game CPU,
+  the game's GPU and query waits, our renderer's CPU, GPU, shader holds and pipeline waits, draws, new shaders and
+  pipelines, uploads) and its cause. The log marks the press, so the renderer's own summary lines around it show the
+  texture, pipeline and memory state at that moment. On by default now (cheap, bounded): the frame log's summary every
+  600 frames and up to 12 spike lines each with their cause (`--gow2_frame_log`), a line for each renderer hitch over
+  50 ms with where its time went (first 200, `--gow2_hitch_report_ms=50`), the freeze watchdog after 10 s without a
+  frame in all four games (it logs every thread when the game stops drawing), each save / profile write with its player
+  and path (`--cogbox_save_trace`, sent by the launcher), the first open of each game package with the time
+  (`--ue3_package_log` - which level or area each line belongs to), and with online play off the first time the game
+  opens each network port (SDK patch 157 - when Windows may ask for network access). The problem report takes the
+  newest 8 snapshot screenshots.
 - **Proton / Wine on Linux: COGBox says once that a native Linux build exists**: players running the Windows build
   through Proton or Wine on Linux get a one-time notice with a link to the release page (the native AppImage updates
   itself from then on). Nothing is switched or moved. Not shown on Windows or under CrossOver on a Mac (Wine's host

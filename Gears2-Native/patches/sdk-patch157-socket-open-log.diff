@@ -1,0 +1,24 @@
+--- a/src/system/xsocket.cpp
++++ b/src/system/xsocket.cpp
+@@ -463,6 +463,21 @@
+   }
+   if (rex::kernel::xam::net::NetOnline()) {  // COGBox SDK patch 79: trace
+     REXLOG_INFO("cogbox_net_trace: bind {:08X} type {} port {} address {:08X}", handle(), uint32_t(type_), uint16_t(name->sin_port), uint32_t(name->sin_addr));
++  } else {
++    // COGBox SDK patch 157 (0.7.3, Discord: Windows asked for network access when a save was loaded in the offline
++    // campaign): the first bind of each game port is logged with or without online play - that is the moment Windows'
++    // firewall asks. Once per (type, port), so a game that reopens its socket adds no lines.
++    static std::mutex seen_mutex;
++    static std::map<std::pair<int, uint16_t>, bool> seen;
++    bool first = false;
++    {
++      std::lock_guard<std::mutex> lock(seen_mutex);
++      first = seen.emplace(std::make_pair(int(type_), uint16_t(name->sin_port)), true).second;
++    }
++    if (first)
++      REXLOG_INFO("cogbox_net: the game opened a {} socket on port {} (address {:08X}, online play off){}",
++                  type_ == X_SOCK_DGRAM ? "UDP" : "TCP", uint16_t(name->sin_port), uint32_t(name->sin_addr),
++                  uint32_t(name->sin_addr) == 0 ? " - all networks: the first such open is when Windows may ask for network access" : "");
+   }
+ 
+   // COGBox SDK patch 79: an online-play game socket (UDP / VDP) is probed and punches from here.

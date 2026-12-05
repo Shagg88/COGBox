@@ -139,7 +139,17 @@ class Screenshot final : public DrawObserver {
   void OnDraw(const RegisterFile&, xenos::PrimitiveType, uint32_t, const ObservedIndexBuffer*, bool) override {}
   void OnSwap(const RegisterFile&, uint32_t, uint32_t, uint32_t) override {}
   bool WantsFrameImages() const override { return pending_.load() && !g_presented.load(); }
-  void Request() { pending_.store(true); }
+  void Request() {
+    pending_.store(true);
+    // 0.7.3 (Shagg 5 Dec: "make the screenshot \\ key actually record pertinent information"): the same press marks
+    // the log and saves a diagnostic snapshot into the session's log folder (the problem report takes that folder):
+    // the last 600 frames with their causes (frame_log.cpp), a copy of the screenshot, and this marker - the
+    // renderer's own summary lines (every 300 frames) around it give the texture / pipeline / memory state.
+    const uint32_t n = ++snaps_;
+    REXLOG_INFO("cogbox_snapshot: ===== \\ key pressed (#{}): screenshot + diagnostic snapshot; the lines around this "
+                "one are the state at the moment =====", n);
+    XenosFrameLogRequestSnapshot();
+  }
   bool Take() { return pending_.exchange(false); }
   void OnFrameImage(const uint8_t* src, uint32_t width, uint32_t height, uint32_t row_pitch, uint64_t) override {
     if (g_presented.load() || !pending_.exchange(false)) return;
@@ -169,9 +179,14 @@ class Screenshot final : public DrawObserver {
     std::filesystem::path path = dir / (game_ + "-" + stamp + ".png");
     for (int i = 2; std::filesystem::exists(path, ec) && i < 100; ++i)
       path = dir / (game_ + "-" + stamp + "-" + std::to_string(i) + ".png");
-    std::thread([rgb = std::move(rgb), width, height, path]() {
+    // 0.7.3: a copy beside the session's log, so "Make a problem report" includes what the player saw
+    const std::filesystem::path copy = XenosSessionLogDir() / ("snapshot-" + std::string(stamp) + ".png");
+    std::thread([rgb = std::move(rgb), width, height, path, copy]() {
       const bool ok = WritePngWide(path, int(width), int(height), rgb.data());
       REXLOG_INFO("cogbox_screenshot: {} {} ({}x{})", ok ? "saved" : "could not save", PathUtf8(path), width, height);
+      std::error_code ec;
+      if (ok && !std::filesystem::equivalent(path.parent_path(), copy.parent_path(), ec))
+        std::filesystem::copy_file(path, copy, std::filesystem::copy_options::overwrite_existing, ec);
     }).detach();
   }
   std::string game_ = "game";
@@ -209,6 +224,7 @@ class Screenshot final : public DrawObserver {
 #endif
   }
   std::atomic<bool> pending_{false};
+  std::atomic<uint32_t> snaps_{0};
 };
 
 Screenshot* g_screenshot = nullptr;

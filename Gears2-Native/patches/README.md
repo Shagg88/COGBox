@@ -490,3 +490,7 @@ Gears 3 and Judgment use the same runtime.
   (TITLEID=user data root;..., passed by the launcher like patch 127's achievements): a request for another title lists
   that game's content from its folder (the player's own and the machine-wide content), title 0 adds every listed game.
   One log line per request says how many items came from where.
+- `sdk-patch157-socket-open-log.diff` (0.7.3; log only; after 115): with online play off, the first bind of each game
+  port is logged once (`cogbox_net: the game opened a UDP socket on port ...`) - the moment Windows' firewall may ask
+  for network access (Discord report: the prompt came when a save was loaded in the offline campaign). Needs a runtime
+  rebuild.
