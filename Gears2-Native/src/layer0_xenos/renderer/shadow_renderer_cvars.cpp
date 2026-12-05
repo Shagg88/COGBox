@@ -343,6 +343,10 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_placed_textures, true, "Gears2",
                     "Patch 0017 (stutter): guest textures (sampled only, up to 16 MB) are placed in shared 64 MB heaps "
                     "instead of one committed allocation each - job 299: creating 376 textures took 157 of the 208 ms "
                     "of the ch10 level-start texture loads");
+REXCVAR_DEFINE_STRING(gow2_renderer_uav_textures_committed, "auto", "Gears2",
+                      "GitHub #561 / #365 (Judgment purple textures, AMD, D3D12): textures written by our GPU untile "
+                      "(UAV) get their own committed allocation instead of a range of the shared texture heaps. "
+                      "auto = on AMD only, on = every card, off = placed as before");
 REXCVAR_DEFINE_DOUBLE(gow2_hitch_report_ms, 0.0, "Gears2",
                     "Patch 0010 diagnostic: log every frame whose renderer time is over this many ms, with where the time "
                     "went (CPU parts) and what happened in it (pipelines loaded/stored/saved, shader compiles, resolves, "

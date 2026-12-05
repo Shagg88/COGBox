@@ -2249,9 +2249,13 @@ void TextureCache::Load(Entry& e, const uint32_t* tf, uint32_t host_kind) {
     // not zeroed; a no-op for committed textures, fresh heap ranges and Vulkan). A BC texture loaded through the
     // scratch buffer can lose a whole subresource to a dropped dispatch / copy; a mip chain without a mip address
     // (storage level != 0, mip_base 0, tail not at the base) never writes its small levels.
-    if (REXCVAR_GET(gow2_renderer_zero_new_textures) &&
-        ((gpu_blocks && hf.block_compressed) || (td.mips > 1 && !mip_base && layout.packed_level != 0)))
-      backend_.ZeroTexture(e.texture, false);
+    // #561: a mip chain without a mip address never writes its small levels, so a skipped zero (the per-frame budget,
+    // 46 times at a level start in the reporter's log: "over budget 44") left the last tenant's bytes in exactly the
+    // levels seen at a distance - colours that come and go with the zoom. Those are zeroed whatever the budget; the
+    // budget still bounds the BC case, where only a dropped load (0 in that log) leaves a level unwritten.
+    const bool levels_unwritten = td.mips > 1 && !mip_base && layout.packed_level != 0;
+    if (REXCVAR_GET(gow2_renderer_zero_new_textures) && ((gpu_blocks && hf.block_compressed) || levels_unwritten))
+      backend_.ZeroTexture(e.texture, levels_unwritten);
     uint64_t bytes = 0;
     for (uint32_t m = 0; m < td.mips; ++m)
       bytes += uint64_t(std::max(td.width >> m, 1u)) * std::max(td.height >> m, 1u) * td.depth_or_layers * hf.host_bytes /

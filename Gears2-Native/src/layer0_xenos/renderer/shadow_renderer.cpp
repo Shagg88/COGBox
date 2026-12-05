@@ -479,6 +479,10 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     options.pipeline_wait_urgent = REXCVAR_GET(gow2_renderer_pipeline_wait_urgent);                // 0.7.0
     options.debug_layer = REXCVAR_GET(gow2_renderer_debug);
     options.placed_textures = REXCVAR_GET(gow2_renderer_placed_textures);  // patch 0017
+    {  // #561
+      const std::string m = REXCVAR_GET(gow2_renderer_uav_textures_committed);
+      options.uav_textures_committed = m == "off" || m == "false" ? 0u : m == "on" || m == "true" ? 1u : 2u;
+    }
     options.batch_texture_loads = REXCVAR_GET(gow2_renderer_texture_batch) && !vulkan;  // 2026-10-29
     options.index_buffers_in_vram = REXCVAR_GET(gow2_renderer_index_buffers_vram);  // patch 0150
     {  // patch 0087
