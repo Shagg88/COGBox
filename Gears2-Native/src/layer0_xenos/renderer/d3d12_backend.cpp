@@ -3173,6 +3173,7 @@ class D3D12Backend final : public Backend {
   // 0.6.2 (GitHub #311): zero contents for a placed texture whose heap range held another texture (the heaps are
   // created NOT_ZEROED). Vulkan does the same for block-compressed images at creation (VKA3). One copy per subresource
   // from a zero-filled upload buffer; bounded per frame (kZeroBudgetPerFrame) unless `force`.
+  bool ZeroUnwrittenLevelsAlways() const override { return adapter_vendor_ == 0x1002; }  // #561: AMD only
   bool ZeroTexture(TextureHandle h, bool force) override {
     if (!ValidTexture(h)) return false;
     Texture& t = textures_[h];

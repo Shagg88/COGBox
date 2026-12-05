@@ -792,6 +792,9 @@ class Backend {
     (void)texture; (void)force;
     return false;
   }
+  // #561: true when unwritten mip levels must be zeroed whatever the per-frame budget (D3D12 on AMD, where the
+  // purple / iridescent levels were seen). Other cards keep the budget (review: no extra level-start cost there).
+  virtual bool ZeroUnwrittenLevelsAlways() const { return false; }
   // True once the submission containing the copy has completed (never waits).
   virtual bool IsReadbackReady(ReadbackHandle readback) = 0;
   virtual const uint8_t* ReadbackData(ReadbackHandle readback, uint32_t& row_pitch_bytes) = 0;
