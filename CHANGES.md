@@ -27,9 +27,9 @@
   Pictures\\COGBox, and now also writes into the session's log folder - which **Make a problem report** takes - a copy of
   the screenshot and `snapshot-<time>-frames.txt`: the last 600 frames, each with its time and what it went on (game CPU,
   the game's GPU and query waits, our renderer's CPU, GPU, shader holds and pipeline waits, draws, new shaders and
-  pipelines, uploads) and its cause. The log marks the press, the renderer logs its full summary (textures, pipelines,
-  memory, upscaler, present) out of turn at that frame, and the freeze watchdog's full report of every game and host
-  thread with its stack goes into the log - the game may pause for a moment, which Shagg accepted for a full picture. On by default now (cheap, bounded): the frame log's summary every
+  pipelines, uploads) and its cause. The log marks the press, the renderer logs a line of its session totals at that
+  frame (textures and their memory, evictions, uploads, pipelines built and still waiting, pipeline libraries), and the
+  freeze watchdog's full report of every game and host thread with its stack goes into the log (one report at a time) - the game may pause for a moment, which Shagg accepted for a full picture. On by default now (cheap, bounded): the frame log's summary every
   600 frames and up to 12 spike lines each with their cause (`--gow2_frame_log`), a line for each renderer hitch over
   50 ms with where its time went (first 200, `--gow2_hitch_report_ms=50`), the freeze watchdog after 10 s without a
   frame in all four games (it logs every thread when the game stops drawing), each save / profile write with its player
