@@ -1678,7 +1678,7 @@ Gears 1 always runs with its Title Update 5. = Gears 1은 항상 타이틀 업�
 Gears 1's engine (2006) has no draw-distance setting. = Gears 1의 엔진(2006)에는 시야 거리 설정이 없습니다.
 Gears 1's engine (2006) has no mip-fade setting - its sharper textures already show at once. = Gears 1의 엔진(2006)에는 밉 페이드 설정이 없습니다 - 더 선명한 텍스처가 이미 바로 표시됩니다.
 Gears 1's engine (2006) has no setting for this. = Gears 1의 엔진(2006)에는 이 설정이 없습니다.
-Gears 1's engine (2006) has no shadow-size setting. = Gears 1의 엔진(2006)에는 그림자 크기 설정이 없습니다.
+Gears 1's engine (2006) has no shadow-size setting - see Shadows (Gears 1). = Gears 1의 엔진(2006)에는 그림자 크기 설정이 없습니다 - 그림자 (Gears 1) 참고.
 Gears 2 and 3 only. = Gears 2와 3 전용.
 Gears 2 and Gears 3 only (their native HDR). = Gears 2와 Gears 3 전용(자체 HDR).
 Gears 3 and Judgment only. = Gears 3와 Judgment 전용.
@@ -2134,3 +2134,7 @@ In a public Horde match you host, the free places stay open so other players can
 Native Linux build available = 네이티브 Linux 버전 사용 가능
 You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = COGBox를 Proton 또는 Wine으로 실행 중입니다. COGBox에는 네이티브 Linux 버전(AppImage, 실험적)도 있습니다. Proton이 필요 없고 스스로 업데이트됩니다. 릴리스 페이지에서 내려받아 실행 가능하게 만든 뒤 실행하세요. 여기 있는 게임과 저장 파일은 옮겨지지 않으니, 게임을 그곳에 한 번 추가하세요.
 Open the download page = 다운로드 페이지 열기
+# 0.7.3: Gears 1 shadows (AllowShadowVolumes)
+Shadows (Gears 1) = 그림자 (Gears 1)
+Gears 1 has its own: Shadows (Gears 1). = Gears 1에는 전용 설정이 있습니다: 그림자 (Gears 1).
+Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = 끄면 Gears 1의 그림자 볼륨(엔진 자체 스위치)이 꺼집니다. 미검증: 무엇이 사라지고 얼마나 이득인지 아직 모릅니다.

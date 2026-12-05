@@ -1677,7 +1677,7 @@ Gears 1 always runs with its Title Update 5. = Gears 1 は常にタイトルア�
 Gears 1's engine (2006) has no draw-distance setting. = Gears 1 のエンジン (2006年) には描画距離の設定がありません。
 Gears 1's engine (2006) has no mip-fade setting - its sharper textures already show at once. = Gears 1 のエンジン (2006年) にはミップのフェード設定がありません - 鮮明なテクスチャはもともとすぐに表示されます。
 Gears 1's engine (2006) has no setting for this. = Gears 1 のエンジン (2006年) にはこの設定がありません。
-Gears 1's engine (2006) has no shadow-size setting. = Gears 1 のエンジン (2006年) には影のサイズの設定がありません。
+Gears 1's engine (2006) has no shadow-size setting - see Shadows (Gears 1). = Gears 1 のエンジン (2006年) には影のサイズの設定がありません - 影 (Gears 1) を参照。
 Gears 2 and 3 only. = Gears 2 と 3 のみ。
 Gears 2 and Gears 3 only (their native HDR). = Gears 2 と Gears 3 のみ (各ゲームのネイティブ HDR)。
 Gears 3 and Judgment only. = Gears 3 と Judgment のみ。
@@ -2136,3 +2136,7 @@ In a public Horde match you host, the free places stay open so other players can
 Native Linux build available = ネイティブ Linux 版があります
 You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = COGBox を Proton または Wine で実行しています。COGBox にはネイティブ Linux 版（AppImage、実験的）もあります。Proton は不要で、自動で更新されます。リリースページからダウンロードし、実行可能にして起動してください。ここにあるゲームとセーブは移動されません。ゲームは一度そちらに追加してください。
 Open the download page = ダウンロードページを開く
+# 0.7.3: Gears 1 shadows (AllowShadowVolumes)
+Shadows (Gears 1) = 影 (Gears 1)
+Gears 1 has its own: Shadows (Gears 1). = Gears 1 には専用の設定があります: 影 (Gears 1)。
+Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = オフにすると Gears 1 のシャドウボリューム (エンジン自身のスイッチ) が無効になります。未テスト: 何が消え、どれだけ軽くなるかはまだ分かりません。

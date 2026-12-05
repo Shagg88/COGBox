@@ -1681,7 +1681,7 @@ Gears 1 always runs with its Title Update 5. = Gears 1 всегда запуск
 Gears 1's engine (2006) has no draw-distance setting. = В движке Gears 1 (2006) нет настройки дальности прорисовки.
 Gears 1's engine (2006) has no mip-fade setting - its sharper textures already show at once. = В движке Gears 1 (2006) нет настройки плавного перехода MIP-уровней - его более чёткие текстуры и так появляются сразу.
 Gears 1's engine (2006) has no setting for this. = В движке Gears 1 (2006) нет такой настройки.
-Gears 1's engine (2006) has no shadow-size setting. = В движке Gears 1 (2006) нет настройки размера теней.
+Gears 1's engine (2006) has no shadow-size setting - see Shadows (Gears 1). = В движке Gears 1 (2006) нет настройки размера теней - см. Тени (Gears 1).
 Gears 2 and 3 only. = Только Gears 2 и 3.
 Gears 2 and Gears 3 only (their native HDR). = Только Gears 2 и Gears 3 (их собственный HDR).
 Gears 3 and Judgment only. = Только Gears 3 и Judgment.
@@ -2138,3 +2138,7 @@ In a public Horde match you host, the free places stay open so other players can
 Native Linux build available = Доступна нативная версия для Linux
 You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = Вы запускаете COGBox через Proton или Wine. Есть и нативная версия COGBox для Linux (AppImage, экспериментальная): Proton не нужен, и она обновляется сама. Скачайте её со страницы релизов, сделайте исполняемой и запустите. Ваши игры и сохранения здесь не переносятся; добавьте игры в неё один раз.
 Open the download page = Открыть страницу загрузки
+# 0.7.3: Gears 1 shadows (AllowShadowVolumes)
+Shadows (Gears 1) = Тени (Gears 1)
+Gears 1 has its own: Shadows (Gears 1). = В Gears 1 есть свои: Тени (Gears 1).
+Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = Выкл. отключает теневые объёмы Gears 1 (собственный переключатель движка). Не проверено: пока неизвестно, что это убирает и что даёт.

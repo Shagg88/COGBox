@@ -23,6 +23,10 @@ exists in that game)? If yes, port it (hook found and checked against that game'
 | `option no_explosion_shake` | G1 G2 G3 J | #546 (asked for Gears 2): GearExplosionActor.Explode's two camera-shake tests made jumps. Gears 3 and Judgment (0.7.3): GameExplosionActor.DoExplosionCameraEffects plays what GearExplosionActor.ChooseCameraShake returns, and that now returns None. Gears 1 (0.7.3): explosions shake through the static WarCamMod_ScreenShake.PlayWorldCameraShake, whose first test now always jumps to its end. The rumble stays in all four |
 
 Launcher-only options (ini edits) that parity_check cannot see:
+- **Shadows (Gears 1)** (0.7.3, untested): Gears 1's engine has no [SystemSettings]; its own switch is [Engine.Engine]
+  AllowShadowVolumes (read by its engine at start-up), set False by this option. The other games' "Dynamic shadows"
+  ([SystemSettings] DynamicShadows) is a different switch; which shadows Gears 1's covers is to be seen in an A/B
+  screenshot pair before it counts as parity.
 - **Look acceleration (#543)**: Gears 3 and Judgment (GearPlayerInput.bViewAccelEnabled=FALSE in GearInput.ini). Gears 1
   and Gears 2's packages have bViewAccelEnabled too (seen 4 Dec); whether it is on by default there is not checked yet -
   a gap to look at after 0.7.2.

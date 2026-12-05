@@ -37,6 +37,20 @@
   (`--ue3_package_log` - which level or area each line belongs to), and with online play off the first time the game
   opens each network port (SDK patch 157 - when Windows may ask for network access). The problem report takes the
   newest 8 snapshot screenshots.
+- **Gears 1: a shadow switch** (new, Settings > Graphics > "Shadows (Gears 1)", untested): Off sets the engine's own
+  [Engine.Engine] AllowShadowVolumes to False. Gears 1 has none of the other games' shadow settings; what this one
+  removes and gains is still to be seen.
+- **Gears 1: Versus bots, players 3 / 4 and "Camera shake (explosions)" can work at last** (#308 / #403; needs the next
+  runtime, SDK patch 155; not yet tested in game): the runtime's UE3 script helpers never found Gears 1's tables - its
+  2006 engine stores names as 16-bit text in another place and keeps its object list before the name list - so these
+  three Gears 1 features silently changed nothing in 0.7.2 (the test log said "UE3 globals GNames 00000000"). The
+  launcher now tells a new runtime where Gears 1's two tables are.
+- **Launcher: one ABOUT tab, and COGBox's settings on a LAUNCHER tab**: ABOUT has your copy (status line, then the
+  folders and versions in full) and its DLC on the left; COGBox's version and update, Discord, GitHub and the Linux /
+  Steam Deck / Mac status on the right, above one TOOLS grid of equal buttons (Saves, Logs, Clear shaders, Report a
+  problem, the two desktop shortcuts, What to test, Licences and credits - the vendor credits are in that dialog now,
+  not on the page). Language, window, update check, ask before closing and Reset moved to a new LAUNCHER tab beside
+  the other settings tabs.
 - **Proton / Wine on Linux: COGBox says once that a native Linux build exists**: players running the Windows build
   through Proton or Wine on Linux get a one-time notice with a link to the release page (the native AppImage updates
   itself from then on). Nothing is switched or moved. Not shown on Windows or under CrossOver on a Mac (Wine's host

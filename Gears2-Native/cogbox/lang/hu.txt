@@ -1858,7 +1858,7 @@ Experimental in Gears 1 - not tested yet. = Gears 1-ben kísérleti - még nincs
 Gears 1's engine (2006) has no draw-distance setting. = A Gears 1 motorjában (2006) nincs látótávolság-beállítás.
 Gears 1's engine (2006) has no mip-fade setting - its sharper textures already show at once. = A Gears 1 motorjában (2006) nincs mip-áttűnés beállítás - az élesebb textúrák így is azonnal megjelennek.
 Gears 1's engine (2006) has no setting for this. = A Gears 1 motorjában (2006) nincs ehhez beállítás.
-Gears 1's engine (2006) has no shadow-size setting. = A Gears 1 motorjában (2006) nincs árnyékméret-beállítás.
+Gears 1's engine (2006) has no shadow-size setting - see Shadows (Gears 1). = A Gears 1 motorjában (2006) nincs árnyékméret-beállítás - lásd Árnyékok (Gears 1).
 Gears 2 and Gears 3 only (their native HDR). = Csak Gears 2 és Gears 3 (a saját HDR-jük).
 Judgment only - the other games already use this layout. = Csak Judgment - a többi játék már ezt az elrendezést használja.
 Needs NVIDIA's Streamline files next to the game. = Az NVIDIA Streamline fájljai kellenek a játék mellé.
@@ -2046,3 +2046,7 @@ In a public Horde match you host, the free places stay open so other players can
 Native Linux build available = Elérhető a natív Linux-változat
 You're running COGBox through Proton or Wine. There is also a native Linux build of COGBox (an AppImage, experimental): no Proton needed, and it updates itself. Download it from the release page, make it executable and start it. Your games and saves here are not moved; add your games to it once. = A COGBoxot Protonnal vagy Wine-nal futtatod. A COGBoxnak van natív Linux-változata is (AppImage, kísérleti): nem kell hozzá Proton, és magától frissül. Töltsd le a kiadások oldaláról, tedd futtathatóvá, és indítsd el. Az itteni játékaid és mentéseid nem kerülnek át; a játékaidat egyszer add hozzá ott.
 Open the download page = Letöltési oldal megnyitása
+# 0.7.3: Gears 1 shadows (AllowShadowVolumes)
+Shadows (Gears 1) = Árnyékok (Gears 1)
+Gears 1 has its own: Shadows (Gears 1). = A Gears 1-nek saját van: Árnyékok (Gears 1).
+Off turns off Gears 1's shadow volumes (its engine's own switch). Untested: what it removes and what it gains are not known yet. = A Ki kikapcsolja a Gears 1 árnyéktérfogatait (a motorja saját kapcsolója). Nem tesztelt: még nem tudni, mit vesz el és mit nyer.
