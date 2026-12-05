@@ -51,6 +51,11 @@
   problem, the two desktop shortcuts, What to test, Licences and credits - the vendor credits are in that dialog now,
   not on the page). Language, window, update check, ask before closing and Reset moved to a new LAUNCHER tab beside
   the other settings tabs.
+- **Gears 3 split screen: player 2's medals and Horde progress are kept (#523, again)**: 0.7.2 gave player 2 an ID of its
+  own, but the game's medal file (PlayerStorage.dat) for player 2 was still written to player 1's save folder - the two
+  players' saves replaced each other every time. Player 2's (and 3-4's) saves now go to their own folder (runtime
+  SDK patch 156, `--xam_content_per_player=0` = the old shared file). Player 2 starts from a fresh medal file once;
+  what was in the shared file stays player 1's. Not yet tested in game.
 - **Proton / Wine on Linux: COGBox says once that a native Linux build exists**: players running the Windows build
   through Proton or Wine on Linux get a one-time notice with a link to the release page (the native AppImage updates
   itself from then on). Nothing is switched or moved. Not shown on Windows or under CrossOver on a Mac (Wine's host

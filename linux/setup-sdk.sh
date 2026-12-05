@@ -28,6 +28,7 @@ for p in "$HERE/../Gears2-Native/patches/sdk-patch29-utf8-tolerant.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch152-event-state-shadow-off.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch154-cross-title-content.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch155-ue3-g1-names.diff" \
+         "$HERE/../Gears2-Native/patches/sdk-patch156-content-per-player.diff" \
          "$HERE/../Gears2-Native/patches/sdk-patch157-socket-open-log.diff"; do
   git apply --index --whitespace=nowarn "$p"
 done

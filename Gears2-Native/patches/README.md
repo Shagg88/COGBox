@@ -501,6 +501,14 @@ Gears 3 and Judgment use the same runtime.
   offsets 80 / 88 join the candidates (Gears 1's is 84, already one). Nothing changes for the other games (their names
   match the ASCII layout first). The launcher passes the two Gears 1 addresses only to a runtime that has the new
   switch. Apply in the SDK root (`git apply`) after 154; `linux/setup-sdk.sh` applies it too.
+- `sdk-patch156-content-per-player.diff` (0.7.3, needs a runtime rebuild; after 154; numbered after the g1-fixes
+  branch's 155): GitHub #523. XamContentCreate ignored user_index, so local players 2-4's save packages went under
+  player 1's XUID folder: Gears 3 split screen opens 'PlayerStorage.dat' (medals, Horde progress) on savedrive0 for
+  player 1 and savedrive1 for player 2, and both were the same file - each save replaced the other's. New
+  `--xam_content_per_player` (0 = old, 1 = Gears 3 only (default), 2 = every title): users 1-3 (when signed in) use
+  profile XUID + user index, the XUID patches 25 / 71 give them and the folder patch 146's save signing prepares.
+  Marketplace content unchanged; enumerate / delete / thumbnails still use the profile's XUID (Gears 3 opens
+  PlayerStorage.dat by name). The first 16 redirected creates are logged ("xam_content_per_player: player 2 ...").
 - `sdk-patch157-socket-open-log.diff` (0.7.3; log only; after 115): with online play off, the first bind of each game
   port is logged once (`cogbox_net: the game opened a UDP socket on port ...`) - the moment Windows' firewall may ask
   for network access (Discord report: the prompt came when a save was loaded in the offline campaign). Needs a runtime
