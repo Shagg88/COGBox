@@ -1,5 +1,15 @@
 # COGBox changes
 
+## 0.7.3.1
+
+- **Native Linux: the launcher no longer crashes at start** (Discord, 0.7.3): the Linux launcher build recompiled only
+  the files that had changed, so files that use a header changed in 0.7.3 kept their 0.7.2 build and the launcher
+  crashed the moment it started (Segmentation fault). The Linux launcher build now rebuilds every file whose headers
+  changed. Windows was not affected.
+- **Native Linux: AppRun installs the launcher again when it is missing** from its folder (it stopped with
+  "CogBox: No such file or directory").
+- **Native Linux: no "native Linux build available" notice in the native Linux launcher itself.**
+
 ## 0.7.3
 
 - **Back + Start opens the in-game menu on Linux / Steam gaming mode again** (GitHub #566, BrewerBomb): the menu read only
