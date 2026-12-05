@@ -2,6 +2,9 @@
 
 ## 0.7.3 (in progress)
 
+- **Texture cache: Auto is now 1 GB on graphics cards with 4 GB or more** (512 MB below that, or when the card's
+  memory is unknown). A Discord RTX 3050 log showed stutter from textures thrown out of the 512 MB cache and loaded
+  again. With a texture pack, Auto stays at 2 GB (1 GB on cards under 6 GB).
 - **Two-sided stencil gets its own back-face reference** (from ReXGlue v0.13.0, Shagg: take what helps from it). Where
   the game gives front and back faces different stencil references, Vulkan sets each face's own. Direct3D 12 does the
   same where the driver supports it (OPTIONS14); without that support it keeps the single reference, as before. The

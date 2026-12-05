@@ -737,13 +737,13 @@ int summary() {
                                       << ", lines " << lines << ", res " << res << ", cas " << cas << "\n"; ++fails; }
                     }
                 }
-    // 0.6.4 (GitHub #341): the texture cache - Auto sends nothing (512) without a texture pack and 2048 with one; a size
+    // 0.6.4 (GitHub #341): the texture cache - Auto sends nothing (512; 0.7.3: 1 GB on 4 GB+ cards) without a texture pack and 2048 with one; a size
     // other than 512 is sent as picked; nothing for an exe without the cvar
     for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment })
         for (int cap = 0; cap <= 1; ++cap)
             for (int packs = 0; packs <= 1; ++packs)
                 for (int pick = 0; pick <= 4; ++pick)
-                for (unsigned vram : { 0u, 4096u, 5900u, 8192u }) {
+                for (unsigned vram : { 0u, 2048u, 3790u, 3800u, 4096u, 5900u, 8192u }) {
                     Environment e; e.update_ready = true; e.vram_mb = vram;
                     e.cap.exe_has = [cap](const std::string& n) { return cap || n != "gow2_renderer_texture_cache_mb"; };
                     e.cap.runtime_has = e.cap.exe_has; e.cap.file_next_to_exe = e.cap.exe_has;
@@ -754,7 +754,7 @@ int summary() {
                     std::string got;
                     for (const std::string& x : a) if (x.rfind("--gow2_renderer_texture_cache_mb=", 0) == 0) got = x;
                     static const int k_mb[5] = { 0, 512, 1024, 2048, 4096 };
-                    const int mb = pick ? k_mb[pick] : packs ? (vram >= 5800 ? 2048 : 1024) : 512;
+                    const int mb = pick ? k_mb[pick] : packs ? (vram >= 5800 ? 2048 : 1024) : vram >= 3800 ? 1024 : 512;  // 0.7.3: 1 GB on 4 GB+ cards
                     const std::string want = cap && mb != 512 ? "--gow2_renderer_texture_cache_mb=" + std::to_string(mb) : "";
                     if (got != want) { std::cout << "FAIL texture cache (game " << int(g) << ", cap " << cap << ", packs " << packs
                                                  << ", pick " << pick << ", vram " << vram << "): '" << got << "'\n"; ++fails; }
