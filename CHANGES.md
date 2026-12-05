@@ -1,6 +1,6 @@
 # COGBox changes
 
-## 0.7.3 (in progress)
+## 0.7.3
 
 - **Back + Start opens the in-game menu on Linux / Steam gaming mode again** (GitHub #566, BrewerBomb): the menu read only
   the first connected controller slot, which under Steam Input can be a silent virtual pad. It now merges every
