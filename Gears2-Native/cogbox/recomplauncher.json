@@ -176,7 +176,7 @@
       }
     },
     "linux": {
-      "glibc": "2.41",
+      "glibc": "2.38",
       "graphics": {
         "vulkan": "1.3"
       }

@@ -73,9 +73,10 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   `game-logs` in the session's log folder, and "Report a problem" includes it.
 - **Gears 3 split screen keeps player 2's progress (#523)**: with online play on, every local player was given player
   1's online ID, so player 2's medals and stats went under player 1. Each player now has an ID of their own, and player
-  2-4's existing saves are re-signed for it at start-up (a copy kept first) instead of being reset (runtime 087).
+  2-4's existing saves are re-signed for it at start-up (a copy kept first) instead of being reset (runtime 087). Not yet tested with two players in game.
 - **Split screen for three and four players (#403)**: Players 3 and 4 are offered again. Each game's own two-player
-  limit (the front end's check in Gears 2, 3 and Judgment, adding a player in Gears 1) is lifted in memory, and the
+  limit (the front end's check in Gears 2, 3 and Judgment) is lifted in memory (Gears 1's is not found by this build -
+  it stays at two players until 0.7.3, and with 3 or 4 chosen it turns the extra players away at its menu), and the
   launcher offers 3 / 4 only with a game build that has this; with an older build a saved 3 or 4 is played as 2, with a
   note. Gears 2's campaign stays at two players (the game has no third COG there); its Horde takes more. Untested in
   game yet.
@@ -90,7 +91,7 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   names the code that made the call, the faulting module, and each thread's name, and the game's log gets a line
   naming the report.
 - **Native Linux build** (from deadlynch's COGBox-linux, now part of COGBox): an AppImage with the COGBox launcher and
-  native Linux builds of the four games (Vulkan; needs glibc 2.41 and Vulkan 1.3). It has the FSR 1.0 picture filter and
+  native Linux builds of the four games (Vulkan; needs glibc 2.38+, libstdc++ from GCC 13.2+, the system's libcurl / libcrypto and Vulkan 1.3; experimental: we have only run this release's build in WSL so far). It has the FSR 1.0 picture filter and
   native FSR 3.1, and online play works as on Windows. Settings in each game's `native-extra-args.txt` take precedence
   over the launcher's. Its launcher's releases link, GitHub button and problem reports point to COGBox's own GitHub
   page. Pull requests for it are welcome there.
@@ -104,7 +105,7 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   early, so every stats write was skipped as unreadable (seen as "views pointer 00000001" in logs) and the local stats
   store stayed empty. Found in a #556 log and matches Xenia Edge's reading of the same message.
 
-- **Judgment: the loading screen after Monroe Commons ends again above 30 fps** (#556, PR #557 by flipperflaps): at
+- **Judgment: the loading screen after Monroe Commons ends again above 30 fps** (#556, PR #557 by Flippage): at
   high frame rates the courtyard finished loading before the level's script was listening for it, so the "loaded"
   signal was lost and the loading movie never ended. The listener is now switched on first.
   `--gowj_courtyard_loading_fix=false` = the game's own behaviour.
@@ -116,11 +117,14 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   that wait also gives up after 250 ms and carries on (not yet tested in game), so the worst case is a short gap
   (`--gow2_audio_mixer_wait_ms=0` = the game's own wait).
 
-- **Gears 1: Versus bots (experimental)** (#308): Gears 1 never had bots. In a Versus match you host (Warzone,
+- **Gears 1: Versus bots (experimental; does not work yet in 0.7.2)** (#308): the part of COGBox that changes Gears 1's
+  game scripts doesn't find them in this build (Gears 1 keeps its names in another format), so the option does nothing
+  yet - fixed in 0.7.3. What it is for: Gears 1 never had bots. In a Versus match you host (Warzone,
   Execution, Assassination), Settings > Gameplay > "Versus bots (Gears 1)" adds 1-8 bots to the smaller team at the
   start of the match, played by the campaign's Locust AI; a private match can then start with just you.
 
-- **Gears 3: a public Horde match you host stays open (experimental)** (#558): when matchmaking finds no Horde match
+- **Gears 3: a public Horde match you host stays open (experimental, off by default - Gameplay tab; not yet tested
+  with several players)** (#558): when matchmaking finds no Horde match
   and you host one, the game shrank the session to the players already in it, so with one player nobody could find or
   join it. With `--gow3_horde_open_session` the free slots stay open.
 
@@ -140,6 +144,10 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   download in your content, but each COGBox game keeps its content in its own folder and the runtime only listed the
   running game's. COGBox now shows Gears 3 the other games' content (SDK patch 154). You need the gold weapon download
   installed in COGBox's Gears 2.
+- **Judgment: blood no longer shows through pillars and sandbags** (#545): since 0.6.6, decals and other overlays were
+  nudged toward the camera to stop blood flickering with DLSS; that nudge put them in front of nearer objects (and caused
+  a noise stripe in some cutscenes and a glitch in Paduk's testimony). It is off again, as in the other games
+  (`--gow2_renderer_overlay_depth_nudge=2` = the 0.6.6-0.7.1 behaviour). Blood may flicker a little with DLSS on.
 - **Gears 3 and Judgment: smooth text above 1x render scale** (#526, not yet tested in game): menu and subtitle letters
   were stair-stepped at 2x (and DLSS / FSR on top): the game draws its text from a glyph texture with point sampling,
   which at 2x shows each texel as a 2x2 block. Above 1x, Gears 3 and Judgment (the same at 2x, job b2480) now magnify
@@ -150,7 +158,7 @@ Fixes from the 0.7.1 reports and a full code review of 0.7.1.
   updated, not with the download.
 - **RecompLauncher**: `recomplauncher.json` now names the logs folders (COGBox's and each game's), so a crash report
   sent from RecompLauncher carries the newest log; adds an Open Mods Folder button for each game; and says what the
-  Linux build needs (glibc 2.41, Vulkan 1.3). COGBox itself is unchanged.
+  Linux build needs (glibc 2.38+, Vulkan 1.3). COGBox itself is unchanged.
 
 Contributions merged (thanks to everyone who sent them):
 

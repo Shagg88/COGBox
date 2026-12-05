@@ -2,7 +2,7 @@ COGBox - Gears of War native PC ports
 =====================================
 
 COGBox starts the native PC ports of Gears of War, Gears of War 2, Gears of War 3 and Gears of War:
-Judgment. This README is for COGBox 0.7.1.
+Judgment. This README is for COGBox 0.7.2.
 These are fan-made ports, rebuilt from the Xbox 360 games' own code by static recompilation. This
 is an unofficial fan project. COGBox isn't affiliated with Microsoft, Epic Games or The
 Coalition.
@@ -88,6 +88,41 @@ other, or fall out of sync. Update with the launcher's "new version" notice or f
 
 New in 0.7.2
 ------------
+- Native Linux build (experimental): COGBox-linux-0.7.2-x86_64.AppImage on the release page - the launcher and the
+  four games built for Linux (Vulkan), no Proton needed. See "Native Linux build" below.
+- Faster rendering above 1x render scale (#551, fremanhl21) in all four games.
+- Gears of War 2: the sound no longer stops for good after 10-15 minutes (#554; Steam Deck and Linux).
+- Judgment: the loading screen after Monroe Commons ends again above 30 fps (#556, PR #557 by flipperflaps), and blood
+  no longer shows through pillars and sandbags (#545).
+- Gears of War 3 split screen keeps player 2's medals and stats (#523). Gears 3 and Judgment: smooth text above 1x
+  render scale (#526). DirectX 12 now starts on cards with Shader Model 6.2 - 6.4.
+- The game's own crash message is kept in the problem report (#507); "the title update doesn't match" says which file
+  to replace.
+
+How to use what is new in 0.7.2 (each option has a description: rest the mouse on it in COGBox)
+- Depth of field "On - no blur" (all four games, #525): a game's Graphics tab > Depth of field > On - no blur. Keeps the
+  game's colour grading in cutscenes and aiming, without the blur.
+- Camera shake (explosions) (Gears 2, #546): Gears 2's Graphics tab > Camera shake (explosions) > Off.
+- Look acceleration (Gears 3 and Judgment, #543): the game's Controls tab > Look acceleration > Off. The camera then
+  turns at one steady speed for each stick position.
+- Versus bots per team (Gears 2, Gears 3, Judgment, #544): Gameplay tab > Versus bots on COG, COG bots' difficulty and
+  Locust bots' difficulty. Set the bot count in the game's lobby as usual; "Versus bots on COG" says how many of them
+  join COG (the rest join Locust). Example: you + 2 COG bots against 5 Locust bots = 7 bots in the lobby, 2 here.
+  Versus matches you host only (not Horde, Beast, Wingman or Training Grounds).
+- Versus bots (Gears 1, experimental, #308): Gears 1's Gameplay tab > Versus bots (Gears 1) > 1 - 8. In a Versus
+  match you host (Warzone, Execution, Assassination) that many bots join the smaller team at the start of the match;
+  a private match can then start with just you. Not fully tested yet - please report how it goes.
+- Public Horde stays open (Gears 3, experimental, #558): Gears 3's Gameplay tab > Public Horde stays open. A public
+  Horde match you host keeps its free places open so others can still join. Not yet tested with several players; turn
+  it off if joining fails.
+- Split screen for three and four players (#403): Gameplay tab > Players > 3 or 4, one controller each. Gears 2's
+  campaign stays at two players (its Horde takes more). Not fully tested yet.
+- Fast menu animations (Gears 2, PR #531 by ripdajacker): Gears 2's Gameplay tab > Fast menu animations.
+- Gold Lancer and Gold Hammerburst in Gears 3 (#548): nothing to set - if Gears 2's gold weapon download is installed
+  in COGBox's Gears 2, Gears 3 sees it.
+- Shaders: Prepare all shaders (a game's Graphics tab > Prepare all shaders now) and the start-up warm-up now cover the
+  shaders you have played (#536). Play once after updating so the ones 0.7.1 missed are saved.
+
 - Prepare all shaders and the start-up warm-up now build almost all the pipelines you have played (#536): most pixel
   shaders were never saved, so about 90% of recorded pipelines were skipped. Play once after updating so the missing
   shaders are saved; from then on starts and Prepare cover them.
@@ -618,6 +653,14 @@ the Steam Deck); if DirectX 12 can't start, COGBox switches that game to Vulkan 
 by itself. Choose either with "Graphics API on Proton / Wine" on the Graphics tab. Steam Input should present the controller as a standard gamepad (not
 yet confirmed on a Steam Deck - reports welcome). Problem reports from Linux
 help a lot: "Make a problem report" saves them in COGBox's reports folder (and opens it).
+
+Native Linux build (AppImage, experimental, since 0.7.2): COGBox-linux-<version>-x86_64.AppImage on the
+release page has the COGBox launcher and native Linux builds of the four games (Vulkan) - no Proton needed. It needs
+glibc 2.41 or newer and Vulkan 1.3. Make it executable (chmod +x, or Properties > Allow executing) and start it. It
+keeps its program files, games and saves in ~/.local/share/COGBox-linux, or in the folder it sits in when that is a
+COGBox folder, or where COGBOX_HOME points. It checks for updates at start, and Update on the About tab replaces the
+AppImage. Not in the Linux build: DLSS, DLSS frame generation and exclusive fullscreen (Windows only); it has FSR 1.0,
+native FSR 3.1 and online play. Settings in a game's native-extra-args.txt take precedence over the launcher's.
 
 Recommended settings for Steam Deck (0.7.0: COGBox no longer sets them by itself). Set them on each
 game's Graphics, Display and Controls tabs - Button prompt style, Keyboard and mouse and Frame
