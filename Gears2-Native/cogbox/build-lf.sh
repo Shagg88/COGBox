@@ -24,10 +24,10 @@ else echo "build.sh: no FFmpeg headers in $FF (tools/build_ffmpeg_xma.sh) - set 
 CXX=x86_64-w64-mingw32-g++
 OUT=build; mkdir -p $OUT/obj
 OPT="-O2"; [ "$1" = debug ] && OPT="-O0 -g"
-IFS=. read A B C <<X
+IFS=. read A B C D <<X
 $VER
 X
-printf '#define VERSION_RC %s,%s,%s,0\n#define VERSION_STR "%s"\n' "$A" "$B" "${C:-0}" "$VER" > res/version_rc.h
+printf '#define VERSION_RC %s,%s,%s,%s\n#define VERSION_STR "%s"\n' "$A" "$B" "${C:-0}" "${D:-0}" "$VER" > res/version_rc.h
 x86_64-w64-mingw32-windres -I res res/cogbox.rc -O coff -o $OUT/obj/cogbox.res.o
 FLAGS="$OPT -std=c++17 -Wall -Wextra -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX -Ithird_party/imgui -I$SDL/include -Ithird_party -Isrc -I../src/layer2_ue3/include -I../src/layer0_xenos/include -I../../Gears3-Native/src/layer2_ue3 $FFDEF"
 objs=""
