@@ -2,6 +2,10 @@
 
 ## 0.7.3 (in progress)
 
+- **Crash and thread reports name the game's own function** (diagnostics): every frame of a crash report (Windows) and
+  of the freeze watchdog's / the \\ key's thread report that lies in recompiled game code now says which guest
+  function it is (`sub_822EFD40+0x3F9`), from the runtime's function table - no link map of the exact build needed
+  (GitHub #565 was traced that way by hand). The table is built once on a background thread after start.
 - **NEW tags on options added in an update** (GitHub #564, mihaisg): an option that came with a COGBox version newer than
   the one you ran before shows a small amber NEW tag until you change it. LAUNCHER tab: "Clear the NEW tags when COGBox
   starts again" removes them at the next start instead. A first start of COGBox tags nothing. 11 translations.
@@ -32,7 +36,7 @@
   the game's GPU and query waits, our renderer's CPU, GPU, shader holds and pipeline waits, draws, new shaders and
   pipelines, uploads) and its cause. The log marks the press, the renderer logs a line of its session totals at that
   frame (textures and their memory, evictions, uploads, pipelines built and still waiting, pipeline libraries), and the
-  freeze watchdog's full report of every game and host thread with its stack goes into the log (one report at a time) - the game may pause for a moment, which Shagg accepted for a full picture. On by default now (cheap, bounded): the frame log's summary every
+  freeze watchdog's full report of every game and host thread with its stack goes into the log (one report at a time), and the frame after next gets the draw report (every draw with its GPU time, in the log) - the game may pause for a moment, which Shagg accepted for a full picture. On by default now (cheap, bounded): the frame log's summary every
   600 frames and up to 12 spike lines each with their cause (`--gow2_frame_log`), a line for each renderer hitch over
   50 ms with where its time went (first 200, `--gow2_hitch_report_ms=50`), the freeze watchdog after 10 s without a
   frame in all four games (it logs every thread when the game stops drawing), each save / profile write with its player
