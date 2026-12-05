@@ -6,6 +6,7 @@
 #include "stale_files.h"
 #include "upgrade_cleanup.h"   // cleanup049
 #include "app.h"
+#include "gears_settings.h"   // 0.7.3: version_newer (NEW tags)
 #include "social_client.h"
 #include "fabricator_state.h"   // the FABRICATOR screen's worker and jobs
 #include "mod_conflicts.h"   // its worker stopped at exit
@@ -951,7 +952,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     {   // 0.7.3 (GitHub #564): NEW tags - options newer than the version this player ran before. A first start ever
         // tags nothing (every option is new to them); "clear on restart" moves the mark up at each start.
         const std::string last = a.ini.get("Launcher", "LastVersion");
-        if (last.empty()) a.ini.set("Launcher", "NewFrom", COGBOX_VERSION);
+        // (review) LastVersion is new in 0.7.3: an existing CogBox.ini without it is an update from 0.7.2 or older
+        if (last.empty()) {
+            const std::string legal = a.ini.get("Notices", "LegalSeen");
+            const bool existing = !legal.empty() || !a.ini.get("Launcher", "Language").empty();
+            a.ini.set("Launcher", "NewFrom", existing ? (legal.empty() || !cogbox::gears::version_newer(COGBOX_VERSION, legal) ? std::string("0.7.2") : legal) : std::string(COGBOX_VERSION));
+        }
         else if (last != COGBOX_VERSION) { a.ini.set("Launcher", "NewFrom", last); a.ini.set("Launcher", "NewSeen", ""); }
         else if (a.ini.geti("Launcher", "NewClearOnRestart", 0)) a.ini.set("Launcher", "NewFrom", COGBOX_VERSION);
         a.ini.set("Launcher", "LastVersion", COGBOX_VERSION);

@@ -2,6 +2,9 @@
 
 ## 0.7.3 (in progress)
 
+- **Controller input in the \\ snapshot** (diagnostics): each of the 600 frames in the snapshot now ends with the
+  first player's pad state (buttons, triggers, both sticks), so a report of a stuck button, drift or a missed press
+  can be checked without asking again. SDK patch 158, read-only.
 - **Crash and thread reports name the game's own function** (diagnostics): every frame of a crash report (Windows) and
   of the freeze watchdog's / the \\ key's thread report that lies in recompiled game code now says which guest
   function it is (`sub_822EFD40+0x3F9`), from the runtime's function table - no link map of the exact build needed

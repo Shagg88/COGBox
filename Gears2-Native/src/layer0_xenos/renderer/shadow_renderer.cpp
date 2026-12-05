@@ -8555,7 +8555,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   static constexpr uint32_t kAoTagCount = 9;
   double ao_gpu_ms_[kAoTagCount] = {};
   uint32_t ao_gpu_frames_ = 0;
-  bool AoGpuTimed() const { return REXCVAR_GET(gow2_ao_gpu_log) > 0 && report_first_ == 0; }
+  bool AoGpuTimed() const { return REXCVAR_GET(gow2_ao_gpu_log) > 0 && (report_first_ == 0 || report_done_); }  // 0.7.3: a finished \\ key report
   void AoGpuCollect(const std::vector<gpu::GpuTagTime>& got) {  // AoEndFrame takes the times once for both AO logs
     if (!AoGpuTimed()) return;
     for (const gpu::GpuTagTime& g : got)
@@ -8630,7 +8630,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     // second empty). Both are off while the draw report runs, which owns the timers.
     static const bool pass_times = REXCVAR_GET(gow2_ao_pass_times);
     std::vector<gpu::GpuTagTime> got;
-    if ((pass_times || AoGpuTimed()) && report_first_ == 0) backend_->TakeGpuTagTimes(got);
+    if ((pass_times || AoGpuTimed()) && (report_first_ == 0 || report_done_)) backend_->TakeGpuTagTimes(got);
     AoGpuCollect(got);
     const rr::ao::GtaoConstants* k = AoConstants();
     ++(k ? ao_frames_ok_ : ao_frames_none_);

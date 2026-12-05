@@ -37,6 +37,7 @@
 #include <windows.h>
 #else
 #include <xenos/win_compat.h>
+#include <dlfcn.h>  // 0.7.3: rex_input_last_state
 #endif
 
 #include <algorithm>
@@ -134,7 +135,23 @@ struct SnapRow {
   uint32_t draws = 0, skipped = 0, pipes = 0, shaders = 0;
   uint8_t flag = 0;  // 1 spike, 2 stall
   char cause[40] = {};
+  bool pad_ok = false;  // 0.7.3 (#543, SDK patch 158): player 1's pad as the game last read it this frame
+  int32_t pad[8] = {};  // packet, buttons, LT, RT, LX, LY, RX, RY
 };
+// 0.7.3: rex_input_last_state (SDK patch 158), looked up by name - an older runtime only lacks the pad columns
+using LastPadFn = bool (*)(uint32_t, int32_t*);
+LastPadFn LastPad() {
+#ifdef _WIN32
+  static LastPadFn fn = [] {
+    HMODULE rt = GetModuleHandleW(L"rexruntime.dll");
+    if (!rt) rt = GetModuleHandleW(L"rexruntimerd.dll");
+    return rt ? reinterpret_cast<LastPadFn>(GetProcAddress(rt, "rex_input_last_state")) : nullptr;
+  }();
+#else
+  static LastPadFn fn = reinterpret_cast<LastPadFn>(dlsym(RTLD_DEFAULT, "rex_input_last_state"));
+#endif
+  return fn;
+}
 std::atomic<uint32_t> g_snap_requests{0};
 
 std::filesystem::path SessionDir() {
@@ -311,6 +328,8 @@ class FrameLog {
       r.shaders = f.shaders_new;
       r.flag = stall ? 2 : spike ? 1 : 0;
       std::snprintf(r.cause, sizeof(r.cause), "%s", cause.c_str());
+      LastPadFn lp = LastPad();
+      r.pad_ok = lp && lp(0, r.pad);
     }
     if (g_snap_requests.load(std::memory_order_relaxed) != snap_done_) {
       snap_done_ = g_snap_requests.load(std::memory_order_relaxed);
@@ -346,14 +365,18 @@ class FrameLog {
                        "Columns (ms unless noted): frame, time since first frame (s), frame time, game frame, game own "
                        "CPU, game GPU waits, game query waits, GPU thread WAIT_REG_MEM, GPU thread waiting for renderer, "
                        "renderer own CPU, renderer waiting for our GPU, shader hold, pipeline waits, our GPU, draws, "
-                       "skipped draws, new pipelines, new shaders, uploads (MB), flag, cause\n",
+                       "skipped draws, new pipelines, new shaders, uploads (MB), flag, cause, then player 1's pad as the game "
+                       "read it (packet, buttons hex, LT, RT, left stick X Y, right stick X Y; '-' = no pad read)\n",
                        last, rows.size(), avg);
       for (const SnapRow& r : rows)
         t += std::format("{} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} "
-                         "{} {} {} {} {:.2f} {} {}\n",
+                         "{} {} {} {} {:.2f} {} {}",
                          r.i, r.t_s, r.frame, r.game, r.game_cpu, r.w[0], r.w[1], r.w[2], r.w[3], r.rend_cpu, r.gpu_wait,
                          r.hold, r.pipe, r.gpu, r.draws, r.skipped, r.pipes, r.shaders, r.upload,
-                         r.flag == 2 ? "L" : r.flag == 1 ? "S" : "-", r.cause);
+                         r.flag == 2 ? "L" : r.flag == 1 ? "S" : "-", r.cause) +
+             (r.pad_ok ? std::format(" | pad {} {:04X} {} {} {} {} {} {}\n", uint32_t(r.pad[0]), uint32_t(r.pad[1]), r.pad[2], r.pad[3],
+                                     r.pad[4], r.pad[5], r.pad[6], r.pad[7])
+                       : std::string(" | pad -\n"));
       std::ofstream f(path, std::ios::binary | std::ios::trunc);
       if (f) f.write(t.data(), std::streamsize(t.size()));
       REXLOG_INFO("cogbox_snapshot: {} {} ({} frames)", f ? "saved" : "could not save", path.filename().string(),
@@ -551,7 +574,10 @@ bool XenosGuestFunctionFor(uintptr_t host, uint32_t* guest, uintptr_t* offset) {
     if (a[mid].host <= host) lo = mid; else hi = mid;
   }
   const uintptr_t off = host - a[lo].host;
-  if (off > 0x100000) return false;   // past any plausible function: a host helper, not guest code
+  // (review) within that function's own code: before the next function start, and at most 64 KB in (a hook or CRT /
+  // renderer code placed after the recompiled block is not labelled as the last guest function)
+  const size_t n = g_syms_n.load(std::memory_order_relaxed);
+  if (off > 0x10000 || (lo + 1 < n && host >= a[lo + 1].host)) return false;
   *guest = a[lo].guest;
   *offset = off;
   return true;

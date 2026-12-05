@@ -1,0 +1,74 @@
+diff --git a/src/kernel/xam/xam_input.cpp b/src/kernel/xam/xam_input.cpp
+index 5073f0f..71ed3bb 100644
+--- a/src/kernel/xam/xam_input.cpp
++++ b/src/kernel/xam/xam_input.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <rex/frame_hooks.h>  // SDK patch 35
++#include <atomic>  // patch 158
+ #include <rex/input/input.h>
+ #include <rex/input/input_system.h>
+ #include <rex/kernel/xam/private.h>
+@@ -93,6 +94,14 @@ u32 XamInputGetCapabilitiesEx_entry(u32 unk, u32 user_index, u32 flags,
+ }
+ 
+ // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputgetstate(v=vs.85).aspx
++// COGBox patch 158 (0.7.3 diagnostics, #543): the last pad state each user's game read, for the frame log's \ key
++// snapshot (rex_input_last_state, looked up by name). Written by the guest thread that read it; read by any thread -
++// two 64-bit atomics, so a reader may see one read's buttons with the next one's sticks (fine for a log).
++namespace {
++std::atomic<uint64_t> g_last_pad_a[4];  // packet number (32) | buttons (16) | left trigger (8) | right trigger (8)
++std::atomic<uint64_t> g_last_pad_b[4];  // thumb lx | ly | rx | ry (16 each)
++}  // namespace
++
+ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> input_state) {
+   // Games call this with a NULL state ptr, probably as a query.
+   static int call_count = 0;
+@@ -114,7 +123,18 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
+ 
+   auto* is = input_system();
+   if (input_state) rex::CallFrameHook(rex::GetFrameHooks().input_read);  // SDK patch 35
+-  return is->GetState(actual_user_index, input_state);
++  const u32 result = is->GetState(actual_user_index, input_state);
++  if (input_state && result == X_ERROR_SUCCESS && actual_user_index < 4) {   // patch 158
++    const auto& g = input_state->gamepad;
++    g_last_pad_a[actual_user_index].store((uint64_t(uint32_t(input_state->packet_number)) << 32) |
++                                              (uint64_t(uint16_t(g.buttons)) << 16) | (uint64_t(g.left_trigger) << 8) |
++                                              g.right_trigger, std::memory_order_relaxed);
++    g_last_pad_b[actual_user_index].store((uint64_t(uint16_t(int16_t(g.thumb_lx))) << 48) |
++                                              (uint64_t(uint16_t(int16_t(g.thumb_ly))) << 32) |
++                                              (uint64_t(uint16_t(int16_t(g.thumb_rx))) << 16) |
++                                              uint64_t(uint16_t(int16_t(g.thumb_ry))), std::memory_order_relaxed);
++  }
++  return result;
+ }
+ 
+ // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputsetstate(v=vs.85).aspx
+@@ -234,3 +254,26 @@ REX_EXPORT_STUB(__imp__XamInputSetLayoutKeyboard);
+ REX_EXPORT_STUB(__imp__XamInputSetMinMaxAuthDelay);
+ REX_EXPORT_STUB(__imp__XamInputSetTextMessengerIndicator);
+ REX_EXPORT_STUB(__imp__XamInputToggleKeyLocks);
++
++// COGBox patch 158: the last pad state user `user` (0-3) read through XamInputGetState: out[0] = packet number,
++// [1] = buttons, [2] = left trigger, [3] = right trigger, [4..7] = thumb lx, ly, rx, ry (signed). False = none yet.
++#if defined(_WIN32)
++#define REX_COGBOX_EXPORT_158 __declspec(dllexport)
++#else
++#define REX_COGBOX_EXPORT_158 __attribute__((visibility("default")))
++#endif
++extern "C" REX_COGBOX_EXPORT_158 bool rex_input_last_state(uint32_t user, int32_t* out) {
++  if (user >= 4 || !out) return false;
++  const uint64_t a = rex::kernel::xam::g_last_pad_a[user].load(std::memory_order_relaxed);
++  const uint64_t b = rex::kernel::xam::g_last_pad_b[user].load(std::memory_order_relaxed);
++  if (!a && !b) return false;
++  out[0] = int32_t(uint32_t(a >> 32));
++  out[1] = int32_t((a >> 16) & 0xFFFF);
++  out[2] = int32_t((a >> 8) & 0xFF);
++  out[3] = int32_t(a & 0xFF);
++  out[4] = int16_t((b >> 48) & 0xFFFF);
++  out[5] = int16_t((b >> 32) & 0xFFFF);
++  out[6] = int16_t((b >> 16) & 0xFFFF);
++  out[7] = int16_t(b & 0xFFFF);
++  return true;
++}

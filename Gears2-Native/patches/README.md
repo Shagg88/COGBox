@@ -513,3 +513,6 @@ Gears 3 and Judgment use the same runtime.
   port is logged once (`cogbox_net: the game opened a UDP socket on port ...`) - the moment Windows' firewall may ask
   for network access (Discord report: the prompt came when a save was loaded in the offline campaign). Needs a runtime
   rebuild.
+- `sdk-patch158-input-last-state.diff` (0.7.3; diagnostics; after 157): `XamInputGetState` keeps the last pad state
+  per player and exports `rex_input_last_state()`, so the frame log's \\ snapshot can show buttons, triggers and sticks
+  on each of its 600 frames. Read-only, no change to input. Needs a runtime rebuild.
