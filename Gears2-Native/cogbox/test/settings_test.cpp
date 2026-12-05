@@ -824,6 +824,26 @@ int summary() {
             if (on ? !all : any) { std::cout << "FAIL net rates for game " << static_cast<int>(g) << " (" << (on ? "on" : "off") << ")\n"; ++fails; }
         }
     }
+    // GitHub #543: Aim friction Off edits the weapon inis (Judgment also its FFA ini); Original none; Gears 1 / 2 never
+    for (Game g : { Game::Gears1, Game::Gears2, Game::Gears3, Game::Judgment }) {
+        for (int af = 0; af <= 1; ++af) {
+            Environment e; e.update_ready = true;
+            e.cap.exe_has = [](const std::string&) { return true; };
+            e.cap.runtime_has = e.cap.exe_has; e.cap.file_next_to_exe = e.cap.exe_has;
+            Store st; Settings s = st.view(g, e);
+            s.set("AimFriction", af);
+            std::string ini;
+            for (const std::string& x : build_args(g, Version::TitleUpdate, s, e, nullptr))
+                if (x.rfind("--ue3_ini_edits=", 0) == 0) ini = x;
+            const bool g3j = g == Game::Gears3 || g == Game::Judgment;
+            const std::string k = "|GearGame.GearWeapon|FrictionMultiplierRange=(X=1.f,Y=1.f)";
+            const bool base = ini.find("GearWeapon.ini" + k) != std::string::npos && ini.find("GearWeaponMP.ini" + k) != std::string::npos;
+            const bool ffa = ini.find("GearWeaponFFA.ini" + k) != std::string::npos;
+            const bool any = ini.find("FrictionMultiplierRange") != std::string::npos;
+            const bool ok = (af && g3j) ? (base && ffa == (g == Game::Judgment)) : !any;
+            if (!ok) { std::cout << "FAIL aim friction for game " << static_cast<int>(g) << " (choice " << af << "): " << ini << "\n"; ++fails; }
+        }
+    }
     // GitHub #474: with both shake options on, Gears 1 / 2 get both edits (the same camera-bone section)
     for (Game g : { Game::Gears1, Game::Gears2 }) {
         Environment e; e.update_ready = true;
