@@ -1,0 +1,41 @@
+diff --git a/src/kernel/xam/xam_content.cpp b/src/kernel/xam/xam_content.cpp
+index 61e9a97..7b6b1c3 100644
+--- a/src/kernel/xam/xam_content.cpp
++++ b/src/kernel/xam/xam_content.cpp
+@@ -113,6 +113,23 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
+   return X_ERROR_SUCCESS;
+ }
+ 
++// COGBox SDK patch 156 (GitHub #523): local players 2-4 get their own save packages. XamContentCreate ignored
++// user_index and put every player's package under the signed-in profile's XUID, so in Gears 3 split screen player 2's
++// PlayerStorage.dat (medals / Horde progress, root 'savedrive1') was the same file as player 1's ('savedrive0'): each
++// save replaced the other's (0.7.2 logs: both creates write <profile xuid>\4D5308AB\00000001\PlayerStorage.dat).
++// With this, user 1-3's packages go under profile xuid + user index - the XUID patch 25/71 give those players and the
++// folder patch 146's save signing already prepares for them. 0 = old (shared), 1 = Gears 3 only, 2 = every title.
++// Marketplace / common content (xuid 0) is unchanged.
++uint32_t LocalPlayers();  // xam_user.cpp (patch 25)
++REXCVAR_DEFINE_UINT32(xam_content_per_player, 1, "Kernel",
++                      "Local players 2-4 keep their own saves: 0 = shared with player 1, 1 = Gears 3, 2 = all titles");
++static uint64_t CogboxContentXuid(uint32_t user_index, uint64_t profile_xuid) {
++  const uint32_t mode = REXCVAR_GET(xam_content_per_player);
++  if (!mode || !profile_xuid || user_index == 0 || user_index > 3 || user_index >= LocalPlayers()) return profile_xuid;
++  if (mode == 1 && REX_KERNEL_STATE()->title_id() != 0x4D5308AB) return profile_xuid;
++  return profile_xuid + user_index;
++}
++
+ enum class kDispositionState : uint32_t { Unknown = 0, Create = 1, Open = 2 };
+ 
+ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void content_data_ptr,
+@@ -133,6 +150,12 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+ 
+   if (content_data.content_type == XContentType::kMarketplaceContent) {
+     xuid = 0;
++  } else if (const uint64_t own = CogboxContentXuid(uint32_t(user_index), xuid); own != xuid) {   // patch 156
++    static int notes = 0;
++    if (++notes <= 16)
++      REXKRNL_INFO("xam_content_per_player: player {} '{}' root '{}' -> xuid {:016X} (profile {:016X})",
++                   uint32_t(user_index) + 1, content_data.file_name(), root_name.value(), own, xuid);
++    xuid = own;
+   }
+ 
+   auto content_manager = REX_KERNEL_STATE()->content_manager();
