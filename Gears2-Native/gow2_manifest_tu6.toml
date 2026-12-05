@@ -346,13 +346,6 @@ name = "Gow2PatchTextureStatsOff"
 registers = ["r3"]
 return_on_true = true
 
-# 0.7.3 (GitHub #519 / #522 / #527): the texture pool's flag setter (lock, obj+0x20 |= table[i]) returns at once when
-# obj (r3) is null instead of reading guest 0x20.
-[[entrypoint.midasm_hook]]
-address = 0x82816250
-name = "Gow2GuardNullPoolFlag"
-registers = ["r3"]
-return_on_true = true
 
 # 0x829783A8: the render thread's D3D query poll (GetData), called in a loop by sub_82807588 (job 178).
 [[entrypoint.midasm_hook]]

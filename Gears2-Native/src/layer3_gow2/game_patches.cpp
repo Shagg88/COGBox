@@ -111,8 +111,8 @@ REXCVAR_DEFINE_BOOL(gow2_patch_texture_stats_off, true, "Gears2",
 // 0.7.3 (GitHub #519 / #522 / #527, Discord RTX 3050 on 0.7.2): read of guest 0x20 on a loading thread in the
 // texture pool flag setter 82816250 (TU6) when it is handed a null object
 REXCVAR_DEFINE_BOOL(gow2_guard_null_pool_flag, true, "Gears2",
-                    "Skip the texture pool's flag set when the game passes it no object (it would read guest 0x20 and crash "
-                    "during a level load; GitHub #519)");
+                    "Skip a texture pool fill when the game's pool slot holds no object (it would lock and read guest 0x20 "
+                    "and crash during a level load; GitHub #519)");
 REXCVAR_DEFINE_BOOL(gow2_mute_unfocused, false, "Gears2",
                     "Patch 0130: mute the sound while another window is in front (sets audio_mute; a player's own "
                     "--audio_mute=true is left alone)");
@@ -201,17 +201,6 @@ bool Gow2PatchTextureStatsOff(PPCRegister& r3) {
   return true;  // return_on_true: return before the function's first instruction
 }
 
-// 0.7.3 (GitHub #519 / #522 / #527, 4th report on 0.7.2): 82816250 (TU6) takes a lock and ORs a table flag into
-// obj+0x20; four crash reports are obj == 0 on a loading thread (F8000268 / F800026C). With a null object it can only
-// crash, so return before its first instruction (no lock taken yet) and log it.
-bool Gow2GuardNullPoolFlag(PPCRegister& r3) {
-  if (r3.u32 != 0 || !REXCVAR_GET(gow2_guard_null_pool_flag)) return false;
-  static std::atomic<uint32_t> n{0};
-  const uint32_t i = n.fetch_add(1, std::memory_order_relaxed) + 1;
-  if (i <= 20 || (i & (i - 1)) == 0)
-    REXLOG_WARN("gow2_guard_null_pool_flag: texture pool flag set with no object skipped (#{}, GitHub #519)", i);
-  return true;  // return_on_true: return before the function's first instruction
-}
 
 void Gow2NoteTextureDefrag() {
   if (!REXCVAR_GET(gow2_log_texture_defrag)) return;
@@ -299,6 +288,28 @@ thread_local bool t_query_late = false;
 std::atomic<uint64_t> g_query_asked{0}, g_query_late{0};
 }  // namespace
 #if defined(GOW2_TU6) && GOW2_TU6
+// 0.7.3 (GitHub #519 / #522 / #527, Discord RTX 3050 on 0.7.2; crash stack via the 0.7.2 gow2.map: 82816250 <- 8281B450
+// <- 823C4458): 823C4458(slot, src, stride, count) reads the pool object from *slot, locks it (8281B450 -> 82816250,
+// which reads obj+0x20), copies `count` entries into the locked memory and unlocks it (8281B538). With *slot == 0 every
+// step reads or writes through a null object - the lock alone crashes at guest 0x20, and its callers read obj+0x8 /
+// +0x18 right after. Skipping the whole fill is the only safe point (review of the first guard, which only moved the
+// crash one instruction later).
+extern "C" void __imp__sub_823C4458(PPCContext& ctx, uint8_t* base);
+extern "C" void sub_823C4458(PPCContext& ctx, uint8_t* base) {
+  if (REXCVAR_GET(gow2_guard_null_pool_flag) && ctx.r3.u32 != 0) {
+    uint32_t be = 0;
+    std::memcpy(&be, base + ctx.r3.u32, 4);
+    const uint32_t obj = (be >> 24) | ((be >> 8) & 0xFF00u) | ((be << 8) & 0xFF0000u) | (be << 24);
+    if (obj == 0) {
+      static std::atomic<uint32_t> n{0};
+      const uint32_t i = n.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (i <= 20 || (i & (i - 1)) == 0)
+        REXLOG_WARN("gow2_guard_null_pool_flag: texture pool fill with no object skipped (#{}, GitHub #519)", i);
+      return;
+    }
+  }
+  __imp__sub_823C4458(ctx, base);
+}
 extern "C" void __imp__sub_828170F0(PPCContext& ctx, uint8_t* base);
 extern "C" void sub_82992348(PPCContext& ctx, uint8_t* base);
 extern "C" void sub_828170F0(PPCContext& ctx, uint8_t* base) {
