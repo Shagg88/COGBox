@@ -83,8 +83,7 @@ and our own renderer draws every frame on Direct3D 12 (or Vulkan).
   Horde, Gears 3 and Judgment - Gears 2's campaign and Gears 1 stay at 2 for now), plus **System Link** LAN co-op (experimental).
 - **Online multiplayer** (0.6.0, off by default): peer to peer through COGBox's own matchmaking. All players need the
   latest COGBox release (the same one) for a smooth game.
-- **Versus bots:** uneven teams and a difficulty per team (Gears 2, Gears 3, Judgment). Bots in Gears 1 Versus
-  are in the launcher but don't work yet in 0.7.2 (fixed in 0.7.3). **Public Horde stays open** for players to join (Gears 3, experimental).
+- **Versus bots:** uneven teams and a difficulty per team (Gears 1 too since 0.7.3). **Public Horde stays open** for players to join (Gears 3, experimental).
 - **Your choice of the original's rough edges:** depth of field without the blur, no camera shake from explosions
   (Gears 2), look acceleration off (Gears 3, Judgment), fast menu animations (Gears 2).
 - **Insane from the start**, **achievements** in all four games, chapter select, and an **in-game menu**
@@ -134,7 +133,16 @@ folder in the game's saves folder (the **Saves** button opens it), never deleted
 
 **Box art:** press **UPDATE ART** to download HD box art and backgrounds.
 
-**New in 0.7.2 and where to find it** (rest the mouse on any option in COGBox to see what it does):
+**New in 0.7.3 and where to find it** (rest the mouse on any option in COGBox to see what it does):
+- **The \\ key records a diagnostic snapshot**: press it the moment something looks wrong, then **Make a problem
+  report** - see "If something goes wrong" below.
+- **Shadows (Gears 1)** (new, untested): Gears 1's **Graphics** tab.
+- **Versus bots, players 3 / 4 and Camera shake (explosions)** now work in Gears 1 too (#308 / #403).
+- **Texture cache: Auto** is now 1 GB on graphics cards with 4 GB or more (fewer stutters from textures loaded again).
+- Fixes: Judgment's purple textures on AMD (#561), Gears 3 split-screen saves per player (#523), a Gears 2 crash when
+  a texture pool had no object (#519, RTX 3050 report).
+
+**New in 0.7.2:**
 - **Depth of field: On - no blur** (all four games): a game's **Graphics** tab > **Depth of field**.
 - **Camera shake (explosions): Off** (Gears 2): **Graphics** tab.
 - **Look acceleration: Off** (Gears 3, Judgment): **Controls** tab.
@@ -142,7 +150,6 @@ folder in the game's saves folder (the **Saves** button opens it), never deleted
 - **Versus bots on COG**, **COG bots' difficulty**, **Locust bots' difficulty** (Gears 2, 3, Judgment): **Gameplay**
   tab. Set the bot count in the game's lobby as usual; this says how many of them join COG (the rest join Locust).
   Versus matches you host only.
-- **Versus bots (Gears 1)**: in the launcher, but it does not work yet in 0.7.2 (fixed in 0.7.3).
 - **Public Horde stays open** (Gears 3, experimental, off by default): turn it on on the **Gameplay** tab.
 - **Players: 3 or 4** (split screen, experimental; Gears 2's Horde, Gears 3, Judgment): **Gameplay** tab, one
   controller each. For Gears 1, choose 1 or 2 players for now.

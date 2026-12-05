@@ -86,6 +86,18 @@ release - the same release - for a smooth game: players on different versions ca
 other, or fall out of sync. Update with the launcher's "new version" notice or from the release page.
 
 
+New in 0.7.3
+------------
+- The \ key (the screenshot key) also saves a diagnostic snapshot: the last 600 frames, every thread's stack and the
+  renderer's state. Press it the moment something looks wrong, then use Make a problem report in COGBox.
+- More is logged by default (hitches, freezes, saves, the level being loaded, network ports), so a problem report
+  usually says enough on its own.
+- Gears 1: Versus bots, players 3 / 4 and Camera shake (explosions) now work (#308 / #403); new "Shadows (Gears 1)"
+  switch on its Graphics tab (untested).
+- Texture cache Auto is 1 GB on graphics cards with 4 GB or more.
+- Fixes: Judgment's purple textures on AMD (#561), Gears 3 split-screen saves per player (#523), a Gears 2 crash
+  (#519), aim friction option for Gears 3 / Judgment (#543).
+
 New in 0.7.2
 ------------
 - Native Linux build (experimental): COGBox-linux-0.7.2-x86_64.AppImage on the release page - the launcher and the
