@@ -2071,7 +2071,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     cpu_max_ = std::max(cpu_max_, ms);
     if (XenosFrameLogOn()) FrameLogRecord(ms, fl_hold_ms, fl_pipe_wait_ms, fl_draws, fl_skipped);  // before 0010
     ReportHitch(ms);  // patch 0010
-    if (frame_ % uint64_t(log_every_) == 0) {
+    const bool snap_now = XenosTakeRendererSnapshot();  // 0.7.3: the \ key
+    if (snap_now)
+      REXLOG_INFO("cogbox_snapshot: renderer summary out of turn at frame {} (counts below are since the last "
+                  "summary, not a full {}-frame range)", frame_, log_every_);
+    if (snap_now || frame_ % uint64_t(log_every_) == 0) {
       if (depth_alias_drop_ || memexport_)  // patches 0024 / 0025
         REXLOG_INFO("gow2_renderer: patch 0024/0025 frames {}-{}: depth bindings dropped (shared colour base) {} | "
                     "exporting draws that waited for their shaders {}",

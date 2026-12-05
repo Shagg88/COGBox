@@ -506,7 +506,25 @@ FrameLog& Log() {
 bool XenosFrameLogOn() { return REXCVAR_GET(gow2_frame_log); }
 
 // 0.7.3: the \ key - the renderer thread writes the last 600 frames at its next shown frame (frame log on)
-void XenosFrameLogRequestSnapshot() { g_snap_requests.fetch_add(1, std::memory_order_relaxed); }
+namespace {
+std::atomic<void (*)()> g_snap_hook{nullptr};
+std::atomic<bool> g_renderer_snap{false};
+std::atomic<bool> g_hook_busy{false};
+}  // namespace
+void XenosSetSnapshotHook(void (*fn)()) { g_snap_hook.store(fn); }
+bool XenosTakeRendererSnapshot() { return g_renderer_snap.exchange(false, std::memory_order_relaxed); }
+void XenosFrameLogRequestSnapshot() {
+  g_snap_requests.fetch_add(1, std::memory_order_relaxed);
+  g_renderer_snap.store(true, std::memory_order_relaxed);
+  if (auto* fn = g_snap_hook.load()) {
+    if (!g_hook_busy.exchange(true)) {  // one thread report at a time (a held key)
+      std::thread([fn] {
+        fn();
+        g_hook_busy.store(false);
+      }).detach();
+    }
+  }
+}
 std::filesystem::path XenosSessionLogDir() { return SessionDir(); }
 
 void XenosFrameWaitBegin(uint32_t kind, XenosWaitClock& clock) {

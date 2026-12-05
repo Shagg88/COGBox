@@ -244,7 +244,10 @@ void DumpHostStacks(const std::unordered_map<uint32_t, uint32_t>& guest_of_host)
 }
 #endif
 
-void Dump(double seconds, uint64_t swaps, bool second) {
+void Dump(double seconds, uint64_t swaps, bool second, bool snapshot = false) {
+  if (snapshot)
+    REXLOG_INFO("{}: \\ key snapshot - thread report follows (the game may pause for a moment)", g_tag);
+  else
   REXLOG_WARN("{}: no frame presented for {:.1f} s (swap {}) - may be a long load, or a freeze; {}", g_tag, seconds,
               swaps,
               second ? "second report: threads whose stacks did not change since the first report are the stuck ones"
@@ -349,6 +352,9 @@ void StartFreezeWatchdog(const FreezeWatchdogConfig& config) {
   g_tag = std::string(config.game ? config.game : "ue3") + "_freeze";
   XenosEnsureObserverHub();  // the swap count
   g_thread = std::thread(Run, config.limit_seconds);
+  XenosSetSnapshotHook([] {  // 0.7.3: the \\ key also takes the full thread report
+    if (!g_stopping.load()) Dump(0.0, XenosSwapCount(), false, true);
+  });
   REXLOG_INFO("{}: watchdog on ({} s without a frame; --{}_freeze_watchdog_seconds=0 turns it off)", g_tag,
               config.limit_seconds, config.game ? config.game : "ue3");
 }
@@ -359,6 +365,7 @@ void StopFreezeWatchdog() {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_stop = true;
   }
+  XenosSetSnapshotHook(nullptr);
   g_stopping.store(true);
   g_cv.notify_all();
   g_thread.join();
