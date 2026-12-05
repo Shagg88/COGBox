@@ -6,6 +6,7 @@
 // every N swaps it logs the swap-to-swap interval (mean, p99, max) and the time spent inside the forwarded callbacks
 // per frame, so the observer's overhead can be read straight off the log (D19 item 4, notes/34 item 3).
 #include <xenos/dev_tools.h>
+#include <xenos/tsc.h>
 
 #include <rex/cvar.h>
 #include <rex/graphics/draw_observer.h>
@@ -51,21 +52,21 @@ class ObserverHub final : public DrawObserver {
   void OnDraw(const RegisterFile& regs, xenos::PrimitiveType primitive, uint32_t index_count,
               const ObservedIndexBuffer* index_buffer, bool major_mode_explicit) override {
     if (observers_.empty()) return;
-    const uint64_t t0 = timing_ ? __rdtsc() : 0;
+    const uint64_t t0 = timing_ ? ::tsc_clock::Now() : 0;
     for (DrawObserver* o : observers_) o->OnDraw(regs, primitive, index_count, index_buffer, major_mode_explicit);
-    if (timing_) cb_ticks_ += __rdtsc() - t0;
+    if (timing_) cb_ticks_ += ::tsc_clock::Now() - t0;
   }
   void OnDrawShaders(const Shader* vertex_shader, const Shader* pixel_shader) override {
     if (observers_.empty()) return;
-    const uint64_t t0 = timing_ ? __rdtsc() : 0;
+    const uint64_t t0 = timing_ ? ::tsc_clock::Now() : 0;
     for (DrawObserver* o : observers_) o->OnDrawShaders(vertex_shader, pixel_shader);
-    if (timing_) cb_ticks_ += __rdtsc() - t0;
+    if (timing_) cb_ticks_ += ::tsc_clock::Now() - t0;
   }
   void OnZpd(const RegisterFile& regs, const ObservedZpd& zpd) override {  // SDK patch 15
     if (observers_.empty()) return;
-    const uint64_t t0 = timing_ ? __rdtsc() : 0;
+    const uint64_t t0 = timing_ ? ::tsc_clock::Now() : 0;
     for (DrawObserver* o : observers_) o->OnZpd(regs, zpd);
-    if (timing_) cb_ticks_ += __rdtsc() - t0;
+    if (timing_) cb_ticks_ += ::tsc_clock::Now() - t0;
   }
   void OnPrimaryRange(uint32_t ring_physical, uint32_t ring_dwords, uint32_t read_index,
                       uint32_t write_index) override {  // SDK patch 20
@@ -73,9 +74,9 @@ class ObserverHub final : public DrawObserver {
     for (DrawObserver* o : observers_) o->OnPrimaryRange(ring_physical, ring_dwords, read_index, write_index);
   }
   void OnSwap(const RegisterFile& regs, uint32_t frontbuffer, uint32_t width, uint32_t height) override {
-    const uint64_t t0 = timing_ ? __rdtsc() : 0;
+    const uint64_t t0 = timing_ ? ::tsc_clock::Now() : 0;
     for (DrawObserver* o : observers_) o->OnSwap(regs, frontbuffer, width, height);
-    if (timing_) { cb_ticks_ += __rdtsc() - t0; FrameTiming(); }
+    if (timing_) { cb_ticks_ += ::tsc_clock::Now() - t0; FrameTiming(); }
     g_swaps.fetch_add(1, std::memory_order_relaxed);
   }
   // Stage 5B phase 3: a draw our PM4 processor ran (XenosDispatchOurDraw).
@@ -83,14 +84,14 @@ class ObserverHub final : public DrawObserver {
                const ObservedIndexBuffer* index_buffer, bool major_mode_explicit, const XenosUcode& vs,
                const XenosUcode& ps) {
     if (observers_.empty()) return;
-    const uint64_t t0 = timing_ ? __rdtsc() : 0;
+    const uint64_t t0 = timing_ ? ::tsc_clock::Now() : 0;
     for (size_t i = 0; i < observers_.size(); ++i) {
       DrawObserver* o = observers_[i];
       if (XenosUcodeSink* sink = sinks_[i]) sink->OnDrawUcode(vs, ps);
       else o->OnDrawShaders(nullptr, nullptr);
       o->OnDraw(regs, primitive, index_count, index_buffer, major_mode_explicit);
     }
-    if (timing_) cb_ticks_ += __rdtsc() - t0;
+    if (timing_) cb_ticks_ += ::tsc_clock::Now() - t0;
   }
   // Shagg 3 Nov: asked each frame, so an observer that wants images only now and then (the screenshot key) is heard.
   bool WantsFrameImages() const override {
@@ -101,10 +102,10 @@ class ObserverHub final : public DrawObserver {
   }
   void OnFrameImage(const uint8_t* rgb10a2, uint32_t width, uint32_t height, uint32_t row_pitch,
                     uint64_t frame) override {
-    const uint64_t t0 = timing_ ? __rdtsc() : 0;
+    const uint64_t t0 = timing_ ? ::tsc_clock::Now() : 0;
     for (DrawObserver* o : observers_)
       if (o->WantsFrameImages()) o->OnFrameImage(rgb10a2, width, height, row_pitch, frame);
-    if (timing_) cb_ticks_ += __rdtsc() - t0;
+    if (timing_) cb_ticks_ += ::tsc_clock::Now() - t0;
   }
   void EnableTiming(int every) {
     every_ = every;
@@ -113,14 +114,14 @@ class ObserverHub final : public DrawObserver {
     LARGE_INTEGER f, a, b;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&a);
-    const uint64_t r0 = __rdtsc();
+    const uint64_t r0 = ::tsc_clock::Now();
     do { QueryPerformanceCounter(&b); } while ((b.QuadPart - a.QuadPart) * 20 < f.QuadPart);
-    tsc_per_ms_ = double(__rdtsc() - r0) / (double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
+    tsc_per_ms_ = double(::tsc_clock::Now() - r0) / (double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
   }
 
  private:
   void FrameTiming() {
-    const uint64_t now = __rdtsc();
+    const uint64_t now = ::tsc_clock::Now();
     if (last_swap_) {
       intervals_.push_back(double(now - last_swap_) / tsc_per_ms_);
       callbacks_.push_back(double(cb_ticks_) / tsc_per_ms_);
