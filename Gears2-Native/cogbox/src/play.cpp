@@ -546,7 +546,6 @@ void play_start(App &a, int g, bool prepare)
         }
     }
     runSet.set("LogLevel", logLevel);
-    if (prepare) runEnv.likely_maps.clear();   // r070 (review): Prepare all builds everything - no order needed
     std::vector<std::string> args = gs::build_args(G, ver, runSet, runEnv, &notes);
     if (logLevel > 0) {   // options.txt: every setting of this play by its id, for the bug report
         std::string ot = "COGBox " COGBOX_VERSION " - " + std::string(d.name) + " - logging level " + std::to_string(logLevel) + "\r\n";

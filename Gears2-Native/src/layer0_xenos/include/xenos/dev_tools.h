@@ -175,54 +175,10 @@ void XenosGuestShaderCreated(bool is_vertex, uint32_t guest_address, uint32_t si
 // (Review B: the texture pre-load is removed - it never pre-loaded a texture. The games' XGOffsetBaseTextureAddress hooks
 // still call this; it does nothing.)
 void XenosGuestTextureAddressed(uint32_t header, uint32_t base_address, uint32_t mip_address);
-// Patch 0068: false unless our renderer runs the DXBC path with --gow2_renderer_shader_prebuild (default on), so
-// layer 2 reads nothing otherwise.
-bool XenosPrebuildWanted();
-// Pixel shaders found in a package the game just opened (layer 2 reads the file), microcode as stored (big-endian
-// dwords), to translate like a draw's and put through the driver before their first draw. 0.6.3 (review r61 #2):
-// handed over several at once - the renderer takes its lock once for the batch, so a reader at low priority holds it
-// only briefly. Any thread; copies the bytes.
-// `variant` says which part of the game's shader record this is (layer 2: 0 = the whole microcode region, 1 = the code
-// after its literal-constant block); XenosPrebuildVariantHits(v) = new draw pipelines so far whose pixel shader was a
-// prebuilt one of that variant, so layer 2 can stop offering a variant a game never draws.
-struct XenosPrebuildShaderRef {
-  const void* be_ucode;
-  uint32_t size_bytes;
-  uint32_t variant;
-};
-void XenosPrebuildPixelShaders(const XenosPrebuildShaderRef* items, size_t count);
-// notes/78 C3: a vertex shader found in a package (its record's whole microcode region, big-endian). Used only with
-// --gow2_renderer_recipe_pack: the recipe vertex shaders it rebuilds exactly are prepared. Any thread; copies.
-// 0.6.3: report_match = true -> returns whether this region rebuilds one of the pack's vertex shaders (found now or
-// earlier in the session; layer 2's done-list keeps exactly those regions). false -> as before (shaders already found
-// are not looked at again; slightly cheaper), and the result only says whether one was found now.
-bool XenosPrebuildVertexShader(const void* be_ucode, uint32_t size_bytes, bool report_match = false);
-// 0.6.3 (prebuild done-list, layer 2): does the renderer want this pixel shader (XXH3 key as above)? With a recipe pack
-// (or chapter recipes) only the listed ones; otherwise every one. Any thread (the sets are read-only after Init).
-bool XenosPrebuildPixelWanted(uint64_t key);
-// 0.6.3: non-zero while the renderer wants only a fixed list of shaders (a recipe pack or chapter recipes): an identity
-// of that list (XXH3 of the pack file / of the sorted fingerprints). 0 = every pixel shader is wanted. Layer 2 keeps
-// the shaders it found per package on disk only in the first case, and starts its done-list again when this changes.
-uint64_t XenosPrebuildSelectiveKey();
-// 0.6.3: true while the game is being played - a frame with 64+ draws ended within the last half second (the same line
-// the renderer draws between play and a loading screen / video / 2D menu). Any thread; false before the first frame.
-bool XenosRendererInPlay();
 // 0.6.3: the logical processors this process may run on - the popcount of its affinity mask (GetProcessAffinityMask),
-// else std::thread::hardware_concurrency() - so a PC limited by an affinity mask gets the small-CPU defaults (prebuild
-// readers and pacing, pipeline workers and their backlog limits). Logged once (count and source). Any thread; >= 1.
+// else std::thread::hardware_concurrency() - so a PC limited by an affinity mask gets the small-CPU defaults (pipeline
+// workers and their backlog limits). Logged once (count and source). Any thread; >= 1.
 uint32_t XenosUsableProcessors();
-uint64_t XenosPrebuildVariantHits(uint32_t variant);
-// Job 641: layer 2 says its start-up package reading (--ue3_shader_prebuild_at_start) has read every queued file
-// (`files` read in all). --gow2_renderer_prepare_all waits for it before it can finish.
-void XenosPrebuildAtStartDone(uint64_t files);
-// 0.6.2 (--gow2_renderer_chapter_hold): layer 2's reader has read a package - the keys (XXH3 of the microcode, as
-// XenosPrebuildPixelShaders') of every pixel shader in it, new or not; sent once per file read, also with none.
-void XenosPrebuildFileShaders(uint64_t file_key, const uint64_t* pixel_keys, size_t count);
-// ... and the GAME has opened a package (the same key: XXH3 of its lower-case file name). level: a map's package.
-void XenosPrebuildGameOpened(uint64_t file_key, bool level, const char* name);
-// r070 cold start (--ue3_shader_prebuild_first): this package (the same key) belongs to the rank-th most likely map
-// (0 = the player's saved map, 1 = chapter 1's ...; `map` = the map name without _p); sent before its shaders are read.
-void XenosPrebuildPredictedMap(uint64_t file_key, uint32_t rank, const char* map);
 // --gow2_frame_times=N: every N swaps log swap interval (mean/p99/max) and the observer callbacks' own time per frame.
 void XenosInstallFrameTimesIfRequested();
 // --gow2_profile=S (--gow2_profile_start, --gow2_profile_top): sampling profiler of every busy thread (notes/52).
@@ -311,10 +267,6 @@ bool XenosRendererPresents();
 // outstanding query results (the guest may be spinning on one and cannot send the next frame); true = some still out.
 bool XenosRendererStrictQueries();
 bool XenosPollRendererIdle();
-// Job 617: with a chapter recipe pack, the renderer thread does pack work in ~2 ms slices while it waits for the game,
-// so a hitch or a long pause doesn't stop it. XenosRendererRecipeIdle: true = call again after a short wait.
-bool XenosRendererRecipePackOn();
-bool XenosRendererRecipeIdle();
 // Job 171: our renderer finishes every guest-memory copy it deferred (to its copy threads) - called before the title's
 // CPU can learn the GPU got past them. No-op without our renderer or without copy threads.
 void XenosRendererRelease();

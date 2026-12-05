@@ -101,7 +101,7 @@ class Gow2App : public rex::ReXApp {
     Gow2InstallVersusBotsIfRequested();  // GitHub #544: Versus bots per team
     Gow2InstallNoExplosionShakeIfRequested();  // GitHub #546: no explosion camera shake
     Gow2InstallFirstPerson();  // --gow2_first_person (the camera itself is set from the engine tick)
-    Ue3InstallShaderPrebuildIfRequested();  // patch 0068: after the renderer (it asks whether the renderer wants them)
+    Ue3InstallShaderPrebuildIfRequested();  // the file-open observer (package log)
     XenosInstallPm4ShadowIfRequested(runtime());
     Gow2InstallResourceCheckIfRequested(runtime());
   }

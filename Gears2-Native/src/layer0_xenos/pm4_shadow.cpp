@@ -438,20 +438,12 @@ class RenderPipe {
             pending_gpu_results = XenosPollRendererIdle();
             lock.lock();
           }
-          // Job 617: a chapter recipe pack keeps building while the game hitches or pauses (one ~2 ms slice per wake;
-          // the game's next block waits that long at most). Without a pack, the wait is as before.
-          bool recipe_more = false;
-          if (XenosRendererRecipePackOn() && queue_.empty()) {
-            lock.unlock();
-            recipe_more = XenosRendererRecipeIdle();
-            lock.lock();
-          }
+
           ++stats_.consumer_sleeps;
           consumer_sleeping_ = true;
           bool waited_on_event = false;
-          // (job 620: not while the recipe pack has more to do - that polls again in ~1 ms below)
           // COGBox-linux: on every platform now (wait_event.h); Linux polled the answers every 1 ms here
-          if (pending_gpu_results && !recipe_more && work_event_ && queue_.empty()) {
+          if (pending_gpu_results && work_event_ && queue_.empty()) {
             if (void* gpu_event = XenosRendererIdleEvent()) {
               lock.unlock();
               // Wake for queued commands or the actual GPU completion. The
@@ -462,7 +454,7 @@ class RenderPipe {
             }
           }
           if (!waited_on_event) {
-            if (pending_gpu_results || recipe_more)
+            if (pending_gpu_results)
               cv_.wait_for(lock, std::chrono::milliseconds(1), [&] { return !queue_.empty(); });
             else cv_.wait(lock, [&] { return !queue_.empty(); });
           }

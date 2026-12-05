@@ -34,7 +34,6 @@
 #include <xenos/renderer/hdr_scene_effect.h>
 #include <xenos/renderer/texture_cache.h>
 #include <xenos/renderer/queries.h>
-#include <xenos/renderer/recipe_pack.h>
 #include <xenos/renderer/async_file_appender.h>
 #include <xenos/renderer/resolve_reuse.h>
 #include <xenos/colour_formats.h>
@@ -184,12 +183,6 @@ constexpr uint32_t kRegFloatConstVs = 0x4000;  // SHADER_CONSTANT_000_X
 constexpr uint32_t kRegFloatConstPs = 0x4400;  // SHADER_CONSTANT_256_X
 constexpr uint32_t kRegFetchConst = 0x4800;    // SHADER_CONSTANT_FETCH_00_0
 constexpr uint32_t kRegBoolConst = 0x4900;     // SHADER_CONSTANT_BOOL_000_031, then 32 loop constants at 0x4908
-// 0.6.3 (XenosRendererInPlay): steady-clock ms of the end of the last frame with 64+ draws (play, not a loading screen,
-// a video or a 2D menu); 0 = none yet.
-int64_t PlayClockMs() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-std::atomic<int64_t> g_play_frame_ms{0};
 
 constexpr uint32_t Bits(uint32_t v, uint32_t shift, uint32_t width) { return (v >> shift) & ((1u << width) - 1u); }
 constexpr int32_t SignExtend(uint32_t v, uint32_t width) {
@@ -373,8 +366,6 @@ struct FrameStats {
            load_holds = 0,  // patch 0063: frames held back until their pipelines were built
            created_seen = 0, created_known = 0, created_translated = 0, created_no_alpha = 0, created_guessed = 0,  // patch 0066
            new_draw_pipelines = 0, new_vs_from_load = 0, new_ps_from_load = 0,                // patch 0066
-           prebuild_offered = 0, prebuild_known = 0, prebuild_queued = 0,                     // patch 0068
-           new_ps_pipelines = 0, new_ps_prebuilt = 0,                                         // patch 0068
            cosmetic_deferred = 0,  // patch 0052
            prefetched = 0,  // patch 0053
            dxbc_mixed = 0,  // DXBC back end: draws pairing a DXBC shader with a DXIL one
@@ -470,12 +461,8 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
       options.pipeline_load_async = REXCVAR_GET(gow2_renderer_pipeline_load_async);
       options.pipeline_save_seconds = REXCVAR_GET(gow2_renderer_pipeline_save_seconds);  // patch 0056
     }
-    options.warm_workers = uint32_t(std::max(1, REXCVAR_GET(gow2_renderer_shader_prebuild_workers)));  // patch 0069
-    options.warm_thread_priority = std::clamp(REXCVAR_GET(gow2_renderer_shader_prebuild_priority), -2, 0);  // PR #43
     options.backlog_thread_priority = std::clamp(REXCVAR_GET(gow2_renderer_backlog_priority), -3, 0);  // 0.6.3
     options.backlog_play_workers = REXCVAR_GET(gow2_renderer_backlog_play_workers);                // 0.6.3
-    options.recipe_play_workers = REXCVAR_GET(gow2_renderer_recipe_play_workers);                  // 0.7.0
-    options.recipe_thread_priority = REXCVAR_GET(gow2_renderer_recipe_priority);                   // 0.7.0
     options.pipeline_wait_urgent = REXCVAR_GET(gow2_renderer_pipeline_wait_urgent);                // 0.7.0
     options.debug_layer = REXCVAR_GET(gow2_renderer_debug);
     options.placed_textures = REXCVAR_GET(gow2_renderer_placed_textures);  // patch 0017
@@ -689,7 +676,6 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
     ps_no_colour_variant_ = REXCVAR_GET(gow2_renderer_ps_no_colour_variant);
     query_chunk_ = uint32_t(std::clamp(REXCVAR_GET(gow2_renderer_query_chunk), 0, 4096));
     box_fast_ = REXCVAR_GET(gow2_renderer_query_box_fast);  // O6
-    recipe_yield_ = REXCVAR_GET(gow2_renderer_recipe_yield);  // perf072
     query_lead_ = REXCVAR_GET(gow2_renderer_query_lead_submit);  // perf072
     draw_trims_ = REXCVAR_GET(gow2_renderer_draw_trims);  // O9
     idx_reuse_.SetFlat(draw_trims_);
@@ -752,7 +738,6 @@ class ShadowRenderer final : public DrawObserver, public XenosUcodeSink {
                   "recorded pack, {} files added to it)",
                   w.files, w.known, w.disk_hits, w.queued, w.failed, w.ms, w.list_ms, w.read_ms, w.translate_ms, w.make_ms, w.from_pack, w.packed_now);
     }
-    StartPrebuild();  // patch 0068
     StartPreTranslate();  // 23 Nov: patch 0066's translation on background threads
     if (REXCVAR_GET(gow2_renderer_texture_preload))  // review B: removed (b2399a: pre-loaded 0 textures in all four games)
       REXLOG_INFO("gow2_renderer: --gow2_renderer_texture_preload does nothing any more (removed: the game reports a texture after it is loaded)");
@@ -1903,18 +1888,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (XenosPcssTakeTrace()) pcss_trace_frame_ = frame_ + 1;  // notes/80 s.16: Ctrl+Shift+F12 traces the next frame
     if (report_first_) ReportFrame();  // patch 0101
     DrainCreatedShaders();  // patch 0066
-    DrainPrebuild();        // patch 0068
     XENOS_SITE(1);
     // Patch 0062: the on-screen "Building shaders" note (fps_bar.cpp) - pipelines still queued or being built, and how
     // many were ever queued (both games; no game data).
-    // Job 633 (Shagg: "always 64 left"): the recipe pack tops the build queue up to its cap as it drains, so the queue
-    // alone sat at 64 (or 6) while real work went on behind it. The note now also counts the pack's records whose
-    // shaders are ready and only wait for a free job - real work that is done for this area once it reaches 0.
-    // (Records still waiting for a shader the game has not loaded are not counted: nothing can build them yet.)
-    if (frame_ % 30 == 0) rcp_ready_left_ = CountReadyRecipes();
-    if (prepare_all_) PrepareAllStep();  // job 641
-    XenosSetShaderJobs(backend_->PipelineJobsLeft() + rcp_ready_left_,
-                       backend_->Stats().pipelines_async + rcp_ready_left_);
+    XenosSetShaderJobs(backend_->PipelineJobsLeft(), backend_->Stats().pipelines_async);
     if (upscale_probe_ && frame_ % upscale_probe_ == 0) LogProbeFrame();
     FrameStep("upscaler end frame", [&] { UpscaleEndFrame(); });
     XENOS_SITE(1);
@@ -1959,8 +1936,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     double fl_hold_ms = 0.0;  // frame log
     if (hold_this_frame_) {
       const auto th = std::chrono::steady_clock::now();
-      if (chapter_hold_) HoldForChapter();  // 0.6.1
-      else HoldForPipelines();              // patch 0063
+      HoldForPipelines();  // patch 0063
       fl_hold_ms = MsSince(th);
     }
     hold_descs_.clear();
@@ -1978,15 +1954,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const double fl_pipe_wait_ms = pipeline_wait_ms_frame_;  // frame log: this frame's, before the reset below
     const uint32_t fl_draws = uint32_t(draw_index_), fl_skipped = uint32_t(pending_this_frame_);
     XENOS_SITE(1);
-    // 0.6.3 (low-core CPUs): a frame of play (64+ draws, the line DecideChapterHold and the recipe pack draw between
-    // play and a loading screen / video / 2D menu). Layer 2's package reader paces itself by it (XenosRendererInPlay),
-    // and the pipeline workers keep part of themselves free of the start-up backlog for the next half second.
+    // 0.6.3 (low-core CPUs): a frame of play (64+ draws, the line between play and a loading screen / video / 2D menu):
+    // the pipeline workers keep part of themselves free of the start-up backlog for the next half second.
     last_frame_draws_ = fl_draws;  // 23 Nov: guessed pipelines / texture pre-loads (a loading screen = under 64)
     pre_loading_.store(fl_draws < 64, std::memory_order_relaxed);  // 23 Nov: pre-translation thread priority
-    if (fl_draws >= 64 && !prepare_all_) {
-      g_play_frame_ms.store(PlayClockMs(), std::memory_order_relaxed);
-      backend_->NotePlayFrame();
-    }
+    if (fl_draws >= 64) backend_->NotePlayFrame();
     draw_index_ = 0;
     DeadEndFrame();   // 0.7.0 dead copies: before the copy numbering starts again
     // GitHub #516: the FPS bar's details line - what we draw, a few times a second (the largest picture copied since)
@@ -2037,7 +2009,7 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       // (review) All of them only after 10 frames in a row under 64 draws - one such frame in play (a fade) would start
       // a job of ~200 ms on every thread - and always for Prepare all shaders.
       spv_low_frames_ = fl_draws < 64 ? std::min<uint32_t>(spv_low_frames_ + 1, 1000) : 0;
-      const uint32_t want = (spv_low_frames_ >= 10 || prepare_all_) ? UINT32_MAX : uint32_t(std::max(1, REXCVAR_GET(gow2_renderer_vulkan_async_play_threads)));
+      const uint32_t want = spv_low_frames_ >= 10 ? UINT32_MAX : uint32_t(std::max(1, REXCVAR_GET(gow2_renderer_vulkan_async_play_threads)));
       if (want != spv_backlog_threads_) cache_->SetSpirvBacklogThreads(spv_backlog_threads_ = want);
     }
     cache_->NewPollBudget();
@@ -2247,13 +2219,11 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   // pipelines its skipped draws need are built: the guest waits for its GPU, so the game pauses with it. ----
   void DecideLoadHold() {
     hold_this_frame_ = false;
-    chapter_hold_ = false;
     const auto now = std::chrono::steady_clock::now();
     if (!last_swap_end_.time_since_epoch().count() || now - last_swap_end_ > std::chrono::seconds(1)) {
       load_window_until_ = now + std::chrono::seconds(20);  // a load (or the first frame)
       hold_left_ms_ = double(REXCVAR_GET(gow2_renderer_load_hold_max_ms));
     }
-    if (chapter_hold_on_ && DecideChapterHold(now)) return;  // 0.6.1
     if (!REXCVAR_GET(gow2_renderer_load_hold) || !present_ours_ || hold_descs_.empty()) return;
     const bool scene = pending_this_frame_ >= 200 && uint64_t(pending_this_frame_) * 2 >= draw_index_;
     if (scene && now >= load_window_until_) {  // a new scene mid-play: a window and budget of its own
@@ -2273,106 +2243,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
       hold_this_frame_ = play_n > 0 && pending_this_frame_ >= uint32_t(play_n);
       hold_cap_ms_ = double(std::max(0, REXCVAR_GET(gow2_renderer_play_hold_max_ms)));
     }
-  }
-  // ---- 0.6.1: chapter hold (Shagg 13-11: "the first playthrough should be smooth", on both APIs; the way Unleashed
-  // Recompiled does it: an asset is not loaded until its pipelines are). The reactive hold above waits for what one
-  // frame happened to draw; this one waits, where a loading screen ends, for every recipe pipeline whose pixel shader
-  // is in a package the game has opened ("wanted", see WantRecipeRecord) - so the frames after it find their pipelines
-  // built. The chapter lists' own "being played" mark is no use for this: one marker shader drawn sets it, and the
-  // boot and menu frames set it for lists that are not played (7 lists at once in a Judgment menu, logs of 30-10).
-  // Never mid-play: it needs a loading run (30+ frames under 64 draws, or a swap gap over 1 s) right before, and a
-  // level package opened since the last one (not the boot videos' end at the menu). Pipelines that are built already
-  // (a second visit, a checkpoint reload) count 0 and hold nothing. ----
-  bool DecideChapterHold(std::chrono::steady_clock::time_point now) {
-    const bool gap = !last_swap_end_.time_since_epoch().count() || now - last_swap_end_ > std::chrono::seconds(1);
-    if (draw_index_ < 64) {  // a loading screen, a video, a 2D menu
-      if (ch_low_run_ < 1000000) ++ch_low_run_;
-      ch_heavy_run_ = 0;
-      return false;
-    }
-    // A level's loading has just ended: a window and a budget. (Review: the level-opened mark is not used up here - one
-    // busy frame in the middle of a loading screen would take it - but after 150 frames of play in a row; and a swap
-    // gap alone, a hitch in play, opens no window: it needs a frame under 64 draws before it, or the very first frame.)
-    const bool first_frame = !last_swap_end_.time_since_epoch().count();
-    if ((ch_low_run_ >= 30 || (gap && (ch_low_run_ || first_frame))) && ch_level_opened_) {
-      ch_window_until_ = now + std::chrono::seconds(3);
-      ch_hold_left_ms_ = double(std::max(0, REXCVAR_GET(gow2_renderer_chapter_hold_max_ms)));
-      ch_want_seen_ = UINT64_MAX;
-    }
-    ch_low_run_ = 0;
-    if (ch_heavy_run_ < 1000000 && ++ch_heavy_run_ == 150) ch_level_opened_ = false;
-    if (now >= ch_window_until_ || !present_ours_ || prepare_all_ || ch_hold_left_ms_ <= 0.0) return false;
-    // (the inbox was emptied earlier in this frame end; what counts is a package the game opened that is still read)
-    const bool files = !rcp_file_wait_.empty();
-    if (rcp_want_n_ == ch_want_seen_ && !files) return false;  // counted, and nothing new is wanted since
-    ch_want_seen_ = rcp_want_n_;
-    uint64_t coming = 0, missing = 0;
-    CountWantedRecipes(coming, missing, false);
-    if (!coming && !files && !pending_this_frame_) return false;
-    chapter_hold_ = hold_this_frame_ = true;
-    return true;
-  }
-  void HoldForChapter() {
-    const auto t0 = std::chrono::steady_clock::now();
-    auto last_progress = t0, last_count = t0 - std::chrono::seconds(1);
-    uint64_t coming = 0, missing = 0, left = 0, prev = UINT64_MAX, total = 0, first = 0, jobs = 0, found = 0;
-    const uint64_t queued0 = rcp_n_.queued, known0 = rcp_n_.known;
-    const char* why = "all built";
-    rcp_want_only_ = true;  // the pack translates and queues wanted records only while the frame is held
-    if (xenos::renderer::ShaderCache::SpirvAsync()) cache_->SetSpirvBacklogThreads(spv_backlog_threads_ = UINT32_MAX);
-    for (;;) {
-      // (review) Shaders compiled on the cache's own workers - the HLSL fallback - are only taken in by Poll; with the
-      // background SPIR-V conversion RecipeIdleWork polls itself.
-      if (!xenos::renderer::ShaderCache::SpirvAsync()) cache_->Poll();
-      RecipeIdleWork();  // this thread is the pack's: shaders translated (or taken in from the workers), records queued
-      const auto now = std::chrono::steady_clock::now();
-      if (now - last_count >= std::chrono::milliseconds(100)) {
-        last_count = now;
-        CountWantedRecipes(coming, missing, true);
-        // (review) Only the jobs this hold is for: the wanted records' pipelines and this frame's own pending ones -
-        // not every job in the queue (other lists' records queued before the hold are not waited for).
-        jobs = PruneWantedJobs();
-        for (const gpu::GraphicsPipelineDesc& d : hold_descs_) jobs += backend_->PipelinePending(d) ? 1 : 0;
-        // A wanted record whose shader has not come counts only while a package the game opened is still being read.
-        const bool files = RecipeFilesPending();
-        left = coming + jobs + (files ? std::max<uint64_t>(missing, 1) : 0);
-        const uint64_t found_now = rcp_n_.vs_rebuilt + rcp_n_.ps_found + rcp_file_ps_.size();
-        if (prev == UINT64_MAX) first = left;
-        if (!left) break;
-        if (left != prev || found_now != found) last_progress = now;  // (review: left also grows, when a list arrives)
-        prev = left;
-        found = found_now;
-        total = std::max(total, left);
-        const double ms = MsSince(t0);
-        if (ms >= ch_hold_left_ms_) {
-          why = "time limit";
-          break;
-        }
-        // A stuck driver job; or (30 s: the readers run at the lowest priority) a package that is not read.
-        if (now - last_progress >= std::chrono::seconds(files ? 30 : 10)) {
-          why = files ? "no progress for 30 s (a package still being read)" : "no progress for 10 s";
-          break;
-        }
-        if (ms >= 300.0)  // a short one would only flash the indicator
-          XenosSetLoadHold(true, uint32_t(std::min<uint64_t>(total, UINT32_MAX)), uint32_t(std::min<uint64_t>(left, UINT32_MAX)));
-      }
-      if (rcp_need_.empty() || !rcp_rec_want_[rcp_need_.front()] ||  // nothing to translate: the workers have the rest
-          (rcp_async_ && cache_->LaterOutstanding() + 2 > 256))    // r070 (review): background queue full - no spin
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    rcp_want_only_ = false;
-    XenosSetLoadHold(false, 0, 0);
-    const double ms = MsSince(t0);
-    ch_hold_left_ms_ -= ms;
-    ch_want_seen_ = rcp_want_n_;
-    ++stats_.load_holds;
-    REXLOG_INFO("gow2_renderer: chapter hold (0.6.1): frame {} not shown ({} of {} draws pending) - waited {:.0f} ms, "
-                "{}: {} to do at its start, {} left ({} wanted records still to translate or queue, {} waiting for a "
-                "shader no package has brought, {} of their pipeline jobs); {} pipelines queued and {} already there meanwhile; "
-                "{} records wanted in all, {} of them not handed to the workers; hold time left for this load {:.0f} ms",
-                frame_, pending_this_frame_, draw_index_, ms, why, first, left, coming, missing,
-                jobs, rcp_n_.queued - queued0, rcp_n_.known - known0, rcp_want_n_,
-                rcp_want_left_, std::max(0.0, ch_hold_left_ms_));
   }
   void HoldForPipelines() {
     const auto t0 = std::chrono::steady_clock::now();
@@ -2683,218 +2553,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   std::unordered_set<uint64_t> created_hashes_;
   gpu::ShaderHandle guess_vs_ = 0, guess_ps_ = 0;
 
-  // ---- patch 0068: shaders built while the game loads an area (Shagg: "build behind the actual loading screen") ----
-  // Layer 2 (UE3, both games) reads each package as the game opens it and hands over its pixel shaders' microcode
-  // (XenosPrebuildPixelShaders, any thread). Per frame the recording thread drops those already known (drawn, or from
-  // the start-up warm-up / backlog) and passes the rest to one prebuild thread: it translates each exactly as a draw
-  // would (ShaderCache::TranslateDxbcOnly - same bytes, so the driver's stage cache hits later) and queues a warm-only
-  // pipeline (gpu.h WarmPixelShader), at most gow2_renderer_shader_prebuild_queue at a time. Pixel shaders only: the
-  // XDK patches vertex shaders at bind, so their microcode in the files never matches a draw's (job 367).
- public:
-  bool PrebuildWanted() const { return prebuild_on_; }
-  // 0.6.3 (layer 2's done-list): the pixel shaders this renderer takes from the packages (the sets are read-only after
-  // Init, which runs before layer 2's reader starts), and an identity of that list (0 = every pixel shader).
-  bool PrebuildPixelWanted(uint64_t h) const {
-    if (!prebuild_on_) return false;
-    if (rcp_on_) return rcp_ps_.count(h) != 0;
-    if (!recipe_ps_.empty()) return recipe_ps_.count(h) != 0;
-    return true;
-  }
-  uint64_t PrebuildSelectiveKey() const { return prebuild_on_ ? prebuild_selective_key_ : 0; }
-  void OnPrebuildPixelShader(const void* be_ucode, uint32_t size, uint32_t variant) {  // any thread (layer 2's reader)
-    if (rcp_on_) {  // notes/78 C3: the recipe pack decides (the 0068 warm-only path is not used with it)
-      OfferRecipePixel(be_ucode, size);
-      return;
-    }
-    if (!prebuild_on_ || !be_ucode || !size || size > 256u * 1024u || (size & 3)) return;
-    PrebuildItem it;
-    if (!recipe_ps_.empty()) {  // notes/78: only shaders in the recipe list (the set is read-only after Init)
-      it.hash = XXH3_64bits(be_ucode, size);  // the same key as the draws' shaders
-      if (!recipe_ps_.count(it.hash)) {
-        prebuild_not_recipe_.fetch_add(1, std::memory_order_relaxed);
-        return;
-      }
-    }
-    it.variant = uint8_t(variant & 1);
-    it.bytes.assign(static_cast<const uint8_t*>(be_ucode), static_cast<const uint8_t*>(be_ucode) + size);
-    std::lock_guard<std::mutex> lock(prebuild_in_mutex_);
-    if (prebuild_in_.size() < 200000) prebuild_in_.push_back(std::move(it));
-  }
-  uint64_t PrebuildVariantHits(uint32_t v) const { return prebuild_variant_hits_[v & 1].load(std::memory_order_relaxed); }
-
- private:
-  struct PrebuildItem {
-    uint64_t hash = 0;
-    uint8_t variant = 0;
-    std::vector<uint8_t> bytes;  // big-endian microcode
-  };
-  void StartPrebuild() {  // Init, after the shader cache is set up
-    LoadRecipes();     // notes/78
-    LoadRecipePack();  // notes/78 C3
-    prebuild_on_ = (REXCVAR_GET(gow2_renderer_shader_prebuild) || !recipe_ps_.empty() || rcp_on_) && cache_ && cache_->Dxbc();
-    if (!prebuild_on_) {
-      if (!recipe_ps_.empty()) REXLOG_INFO("gow2_renderer: chapter recipes not used - our renderer is not on the DXBC path");
-      return;
-    }
-    // 0.6.3: what layer 2's done-list is valid for - the recipe pack file, or the sorted chapter-recipe fingerprints.
-    if (rcp_on_) {
-      prebuild_selective_key_ = rcp_pack_hash_ ? rcp_pack_hash_ : 1;
-    } else if (!recipe_ps_.empty()) {
-      std::vector<uint64_t> keys(recipe_ps_.begin(), recipe_ps_.end());
-      std::sort(keys.begin(), keys.end());
-      prebuild_selective_key_ = XXH3_64bits(keys.data(), keys.size() * sizeof(uint64_t)) | 1;
-    }
-    // (review r61 #6) ... and this build of the matching (OfferRecipePixel / MatchVertex are compiled into this file):
-    // a new build starts the list again, one full read per release.
-    if (prebuild_selective_key_) {
-      static constexpr char kBuild[] = __DATE__ " " __TIME__;
-      prebuild_selective_key_ = (XXH3_64bits(kBuild, sizeof(kBuild) - 1) ^ (prebuild_selective_key_ * 0x9E3779B97F4A7C15ull)) | 1;
-    }
-    LoadVariantCounts();  // patch 0069
-    prebuild_thread_ = std::thread([this] { PrebuildThread(); });  // lives as long as the renderer (never destroyed)
-    REXLOG_INFO("gow2_renderer: shader prebuild at package open on (patch 0068), up to {} warm-only pipelines queued",
-                std::max(1, REXCVAR_GET(gow2_renderer_shader_prebuild_queue)));
-  }
-  void DrainPrebuild() {  // recording thread, once per frame
-    if (!prebuild_on_) return;
-    if (rcp_on_) {  // notes/78 C3
-      DrainRecipePack();
-      return;
-    }
-    std::deque<PrebuildItem> in;
-    {
-      std::lock_guard<std::mutex> lock(prebuild_in_mutex_);
-      if (prebuild_in_.empty()) return;
-      in.swap(prebuild_in_);
-    }
-    std::vector<PrebuildItem> out;
-    for (auto& b : in) {
-      ++pb_.prebuild_offered;
-      const uint64_t h = b.hash ? b.hash : XXH3_64bits(b.bytes.data(), b.bytes.size());  // the draws' key
-      if (!prebuild_seen_.insert(h).second) continue;      // offered before (another package)
-      if (cache_->Find(h, false)) {  // already drawn (or recorded): also tells which variant this game draws (0069)
-        ++pb_.prebuild_known;
-        prebuild_variant_hits_[b.variant & 1].fetch_add(1, std::memory_order_relaxed);
-        continue;
-      }
-      ++pb_.prebuild_queued;
-      prebuild_queued_hashes_.emplace(h, b.variant);
-      b.hash = h;
-      out.push_back(std::move(b));
-    }
-    if (out.empty()) return;
-    {
-      std::lock_guard<std::mutex> lock(prebuild_mutex_);
-      for (auto& it : out) prebuild_queue_.push_back(std::move(it));
-    }
-    prebuild_cv_.notify_one();
-  }
-  void PrebuildThread() {
-    const uint64_t cap = uint64_t(std::max(1, REXCVAR_GET(gow2_renderer_shader_prebuild_queue)));
-    std::vector<uint32_t> dwords;
-    for (;;) {
-      PrebuildItem item;
-      {
-        std::unique_lock<std::mutex> lock(prebuild_mutex_);
-        prebuild_cv_.wait(lock, [this] { return !prebuild_queue_.empty(); });
-        // Patch 0069: newest first - the package the game opened last is the area about to be drawn.
-        item = std::move(prebuild_queue_.back());
-        prebuild_queue_.pop_back();
-      }
-      // The workers' warm queue is bounded; until the first DXBC draw there is no template, so wait for it.
-      while (!warm_template_set_.load(std::memory_order_acquire) || backend_->WarmJobsLeft() >= cap)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-      dwords.resize(item.bytes.size() / 4);
-      for (size_t i = 0; i < dwords.size(); ++i) {
-        uint32_t v;
-        std::memcpy(&v, item.bytes.data() + i * 4, 4);
-        dwords[i] = std::byteswap(v);
-      }
-      // Patch 0069: a variant this game is now known not to draw is dropped here too (queued before it was known).
-      // Not with chapter recipes: only fingerprints the draws used get this far, whatever their variant.
-      if (recipe_ps_.empty()) {
-        const uint64_t h0 = prebuild_variant_hits_[0].load(std::memory_order_relaxed);
-        const uint64_t h1 = prebuild_variant_hits_[1].load(std::memory_order_relaxed);
-        const uint64_t hv = item.variant ? h1 : h0;
-        if (h0 + h1 >= 32 && hv * 20 < h0 + h1) {
-          prebuild_dropped_.fetch_add(1, std::memory_order_relaxed);
-          continue;
-        }
-      }
-      std::vector<uint8_t> dxbc;
-      if (!cache_->TranslateDxbcOnly(dwords.data(), dwords.size(), false, dxbc)) {
-        prebuild_untranslated_.fetch_add(1, std::memory_order_relaxed);
-        continue;
-      }
-      if (backend_->WarmPixelShader(std::move(dxbc)))
-        prebuild_sent_.fetch_add(1, std::memory_order_relaxed);
-    }
-  }
-  bool prebuild_on_ = false;
-  uint64_t prebuild_selective_key_ = 0;  // 0.6.3 (PrebuildSelectiveKey; set in Init)
-  uint64_t rcp_pack_hash_ = 0;           // 0.6.3: XXH3 of the recipe pack file (LoadRecipePack)
-  // notes/78: chapter recipes - the pixel-shader fingerprints to build (written once in Init, then only read).
-  std::unordered_set<uint64_t> recipe_ps_;
-  std::atomic<uint64_t> prebuild_not_recipe_{0};
-  void LoadRecipes() {
-    const std::string path = REXCVAR_GET(gow2_renderer_shader_recipes);
-    if (path.empty()) return;
-    std::ifstream f{rex::to_path(path)};  // UTF-8 (#409); braces: a ( ) here would declare a function
-    if (!f) {
-      REXLOG_WARN("gow2_renderer: chapter recipes: {} could not be opened - off", path);
-      return;
-    }
-    std::string line;
-    uint64_t bad = 0;
-    while (std::getline(f, line)) {
-      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-      if (line.empty() || line[0] == '#') continue;
-      char* end = nullptr;
-      const uint64_t h = std::strtoull(line.c_str(), &end, 16);
-      if (h && end && *end == 0) recipe_ps_.insert(h);
-      else ++bad;
-    }
-    REXLOG_INFO("gow2_renderer: chapter recipes: {} pixel-shader fingerprints from {}{} (notes/78)", recipe_ps_.size(),
-                path, bad ? fmt::format(", {} unreadable line(s) skipped", bad) : std::string());
-  }
-  std::atomic<bool> warm_template_set_{false};
-  std::unordered_set<uint64_t> prebuild_seen_;            // recording thread: every hash offered
-  std::unordered_map<uint64_t, uint8_t> prebuild_queued_hashes_;  // recording thread: sent to be built -> variant
-  std::atomic<uint64_t> prebuild_variant_hits_[2] = {};
-  std::mutex prebuild_in_mutex_;
-  std::deque<PrebuildItem> prebuild_in_;  // from layer 2
-  std::mutex prebuild_mutex_;
-  std::condition_variable prebuild_cv_;
-  std::deque<PrebuildItem> prebuild_queue_;  // to the prebuild thread
-  std::thread prebuild_thread_;
-  std::atomic<uint64_t> prebuild_sent_{0}, prebuild_untranslated_{0}, prebuild_dropped_{0};
-  uint64_t prebuild_logged_offered_ = 0, prebuild_logged_new_ps_ = 0;
-  // Patch 0069: totals for the whole session (stats_ is cleared every log window, so 0068's line showed one window).
-  struct PrebuildTotals {
-    uint64_t prebuild_offered = 0, prebuild_known = 0, prebuild_queued = 0, new_ps_pipelines = 0, new_ps_prebuilt = 0;
-  } pb_;
-  // Patch 0069: which variant this game draws, remembered in the shader cache folder (prebuild-variants.txt: two
-  // counts), so a later session offers only that one from its first load.
-  std::filesystem::path variant_file_;
-  uint64_t variant_saved_total_ = 0;
-  void LoadVariantCounts() {
-    variant_file_ = cache_->Dir() / "prebuild-variants.txt";
-    std::ifstream f(variant_file_);
-    uint64_t a = 0, b = 0;
-    if (f >> a >> b) {
-      prebuild_variant_hits_[0].store(a);
-      prebuild_variant_hits_[1].store(b);
-      variant_saved_total_ = a + b;
-      REXLOG_INFO("gow2_renderer: shader prebuild: this game drew prebuilt shaders whole {} / code only {} before "
-                  "(prebuild-variants.txt)", a, b);
-    }
-  }
-  void SaveVariantCounts() {  // log time, when 32+ more were counted
-    const uint64_t a = prebuild_variant_hits_[0].load(), b = prebuild_variant_hits_[1].load();
-    if (a + b < variant_saved_total_ + 32) return;
-    std::ofstream f(variant_file_, std::ios::trunc);
-    if (f << a << ' ' << b << '\n') variant_saved_total_ = a + b;
-  }
 
  public:
 
@@ -10263,7 +9921,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     const bool dxil_twin = dxil_twin_on_ && psg && vsg0.dxbc && !psg->dxbc;  // --gow2_dxil_vs_twin
     const rr::GuestShader& vsg = dxil_twin ? cache_->GetDxilTwin(vs_hash, vs_.dwords, vs_.count, tess_n) : vsg0;
     if (dxil_twin) ++stats_.dxil_twins;
-    if (rcp_on_ && ps_.dwords && ps_hash != rcp_last_ps_) MarkRecipeChapterHot(ps_hash);  // job 634
     XENOS_SITE(1);
     // --gow2_upscale_scene_after_fog: the anchor pass, by its pixel shader (a fog draw skipped before this point is not
     // seen: that frame counts as one without the anchor - no copy taken - and the picker lets go after two)
@@ -11194,13 +10851,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     bool pipeline_pending = false;
     const uint64_t misses_before = backend_->PipelineMisses();  // patch 0058
     XENOS_SITE(1);
-    // Patch 0068: the first real DXBC scene draw gives the warm-only pipelines their vertex shader and state.
-    // 23 Nov (job 2377q): on Vulkan the translated shaders are SPIR-V (GuestShader::dxbc false), so this never ran and the
-    // pixel shaders built ahead as libraries (e208d7cb) all waited; Vulkan's SetWarmTemplate takes no shader from it.
-    const bool spirv_il = backend_->GetShaderIL() == gpu::ShaderIL::kSpirv;
-    if (prebuild_on_ && !warm_template_set_ && !vs_interp && (vsg.dxbc || spirv_il) && d.ps && (psg->dxbc || spirv_il) && !d.gs && d.color_count &&
-        d.color_formats[0] != gpu::Format::kUnknown && d.topology == gpu::Topology::kTriangleList)
-      warm_template_set_ = backend_->SetWarmTemplate(d);
     // 0.7.0 (TODO doc: shaders stuck behind a large one): how long this draw kept the render thread waiting for its
     // pipeline, and on which path - "render-thread pipeline waits" in the log.
     // perf072: time-stamp counter, not the steady clock - three clock reads on every draw were ~1.5% of the renderer
@@ -11275,13 +10925,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (backend_->PipelineMisses() != misses_before) {
       if (pipeline_list_ && !ps_colourless && !stand_in_pipeline)  // review S10: stand-ins are not recorded
         RecordPipeline(d, vs_hash, d.ps ? ps_hash : 0, tess_n, ps_variant);  // (not recorded yet)
-      if (prebuild_on_ && d.ps) {  // patch 0068: was this new pipeline's pixel shader built ahead from the package?
-        ++pb_.new_ps_pipelines;
-        if (const auto q = prebuild_queued_hashes_.find(ps_hash); q != prebuild_queued_hashes_.end()) {
-          ++pb_.new_ps_prebuilt;
-          prebuild_variant_hits_[q->second & 1].fetch_add(1, std::memory_order_relaxed);
-        }
-      }
       if (!created_hashes_.empty()) {  // patch 0066: did this new pipeline's shaders come from the game's loading?
         ++stats_.new_draw_pipelines;
         if (created_hashes_.count(vs_hash)) ++stats_.new_vs_from_load;
@@ -13594,1044 +13237,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     }
   }
 
-  // ---- notes/78 C3: chapter recipe pack (Shagg 29 Oct: "ship whatever test B showed") ----
-  // B (recorded pipelines + the chapter's own recorded shaders) left almost no skipped draws; this builds the same
-  // pipelines with the shaders taken from the player's files as the game opens each package (patch 0068's reader):
-  // pixel shaders as stored, vertex shaders rebuilt from the recipe's layout dwords (xenos/renderer/recipe_pack.h) and
-  // used only when they hash to the recipe's fingerprint. Each shader goes into the shader cache as a draw's would
-  // (ShaderCache::Get), and each recorded pipeline is queued once both its shaders are ready.
- public:
-  // 0.6.3 (review r61 #2): a batch from layer 2's reader - hashing, filtering and the byte swap outside rcp_mutex_,
-  // which is then taken once (the recording thread takes it every frame; the reader runs at low priority).
-  void OnPrebuildPixelShaders(const XenosPrebuildShaderRef* items, size_t count) {  // any thread
-    if (!rcp_on_) {
-      for (size_t i = 0; i < count; ++i) OnPrebuildPixelShader(items[i].be_ucode, items[i].size_bytes, items[i].variant);
-      return;
-    }
-    std::vector<RcpShader> found;
-    for (size_t i = 0; i < count; ++i) {
-      const uint32_t size = items[i].size_bytes;
-      if (!items[i].be_ucode || !size || size > 256u * 1024u || (size & 3)) continue;
-      const uint64_t h = XXH3_64bits(items[i].be_ucode, size);
-      if (!rcp_ps_.count(h)) continue;  // read-only after Init
-      RcpShader sh;
-      sh.hash = h;
-      sh.vertex = false;
-      RcpToHost(static_cast<const uint8_t*>(items[i].be_ucode), size, sh.dwords);
-      found.push_back(std::move(sh));
-    }
-    if (found.empty()) return;
-    std::lock_guard<std::mutex> lock(rcp_mutex_);
-    for (RcpShader& sh : found)
-      if (rcp_ps_found_.insert(sh.hash).second) rcp_in_.push_back(std::move(sh));
-  }
-  void OfferRecipePixel(const void* be_ucode, uint32_t size) {  // any thread (layer 2's reader)
-    if (!be_ucode || !size || size > 256u * 1024u || (size & 3)) return;
-    const uint64_t h = XXH3_64bits(be_ucode, size);  // the draws' key
-    if (!rcp_ps_.count(h)) return;                    // read-only after Init
-    RcpShader s;
-    s.hash = h;
-    s.vertex = false;
-    RcpToHost(static_cast<const uint8_t*>(be_ucode), size, s.dwords);
-    std::lock_guard<std::mutex> lock(rcp_mutex_);
-    if (!rcp_ps_found_.insert(h).second) return;
-    rcp_in_.push_back(std::move(s));
-  }
-  // 0.6.3: report = true -> returns whether this region rebuilds one of the pack's vertex shaders (found now or earlier)
-  // - layer 2's done-list keeps those regions; so a vertex shader already found is not skipped then (a few dwords of
-  // probe per candidate). report = false: as before (found ones skipped), returns whether one was found now.
-  bool OnPrebuildVertexShader(const void* be_ucode, uint32_t size, bool report) {  // any thread (layer 2's reader)
-    if (!rcp_on_ || !be_ucode || !size || size > 256u * 1024u || (size & 3)) return false;
-    rcp_vs_offered_.fetch_add(1, std::memory_order_relaxed);
-    thread_local std::vector<uint8_t> scratch;
-    bool matched = false;
-    rcp_.MatchVertex(
-        static_cast<const uint8_t*>(be_ucode), size / 4, scratch,
-        [this, report](uint32_t id) { return !report && rcp_vs_found_[id].load(std::memory_order_relaxed) != 0; },
-        [this, &matched](const xenos::recipes::VertexFix& v, const std::vector<uint8_t>& bytes) {
-          matched = true;
-          if (rcp_vs_found_[v.id].exchange(1)) return;
-          RcpShader s;
-          s.hash = v.hash;
-          s.vertex = true;
-          RcpToHost(bytes.data(), uint32_t(bytes.size()), s.dwords);
-          std::lock_guard<std::mutex> lock(rcp_mutex_);
-          rcp_in_.push_back(std::move(s));
-        });
-    return matched;
-  }
-
- private:
-  struct RcpShader {
-    uint64_t hash = 0;
-    bool vertex = false;
-    std::vector<uint32_t> dwords;  // host order, as ShaderCache::Get takes them
-  };
-  static void RcpToHost(const uint8_t* be, uint32_t size, std::vector<uint32_t>& out) {
-    out.resize(size / 4);
-    for (size_t i = 0; i < out.size(); ++i) out[i] = xenos::recipes::LoadBe32(be + i * 4);
-  }
-  void LoadRecipePack() {  // Init (StartPrebuild), before layer 2's reader starts
-    const std::string path = REXCVAR_GET(gow2_renderer_recipe_pack);
-    if (path.empty()) return;
-    if (!cache_ || !cache_->Dxbc()) {
-      REXLOG_INFO("gow2_renderer: chapter recipe pack not used - our renderer is not on the DXBC path");
-      return;
-    }
-    static_assert(sizeof(PipelineRecord) == xenos::recipes::Pack::kRecordBytes, "recipe records are PipelineRecords");
-    std::vector<uint8_t> b;
-    {
-      std::ifstream f{rex::to_path(path), std::ios::binary};  // braces: see LoadRecipes
-      if (f) b.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    }
-    std::string err;
-    if (b.empty()) err = "could not be read";
-    if (!err.empty() || !rcp_.Parse(b, err)) {
-      REXLOG_WARN("gow2_renderer: chapter recipe pack {}: {} - off", path, err);
-      rcp_ = {};
-      return;
-    }
-    rcp_pack_hash_ = XXH3_64bits(b.data(), b.size());  // 0.6.3
-    rcp_records_.resize(rcp_.records.size());
-    uint64_t rcp_adopted = 0;
-    for (size_t i = 0; i < rcp_records_.size(); ++i) {
-      std::memcpy(&rcp_records_[i], rcp_.records[i].data(), sizeof(PipelineRecord));
-      rcp_adopted += AdoptOldRecord(rcp_records_[i]) ? 1 : 0;   // 0.6.6: a pack recorded before the variant existed
-    }
-    if (rcp_adopted)
-      REXLOG_INFO("gow2_renderer: chapter recipe pack: {} of {} records read as the no-alpha-test variant (0.6.6)",
-                  rcp_adopted, rcp_records_.size());
-    rcp_state_.assign(rcp_records_.size(), 0);
-    rcp_active_.assign(rcp_records_.size(), 0);
-    for (uint32_t i = 0; i < uint32_t(rcp_records_.size()); ++i) {
-      const PipelineRecord& r = rcp_records_[i];
-      rcp_by_vs_[r.vs_hash].push_back(i);
-      if (r.flags & 1) {
-        rcp_by_ps_[r.ps_hash].push_back(i);
-        rcp_ps_.insert(r.ps_hash);
-      }
-    }
-    for (uint32_t c = 0; c < uint32_t(rcp_.chapters.size()); ++c)
-      for (uint64_t h : rcp_.chapters[c].triggers) rcp_triggers_[h].push_back(c);
-    rcp_ch_found_.assign(rcp_.chapters.size(), 0);
-    rcp_ch_on_.assign(rcp_.chapters.size(), 0);
-    rcp_ch_hot_.assign(rcp_.chapters.size(), 0);  // job 634
-    rcp_rec_hot_.assign(rcp_records_.size(), 0);
-    rcp_game_count_.Reset(rcp_.chapters.size());  // r070 cold start
-    rcp_ch_pred_.assign(rcp_.chapters.size(), 0);
-    rcp_ch_drawn_.assign(rcp_.chapters.size(), 0);
-    rcp_rec_want_.assign(rcp_records_.size(), 0);  // 0.6.1
-    chapter_hold_on_ = REXCVAR_GET(gow2_renderer_chapter_hold) && !REXCVAR_GET(gow2_renderer_prepare_all);
-    // GitHub #437: the chapter the game opens goes first (its map package), not only once it draws a marker shader.
-    rcp_current_first_ = REXCVAR_GET(gow2_renderer_recipe_pack_current_first) && !REXCVAR_GET(gow2_renderer_prepare_all);
-    rcp_async_ = REXCVAR_GET(gow2_renderer_recipe_translate_async);  // r070 (b2398q)
-    rcp_vs_found_ = std::make_unique<std::atomic<uint8_t>[]>(std::max<size_t>(1, rcp_.vertex.size()));
-    rcp_on_ = true;
-    if (REXCVAR_GET(gow2_renderer_prepare_all)) {  // job 641: every list now, no waiting for its marker shaders
-      prepare_all_ = true;
-      prepare_t0_ = std::chrono::steady_clock::now();
-      for (uint32_t c = 0; c < uint32_t(rcp_.chapters.size()); ++c)
-        if (!rcp_ch_on_[c]) StartRecipeChapter(c);
-    }
-    REXLOG_INFO("gow2_renderer: chapter recipe pack: {} pipelines in {} chapter lists, {} vertex shaders to rebuild, {} "
-                "pixel shaders to find, from {} (notes/78 C3); at most {} pipeline jobs in flight for it",
-                rcp_records_.size(), rcp_.chapters.size(), rcp_.vertex.size(), rcp_ps_.size(), path,
-                std::max(1, REXCVAR_GET(gow2_renderer_recipe_pack_jobs)));
-  }
-  // Job 612c: a chapter's list starts once enough of its marker pixel shaders (ones no other chapter uses) have come
-  // out of the packages being opened - 612 built every chapter's recipes whose shaders were in the shared packages
-  // (~3,300 pipelines for Gears 2 ch1, which needs ~416) and starved the game's threads for ~40 s.
-  void StartRecipeChapter(uint32_t c) {
-    rcp_ch_on_[c] = 1;
-    rcp_list_started_frame_ = frame_;  // job 613: no pause for ~60 s after this
-    ++rcp_n_.chapters_on;
-    const xenos::recipes::Chapter& ch = rcp_.chapters[c];
-    uint32_t added = 0;
-    for (uint32_t i : ch.records) {
-      if (rcp_active_[i]) continue;
-      rcp_active_[i] = 1;
-      ++added;
-      if (rcp_state_[i] == 0) {
-        rcp_state_[i] = 1;
-        rcp_need_.push_back(i);
-      }
-    }
-    REXLOG_INFO("gow2_renderer: chapter recipe pack: list '{}' started at frame {} ({} of {} marker shaders found) - {} "
-                "pipelines, {} new to build",
-                ch.name, frame_, rcp_ch_found_[c], ch.triggers.size(), ch.records.size(), added);
-  }
-  // The shader (from the reader) into the shader cache, if it is not there yet. true = translated now.
-  // r070 (b2398q): with rcp_async_ the translation is queued for the shader cache's background threads instead
-  // (true too: queued now); the record then waits in rcp_waiting_ until AdoptLater has taken the shader in.
-  // b2399o: the export-only draw's vertex shader from the pack, on this thread at once (never the async path: the
-  // pipeline needs its handle now), then its export pipeline queued.
-  void EnsureExportShader(uint64_t hash) {
-    if (const rr::GuestShader* known = cache_->Find(hash, true, 0)) {
-      if (known->ready()) QueueExportPipeline(*known);
-      return;
-    }
-    const auto& parked = rcp_parked_[1];
-    const auto it = parked.find(hash);
-    if (it == parked.end()) return;
-    const rr::GuestShader& g = cache_->Get(hash, it->second.data(), it->second.size(), true, 0);
-    if (g.ready()) QueueExportPipeline(g);
-  }
-  bool EnsureRecipeShader(uint64_t hash, bool vertex, uint32_t tess) {
-    if (cache_->Find(hash, vertex, tess)) return false;
-    const auto& parked = rcp_parked_[vertex ? 1 : 0];
-    const auto it = parked.find(hash);
-    if (it == parked.end()) return false;  // not found in a package yet
-    if (rcp_async_ && cache_->LaterQueued(hash, vertex, tess)) return false;  // (review) queued already: not counted twice
-    if (rcp_async_ &&
-        cache_->TranslateLater(hash, it->second.data(), it->second.size(), vertex, tess) ==
-            rr::ShaderCache::Later::kQueued) {
-      ++rcp_n_.async_queued;
-      return true;
-    }
-    const rr::GuestShader& g = cache_->Get(hash, it->second.data(), it->second.size(), vertex, tess);
-    if (vertex && !tess && g.ready()) QueueExportPipeline(g);  // b2399o: an exporting VS the pack rebuilds
-    return true;
-  }
-  // Recording thread: once per frame, and (job 617, idle = true) in short slices while the thread waits for the game -
-  // a hitch or a long pause no longer stops the pack (Shagg 12:56: "it needs to keep going even if the game is
-  // stuttering or having long pauses"). Returns true while it can still make progress right now.
-  bool DrainRecipePack(bool idle = false) {
-    uint64_t cap_blocked = 0;
-    const uint64_t done_before = rcp_n_.queued + rcp_n_.known;
-    std::deque<RcpShader> in;
-    std::vector<RcpFile> files_in;      // 0.6.1
-    std::vector<RcpOpened> opened_in;
-    std::vector<RcpPredicted> pred_in;
-    {
-      std::lock_guard<std::mutex> lock(rcp_mutex_);
-      in.swap(rcp_in_);
-      files_in.swap(rcp_files_in_);
-      opened_in.swap(rcp_opened_in_);
-      pred_in.swap(rcp_pred_in_);  // r070 cold start
-    }
-    if (!pred_in.empty()) TakePredicted(pred_in);
-    // 1. Shaders from the packages: parked (not translated until a started list needs them); pixel shaders count
-    // towards the chapters they mark; records already started that were waiting for this shader are looked at again.
-    int export_early_left = 8;  // b2399o (review): bounded per call
-    for (RcpShader& s : in) {
-      const uint64_t h = s.hash;
-      const bool vertex = s.vertex;
-      if (vertex) ++rcp_n_.vs_rebuilt;
-      else ++rcp_n_.ps_found;
-      rcp_parked_[vertex ? 1 : 0].emplace(h, std::move(s.dwords));
-      // b2399o (28 Nov): a vertex shader the pack records in an EXPORT-ONLY pipeline (patch 0151's record: no pixel
-      // shader, points, no clip, no colour target - ExportOnlyPipelineDesc; review: not every record without a pixel
-      // shader, depth-only / shadow ones are far more) is made now, as its package is read, and its export pipeline
-      // queued (QueueExportPipeline) - not when its chapter list starts. Gears 3's menu list started at frame 645 and
-      // the draw came at 648: the pipeline was made synchronously there (b2399o: 296 - 404 ms). At most 8 a call.
-      if (vertex && export_early_left > 0 && memexport_ && REXCVAR_GET(gow2_renderer_export_pipeline_early)) {
-        const auto vi = rcp_by_vs_.find(h);
-        if (vi != rcp_by_vs_.end() &&
-            std::any_of(vi->second.begin(), vi->second.end(), [this](uint32_t i) {
-              const PipelineRecord& rec = rcp_records_[i];
-              return !(rec.flags & 1u) && rec.tess_n == 0 && rec.desc.topology == gpu::Topology::kPointList &&
-                     !rec.desc.depth_clip && rec.desc.color_count == 0;
-            })) {
-          --export_early_left;
-          EnsureExportShader(h);
-        }
-      }
-      if (!vertex) {
-        const auto t = rcp_triggers_.find(h);
-        if (t != rcp_triggers_.end()) {
-          for (uint32_t c : t->second) {
-            const xenos::recipes::Chapter& ch = rcp_.chapters[c];
-            if (!rcp_ch_on_[c] && uint64_t(++rcp_ch_found_[c]) * 100 >= uint64_t(ch.percent) * ch.triggers.size())
-              StartRecipeChapter(c);
-          }
-        }
-      }
-      const auto& index = vertex ? rcp_by_vs_ : rcp_by_ps_;
-      const auto it = index.find(h);
-      if (it == index.end()) continue;
-      for (uint32_t i : it->second) {
-        if (rcp_active_[i] && rcp_state_[i] == 3) {
-          rcp_state_[i] = 1;
-          rcp_need_.push_back(i);
-          if (rcp_rec_want_[i]) rcp_want_dirty_ = true;
-          if (rcp_rec_hot_[i]) rcp_need_hot_dirty_ = true;  // r070 cold start
-        }
-      }
-    }
-    // 0.6.1: the packages' shader lists and the game's own opens (after their shaders above: a file's list is sent
-    // after its last shader). Wanted records go to the front of the translation queue.
-    if (!files_in.empty() || !opened_in.empty()) TakeRecipeFiles(files_in, opened_in);
-    // r070 cold start (b2398z: the records of the chapter being entered waited behind every other list's in the
-    // translation queue too - only the pipeline queue below was ordered): hot records first, map-hot ones before those.
-    if (rcp_need_hot_dirty_) {
-      rcp_need_hot_dirty_ = false;
-      OrderHot(rcp_need_);
-    }
-    if (rcp_want_dirty_) {
-      rcp_want_dirty_ = false;
-      std::stable_partition(rcp_need_.begin(), rcp_need_.end(), [&](uint32_t i) { return rcp_rec_want_[i] != 0; });
-    }
-    // 2. Started records: their shaders translated on this thread (as the start-up warm-up's), ~4 ms a frame at most.
-    // Job 615 (Gears 3 ch11: C ~5,000 more skipped draws than A in the first 10 s, with nothing queued yet): the budget
-    // follows the frame - 1 ms while it is already missing draws (they translate what they need themselves), 8 ms on
-    // a loading screen or menu (under 64 draws), 4 ms otherwise.
-    // Job 617: in an idle slice 2 ms at most, so a frame the game sends meanwhile waits that long at most.
-    const double translate_budget_ms = idle ? 2.0 : pending_this_frame_ >= 32 ? 1.0 : draw_index_ < 64 ? 8.0 : 4.0;
-    // r070 (b2398q): the background threads' finished translations go into the cache first (cheap on D3D12: the
-    // bytecode is kept; Vulkan makes its module here), then the records needing shaders queue more of them.
-    const uint32_t adopted_now = rcp_async_ ? cache_->AdoptLater(std::min(translate_budget_ms, 2.0)) : 0;
-    rcp_n_.async_adopted += adopted_now;
-    // perf072 (--gow2_renderer_recipe_yield): in clean play the draw path leaves the translation to the idle slices
-    // (the renderer waits for the game a quarter of the time in Gears 3, b2398e) - not on the frame's critical path.
-    // (Review: one record a frame still goes - the renderer may never be idle outside the answer waits - and records an
-    // area the game streams in wants keep the full budget.)
-    const bool clean_play = !idle && recipe_yield_ && pending_this_frame_ == 0 && draw_index_ >= 64 && !prepare_all_ &&
-                            rcp_want_left_ == 0;
-    if (clean_play && !rcp_need_.empty()) ++rcp_n_.yielded;
-    const auto t0 = std::chrono::steady_clock::now();
-    uint32_t made = 0, taken = 0;
-    // (Review r070: with --gow2_renderer_recipe_translate_async taking a record only queues it for the background threads,
-    // so the clean-play one-a-frame cap would only starve them - the normal budget applies then.)
-    while (!rcp_need_.empty() &&
-           (clean_play && !rcp_async_ ? taken < 1 : (made < 2 || MsSince(t0) < translate_budget_ms))) {
-      const uint32_t i = rcp_need_.front();
-      if (rcp_want_only_ && !rcp_rec_want_[i]) break;  // 0.6.1 chapter hold: wanted records only (they are in front)
-      if (rcp_async_ && cache_->LaterOutstanding() + 2 > 256) break;  // background queue full: the rest next slice
-      rcp_need_.pop_front();
-      if (rcp_state_[i] != 1) continue;
-      ++taken;  // perf072
-      const PipelineRecord& r = rcp_records_[i];
-      made += EnsureRecipeShader(r.vs_hash, true, r.tess_n) ? 1 : 0;
-      if (r.flags & 1) made += EnsureRecipeShader(r.ps_hash, false, (r.flags >> 2) & 1) ? 1 : 0;  // flag 4: without the alpha test
-      rcp_state_[i] = 3;
-      rcp_waiting_.push_back(i);
-    }
-    // r070 (review): an idle slice that only polls for background results (nothing taken in, nothing queued, none
-    // waiting for a free job last time) skips the scan below - nothing it looks at has changed.
-    if (idle && rcp_async_ && !adopted_now && !made && rcp_need_.empty() && !rcp_last_cap_blocked_ &&
-        cache_->FinishedJobs() == rcp_last_finished_ &&  // (review) no pending shader became ready / failed meanwhile
-        cache_->LaterOutstanding() != 0 && rcp_n_.queued + rcp_n_.known == done_before && files_in.empty() && opened_in.empty() && in.empty())
-      return true;
-    // 3. Records whose shaders are both ready: queued as the start-up backlog is (patch 0058), while fewer than
-    // gow2_renderer_recipe_pack_jobs pipeline jobs are in flight (the draws' own jobs go first). A shader the game drew
-    // itself counts too; one still missing keeps the record waiting (a later package may bring it).
-    if (!rcp_waiting_.empty()) {
-      // Job 613: full speed while nothing much is drawn (a loading screen, a menu) or the frame is already missing
-      // draws (the burst the pack is there to end); the low limit only during clean play.
-      const bool burst = idle || draw_index_ < 64 || pending_this_frame_ >= 32 || prepare_all_;  // 617: idle = the game is not drawing; 641
-      // Job 613 (Shagg 11:12, "99% (6 left)" all chapter): after ~5 s of frames with no skipped draws the pack stops
-      // queueing (play is clean; the rest are areas or chapter lists this visit may never reach) until the next
-      // loading screen, menu or burst - it no longer keeps workers busy for minutes.
-      if (!idle) rcp_clean_frames_ = pending_this_frame_ ? 0 : rcp_clean_frames_ + 1;
-      // Never in the first ~60 s after a chapter list starts (Shagg 11:26: a cutscene plays at a clean frame rate, and
-      // it is the time the pack needs).
-      const bool paused0 = !burst && rcp_clean_frames_ >= 150 && frame_ >= rcp_list_started_frame_ + 1800;
-      // 0.6.1: ... but records the game's own packages ask for are still built then (an area streamed in mid-play),
-      // and only those; in a chapter hold likewise only those.
-      const bool want_play = paused0 && chapter_hold_on_ && rcp_want_left_ > 0;
-      const bool paused = paused0 && !want_play;
-      const bool want_only = rcp_want_only_ || want_play;
-      // Job 730: the full limit only on loading screens, menus and Prepare all shaders; during play that is missing
-      // draws, a middle limit, so the workers leave the game and its renderer CPU time.
-      const bool loading = idle || draw_index_ < 64 || prepare_all_;
-      const uint64_t cap = paused ? 0
-                                  : uint64_t(std::clamp(loading ? REXCVAR_GET(gow2_renderer_recipe_pack_jobs_load)
-                                                        : burst ? REXCVAR_GET(gow2_renderer_recipe_pack_jobs_missing)
-                                                                : REXCVAR_GET(gow2_renderer_recipe_pack_jobs), 1, 64));
-      bool backlog = false, want_done = false, want_pruned = false;
-      uint32_t promoted = 0;
-      size_t want_pending = rcp_want_jobs_.size();  // (an upper bound until pruned)
-      size_t keep = 0;
-      if (rcp_hot_chapters_) {  // job 634: the area being played first (r070: OrderHot does the hot partition)
-        // r070 cold start: ... and of those the higher tiers first (the map being opened, the saved chapter, chapter 1).
-        // (Review) Only when a tier changed or records were added: the compaction below keeps the order.
-        if (rcp_wait_order_dirty_ || rcp_waiting_.size() > rcp_waiting_sorted_n_) {
-          OrderHot(rcp_waiting_);
-          rcp_wait_order_dirty_ = false;
-        }
-      }
-      if (chapter_hold_on_ && rcp_want_n_)  // 0.6.1: ... and before those, what the game's own packages ask for
-        std::stable_partition(rcp_waiting_.begin(), rcp_waiting_.end(), [&](uint32_t i) { return rcp_rec_want_[i] != 0; });
-      for (size_t k = 0; k < rcp_waiting_.size(); ++k) {
-        if (cap_blocked || want_done) {  // 617: no job free - the rest waits for the next slice or frame, unscanned
-          rcp_waiting_[keep++] = rcp_waiting_[k];
-          continue;
-        }
-        const uint32_t i = rcp_waiting_[k];
-        if (want_only && !rcp_rec_want_[i]) {  // 0.6.1: the other records wait (wanted ones are in front)
-          want_done = true;
-          rcp_waiting_[keep++] = i;
-          continue;
-        }
-        if (rcp_state_[i] != 3) continue;  // moved back to the need queue (a shader arrived) or done
-        const PipelineRecord& r = rcp_records_[i];
-        const rr::GuestShader* vsg = cache_->Find(r.vs_hash, true, r.tess_n);
-        const rr::GuestShader* psg = (r.flags & 1) ? cache_->Find(r.ps_hash, false, (r.flags >> 2) & 1) : nullptr;
-        if ((vsg && vsg->state == rr::ShaderState::kFailed) || (psg && psg->state == rr::ShaderState::kFailed)) {
-          RecipeDone(i);
-          ++rcp_n_.failed;
-          continue;
-        }
-        if (dxil_twin_on_ && vsg && psg && vsg->ready() && psg->ready() && vsg->dxbc != psg->dxbc) {  // left to the draw (DXIL twin)
-          RecipeDone(i);
-          continue;
-        }
-        const bool shaders_ready = vsg && vsg->ready() && (!(r.flags & 1) || (psg && psg->ready()));
-        // 0.6.1 (job 1754a: a 26 s hold that queued nothing - the start-up backlog's 6,247 recorded pipelines filled the
-        // workers' queue, so the cap below never let a wanted record through): a wanted record is limited only by the
-        // wanted jobs still being built, and goes to the workers' live queue, ahead of every backlog.
-        const bool wanted = chapter_hold_on_ && rcp_rec_want_[i];
-        // 0.6.5 (job 2025: a fully cold start queued 0 of 14,076 - every ready record waited for the 6,769-job start-up
-        // backlog to fall below the cap, minutes at ~200 ms a driver build): a record of the area being played is
-        // limited only by the live jobs and goes to the live queue, ahead of the backlog.
-        const bool hot = !wanted && rcp_hot_chapters_ && rcp_rec_hot_[i];
-        bool blocked = false;
-        if (shaders_ready && wanted) {
-          // (review) In a hold enough to keep every worker busy (the hold refills every slice, ~2 ms) - a deep live queue
-          // would be left in front of the draws' own requests if the hold ends early; in play also within the pack's cap.
-          const size_t want_cap = rcp_want_only_ ? 128 : loading ? 64 : std::min<size_t>(8, std::max<uint64_t>(1, cap));
-          if (want_pending >= want_cap && !want_pruned) {
-            want_pending = PruneWantedJobs();
-            want_pruned = true;
-          }
-          blocked = want_pending >= want_cap;
-        } else if (shaders_ready) {
-          // (review) In play half the cap, so the draws' own live requests wait behind few hot jobs.
-          blocked = hot ? backend_->LiveJobsLeft() >= (loading ? cap : (cap + 1) / 2)
-                        : backend_->PipelineJobsLeft() >= cap;
-        }
-        if (!shaders_ready || blocked) {
-          // 0.6.1 (job 1752: with background conversion the wanted records' shaders sat behind the whole backlog and
-          // the draws then waited for them, 1.3 - 2.4 s a time): a wanted record's shaders are converted first.
-          // (review) In play at most 4 a slice: a promoted job runs on every thread at normal priority.
-          if (!shaders_ready && chapter_hold_on_ && rcp_rec_want_[i] && (loading || rcp_want_only_ || promoted < 4)) {
-            for (const rr::GuestShader* g : {vsg, psg})
-              if (g && g->state == rr::ShaderState::kPending && !g->spv_promoted) {
-                cache_->Promote(*g);
-                ++promoted;
-              }
-          }
-          if (shaders_ready && cap) ++cap_blocked;  // 617: ready, only waiting for a free job
-          rcp_waiting_[keep++] = i;
-          continue;
-        }
-        RecipeDone(i);
-        gpu::GraphicsPipelineDesc d = r.desc;
-        d.vs = vsg->handle;
-        d.ps = psg ? psg->handle : 0;
-        d.gs = (r.flags & 2) ? (vsg->dxbc ? rect_gs_dxbc_ : rect_gs_) : 0;
-        if ((r.flags & 2) && rect_list_depth_clamp_) d.depth_clip = false;  // 0.7.0: as the draw (rect lists clamp)
-        if ((r.flags & 2) && !d.gs) {
-          ++rcp_n_.no_gs;
-          continue;
-        }
-        const bool live = wanted || hot;  // 0.6.5: hot records too
-        if (backlog == live) {  // backlog for the others, the live queue for wanted records (0.6.1)
-          backend_->SetPipelineBacklog(!live);
-          backlog = !live;
-        }
-        const uint64_t m = backend_->PipelineMisses();
-        if (hot) backend_->SetPipelineRecipe(true);   // 0.7.0 (review): behind the draws' own requests in the live queue
-        backend_->GetGraphicsPipeline(d, true, nullptr);
-        if (hot) backend_->SetPipelineRecipe(false);
-        if (backend_->PipelineMisses() != m) {
-          ++rcp_n_.queued;
-          if (wanted) {  // 0.6.1: a hold waits for exactly these
-            if (rcp_want_jobs_.size() >= 2048 && rcp_want_jobs_.size() % 1024 == 0) want_pending = PruneWantedJobs();
-            rcp_want_jobs_.push_back(d);
-            ++want_pending;
-          }
-        } else {
-          ++rcp_n_.known;
-          // (review) Already queued - e.g. in the start-up backlog, which the live request just moved to the front: the
-          // hold waits for it too, and it counts against the cap.
-          if (wanted && backend_->PipelinePending(d)) {
-            rcp_want_jobs_.push_back(d);
-            ++want_pending;
-          }
-        }
-      }
-      rcp_waiting_.resize(keep);
-      rcp_waiting_sorted_n_ = keep;  // r070 (review): in order up to here
-      if (backlog) backend_->SetPipelineBacklog(false);
-    }
-    rcp_last_cap_blocked_ = cap_blocked != 0;  // r070 (review): for the idle poll's skip above
-    rcp_last_finished_ = cache_->FinishedJobs();
-    if (idle)
-      return !rcp_need_.empty() || made || cap_blocked || rcp_n_.queued + rcp_n_.known != done_before ||
-             adopted_now || cache_->LaterOutstanding() != 0;  // r070 (review): results still due - poll again (~1 ms,
-                                                              // as cap_blocked), or a pause would leave them waiting
-    const uint64_t done = rcp_n_.queued + rcp_n_.known;
-    if (frame_ >= rcp_logged_frame_ + 300 && (done != rcp_logged_done_ || rcp_n_.vs_rebuilt + rcp_n_.ps_found != rcp_logged_found_)) {
-      rcp_logged_frame_ = frame_;
-      rcp_logged_done_ = done;
-      rcp_logged_found_ = rcp_n_.vs_rebuilt + rcp_n_.ps_found;
-      REXLOG_INFO("gow2_renderer: chapter recipe pack (frame {}): vertex shaders rebuilt {} of {} ({} offered), pixel "
-                  "shaders found {} of {}, pipelines queued {} + already made {} of {} ({} waiting for a shader or a "
-                  "free job, {} failed, {} no GS), {} chapter lists started, {} records still to translate, {} idle slices "
-                  "(perf072: {} clean-play drains left to idle time, {} idle slices given to query answers) | "
-                  "background translation {} ({} queued, {} taken in, {} outstanding, {:.0f} ms of background time)",
-                  frame_, rcp_n_.vs_rebuilt, rcp_.vertex.size(), rcp_vs_offered_.load(std::memory_order_relaxed),
-                  rcp_n_.ps_found, rcp_ps_.size(), rcp_n_.queued, rcp_n_.known, rcp_records_.size(),
-                  rcp_waiting_.size(), rcp_n_.failed, rcp_n_.no_gs, rcp_n_.chapters_on, rcp_need_.size(), rcp_n_.idle_slices,
-                  rcp_n_.yielded, rcp_n_.idle_yields,
-                  rcp_async_ ? "on" : "off", rcp_n_.async_queued, rcp_n_.async_adopted, cache_->LaterOutstanding(), cache_->LaterMs());
-    }
-    return !rcp_need_.empty() || cap_blocked;
-  }
-
- public:
-  // Job 617: the recording thread, with nothing queued by the game (pm4_shadow's consumer): one short slice of pack
-  // work. True = more can be done right now (the caller waits ~2 ms and comes back); false = wait for the game as usual.
-  bool RecipeIdleWork(bool from_idle_loop = false) {
-    if (!rcp_on_) return false;
-    if (xenos::renderer::ShaderCache::SpirvAsync()) {  // 0.6.1: no draws or swaps here - converted shaders are taken in
-      cache_->NewPollBudget();
-      cache_->Poll();
-    }
-    // perf072 (--gow2_renderer_recipe_yield): pm4_shadow's idle loop with strict-query answers still out = the game may
-    // be waiting for them; that loop then waits on the GPU's completion and writes them as they land, instead of
-    // spending ~2 ms on the pack and polling again ~1 ms later. (Review: not the chapter hold's loop - it polls no
-    // answers, so it would never get a slice.)
-    if (from_idle_loop && recipe_yield_ && !prepare_all_ && StrictQueries() && !occ_pending_.empty()) {
-      ++rcp_n_.idle_yields;
-      // (Review r070) finished background translations still go in, cheaply, so they don't wait for the next frame
-      if (rcp_async_) rcp_n_.async_adopted += cache_->AdoptLater(1.0);
-      return false;
-    }
-    const uint64_t t0 = ::tsc_clock::Now();
-    const bool more = DrainRecipePack(true);
-    cpu_ms_ += double(::tsc_clock::Now() - t0) * MsPerTick();
-    ++rcp_n_.idle_slices;
-    return more;
-  }
-  bool RecipePackOn() const { return rcp_on_.load(std::memory_order_relaxed); }
-
- private:
-  std::atomic<bool> rcp_on_{false};  // set once in Init, before layer 2's reader starts
-  xenos::recipes::Pack rcp_;         // read-only after Init
-  std::vector<PipelineRecord> rcp_records_;
-  std::unordered_map<uint64_t, std::vector<uint32_t>> rcp_by_vs_, rcp_by_ps_;  // fingerprint -> records
-  std::unordered_set<uint64_t> rcp_ps_;                                         // pixel fingerprints needed
-  std::unordered_map<uint64_t, std::vector<uint32_t>> rcp_triggers_;            // marker pixel fingerprint -> chapters
-  std::unique_ptr<std::atomic<uint8_t>[]> rcp_vs_found_;                        // per rcp_.vertex entry
-  std::atomic<uint64_t> rcp_vs_offered_{0};
-  std::mutex rcp_mutex_;
-  std::unordered_set<uint64_t> rcp_ps_found_;  // under rcp_mutex_
-  std::deque<RcpShader> rcp_in_;               // under rcp_mutex_ (from the reader)
-  // Recording thread from here on.
-  std::unordered_map<uint64_t, std::vector<uint32_t>> rcp_parked_[2];  // [pixel, vertex]: fingerprint -> host dwords
-  std::vector<uint32_t> rcp_ch_found_;  // marker shaders found per chapter
-  std::vector<uint8_t> rcp_ch_on_;      // chapter list started
-  std::vector<uint8_t> rcp_active_;     // record in a started list
-  std::vector<uint8_t> rcp_state_;      // 0 untouched, 1 to translate, 3 waiting, 2 done
-  std::deque<uint32_t> rcp_need_;
-  std::vector<uint32_t> rcp_waiting_;
-  // Job 634 (Shagg 20:03, "it didn't even make it below 5000"): the start-up reader finds nearly every chapter's
-  // marker shaders, so 16 lists started and the area being played waited behind the rest of the game. A chapter whose
-  // marker pixel shader the game itself DRAWS is "hot": its records are queued before every other list's, and the
-  // shader note counts only those while any are hot (the rest still build afterwards, in the background).
-  uint64_t rcp_last_ps_ = 0;
-  std::unordered_set<uint64_t> rcp_drawn_ps_;
-  uint64_t rcp_seen_filter_[256] = {};  // O9: hashes known to be in rcp_drawn_ps_
-  std::vector<uint8_t> rcp_ch_hot_, rcp_rec_hot_;
-  uint64_t rcp_hot_chapters_ = 0;
-  void MarkRecipeChapterHot(uint64_t h) {
-    rcp_last_ps_ = h;
-    // O9: a pixel shader already in rcp_drawn_ps_ is usually one of the few drawn this frame - a direct-mapped filter of
-    // hashes known to be in the set answers without the set (only hashes already inserted are ever stored in it).
-    uint64_t& seen = rcp_seen_filter_[(h ^ (h >> 29)) & 255u];
-    if (draw_trims_ && seen == h && h) return;
-    if (!rcp_drawn_ps_.insert(h).second) {
-      seen = h;
-      return;
-    }
-    seen = h;
-    const auto t = rcp_triggers_.find(h);
-    if (t == rcp_triggers_.end()) return;
-    for (uint32_t c : t->second) SetRecipeChapterHot(c, "is being played");
-  }
-  // How far ahead a hot list's records go (r070 cold start): 1 = a marker shader of the list was drawn (menus and shared
-  // shaders mark several at once), 2 = chapter 1, 3 = the player's saved chapter (both from --ue3_shader_prebuild_first:
-  // the launcher reads the newest checkpoint - Shagg 11:53), 4 = the map being opened now. A list only moves up, except
-  // that a new map moves the earlier map's lists back to what they were otherwise.
-  static constexpr uint8_t kTierDrawn = 1, kTierChapter1 = 2, kTierSaved = 3, kTierMap = 4;
-  void SetRecipeChapterHot(uint32_t c, const char* why, uint8_t tier = kTierDrawn) {
-    if (tier == kTierSaved || tier == kTierChapter1) rcp_ch_pred_[c] = std::max(rcp_ch_pred_[c], tier);
-    if (tier == kTierDrawn) rcp_ch_drawn_[c] = 1;  // (review) where it goes back to if a prediction is dropped
-    if (rcp_ch_hot_[c] >= tier) return;
-    if (!rcp_ch_hot_[c]) ++rcp_hot_chapters_;
-    rcp_ch_hot_[c] = tier;
-    if (tier == kTierMap) ++rcp_map_hot_now_;
-    if (tier >= 2) rcp_tiered_ = true;
-    if (!rcp_ch_on_[c]) StartRecipeChapter(c);
-    for (uint32_t i : rcp_.chapters[c].records) rcp_rec_hot_[i] = std::max(rcp_rec_hot_[i], tier);
-    if (tier == kTierDrawn) rcp_ch_drawn_[c] = 1;
-    rcp_need_hot_dirty_ = rcp_wait_order_dirty_ = true;
-    REXLOG_INFO("gow2_renderer: chapter recipe pack: list {} {} (frame {}) - its {} records go first (tier {} of 4)",
-                rcp_.chapters[c].name, why, frame_, rcp_.chapters[c].records.size(), tier);
-  }
-  // r070 cold start: hot records first, the higher tiers before the lower (a few linear passes over the hot part).
-  template <typename C>
-  void OrderHot(C& v) {
-    auto mid = std::stable_partition(v.begin(), v.end(), [&](uint32_t i) { return rcp_rec_hot_[i] != 0; });
-    if (!rcp_tiered_) return;
-    auto cur = v.begin();
-    for (uint8_t t = kTierMap; t >= 2; --t)
-      cur = std::stable_partition(cur, mid, [&](uint32_t i) { return rcp_rec_hot_[i] >= t; });
-  }
-  // Markers counted over a set of map packages, each marker once (r070 cold start).
-  struct MapCount {
-    std::unordered_set<uint64_t> seen;
-    std::vector<uint32_t> hits;     // per list
-    std::vector<uint8_t> logged;    // the "part of the way" line written
-    void Reset(size_t lists) {
-      seen.clear();
-      hits.assign(lists, 0);
-      logged.assign(lists, 0);
-    }
-  };
-  // GitHub #437 (Gears 3, 0.6.7: all 31 lists started at frame 1 from the start-up reading; the chapter being played
-  // became "hot" only ~56 s after its map opened, when it first drew a marker shader): a chapter is hot as soon as the
-  // game opens a map package holding at least a quarter of its marker pixel shaders, so its records are built first.
-  // r070 cold start (b2398z Gears 3: no "map ... holds" line in any run - a chapter's markers are spread over its
-  // persistent map and the streamed sub-levels, none of which holds a quarter alone; the chapter went hot only from
-  // drawn shaders after play began, together with 8 others, and the draws' own pipelines then waited ~1 s - Judgment
-  // 1.3 - 4.6 s - in the workers' queue): the markers are counted over a set of map packages - those the game opened since
-  // its last map start (tier 4), or those of a likely map the launcher named (tiers 3 / 2) - each marker once.
-  void CountMapFile(MapCount& mc, const std::vector<uint64_t>& ps, const std::string& file, uint8_t tier, const char* what) {
-    std::unordered_map<uint32_t, uint32_t> fresh;
-    for (uint64_t h : ps) {
-      const auto t = rcp_triggers_.find(h);
-      if (t == rcp_triggers_.end()) continue;
-      if (!mc.seen.insert(h).second) continue;  // counted already (this map or an earlier sub-level)
-      for (uint32_t c : t->second) {
-        ++mc.hits[c];
-        ++fresh[c];
-      }
-    }
-    for (const auto& [c, n] : fresh) {
-      const size_t markers = std::max<size_t>(1, rcp_.chapters[c].triggers.size());
-      const uint32_t all = mc.hits[c];
-      if (size_t(all) * 4 < markers) {
-        // (for the test logs: a list part of the way there, once per count - shows how near the chapter came)
-        if (size_t(all) * 8 >= markers && !mc.logged[c]) {
-          mc.logged[c] = 1;
-          REXLOG_INFO("gow2_renderer: chapter recipe pack: {} hold {} of {} marker shaders of list {} (a quarter makes it go "
-                      "first; last file {})", what, all, markers, rcp_.chapters[c].name, file);
-        }
-        continue;
-      }
-      if (mc.logged[c] == 2) continue;  // reached already in this count
-      mc.logged[c] = 2;
-      // (review) a list already at the map tier (a chapter over two maps) counts as this map's, so a later list of the
-      // new count does not demote it
-      if (tier == kTierMap && rcp_ch_hot_[c] >= kTierMap) continue;
-      REXLOG_INFO("gow2_renderer: chapter recipe pack: {} hold {} of {} marker shaders of list {} (last file {}, {} from it)",
-                  what, all, markers, rcp_.chapters[c].name, file, n);
-      if (tier == kTierMap && rcp_demote_pending_) DemoteMapHot();  // (review) only now: a map read again never demotes
-      SetRecipeChapterHot(c, tier == kTierMap ? "is in the map being opened" : tier == kTierSaved ? "is the saved chapter"
-                                                                                                  : "is chapter 1",
-                          tier);
-    }
-  }
-  void HotRecipeChaptersOfFile(const std::vector<uint64_t>& ps, const std::string& name) {
-    CountMapFile(rcp_game_count_, ps, name, kTierMap, "the maps opened since the last map start");
-  }
-  // A package of a likely map (layer 2, --ue3_shader_prebuild_first) - its shader list counts for that map.
-  void CountPredictedFile(uint64_t key, const std::vector<uint64_t>& ps) {
-    const auto it = rcp_pred_file_.find(key);
-    if (it == rcp_pred_file_.end()) return;
-    const uint32_t rank = it->second;
-    if (rank >= rcp_pred_counts_.size()) return;
-    const uint8_t tier = rank == 0 ? kTierSaved : kTierChapter1;
-    CountMapFile(rcp_pred_counts_[rank], ps, rcp_pred_names_[rank], tier,
-                 rank == 0 ? "the packages of the first likely map" : "the packages of a later likely map");
-  }
- public:
-  void OnPrebuildPredictedMap(uint64_t key, uint32_t rank, const char* map) {  // any thread (layer 2's start-up list)
-    if (!rcp_on_ || (!chapter_hold_on_ && !rcp_current_first_) || rank > 7) return;
-    std::lock_guard<std::mutex> lock(rcp_mutex_);
-    rcp_pred_in_.push_back(RcpPredicted{key, rank, map ? map : ""});
-  }
- private:
-  struct RcpPredicted {
-    uint64_t key = 0;
-    uint32_t rank = 0;
-    std::string map;
-  };
-  std::vector<RcpPredicted> rcp_pred_in_;                  // under rcp_mutex_
-  std::unordered_map<uint64_t, uint32_t> rcp_pred_file_;   // package key -> rank (recording thread)
-  std::vector<std::string> rcp_pred_names_;
-  std::vector<MapCount> rcp_pred_counts_;
-  void TakePredicted(std::vector<RcpPredicted>& in) {
-    for (RcpPredicted& p : in) {
-      if (p.rank >= rcp_pred_counts_.size()) {
-        rcp_pred_counts_.resize(p.rank + 1);
-        rcp_pred_names_.resize(p.rank + 1);
-        for (MapCount& mc : rcp_pred_counts_)
-          if (mc.hits.size() != rcp_.chapters.size()) mc.Reset(rcp_.chapters.size());
-      }
-      if (rcp_pred_names_[p.rank].empty()) {
-        rcp_pred_names_[p.rank] = p.map;
-        REXLOG_INFO("gow2_renderer: chapter recipe pack: likely map {} {} - its packages are read first", p.rank + 1, p.map);
-      }
-      rcp_pred_file_[p.key] = p.rank;
-      // (review) a package whose list came before this note (the game opened it first) counts now
-      const auto it = rcp_file_ps_.find(p.key);
-      if (it != rcp_file_ps_.end()) CountPredictedFile(p.key, it->second);
-    }
-  }
-  // r070 cold start: a new map (persistent *_p.xxx, or a one-file multiplayer map mp_<name>.xxx - Gears 3 #157) starts a
-  // new count. (Review) The same map opened again (Judgment re-reads its *_P after a checkpoint, #77) is no new map, and
-  // the lists the earlier map made tier 4 drop back only once a list of the new count reaches tier 4 - so a wrong map
-  // start never demotes the chapter being played. A package list from before the new count no longer counts
-  // (rcp_map_gen_: a waiting sub-level of the old map whose list arrives late).
-  void NewRecipeMapCount(const std::string& name) {
-    if (name == rcp_map_name_) return;
-    rcp_map_name_ = name;
-    ++rcp_map_gen_;
-    rcp_game_count_.Reset(rcp_.chapters.size());
-    rcp_demote_pending_ = rcp_map_hot_now_ != 0;
-    if (!rcp_pred_names_.empty() && !IsPredictedMap(name)) DropPredictions(name);
-    REXLOG_INFO("gow2_renderer: chapter recipe pack: map {} opened (frame {}) - the map count starts again", name, frame_);
-  }
-  void DemoteMapHot() {
-    rcp_demote_pending_ = false;
-    for (uint32_t c = 0; c < uint32_t(rcp_ch_hot_.size()); ++c) {
-      if (rcp_ch_hot_[c] < kTierMap) continue;
-      if (rcp_game_count_.logged[c] == 2) continue;  // (review) reached in the new count too: still the map's
-      const uint8_t back = std::max<uint8_t>(kTierDrawn, rcp_ch_pred_[c]);  // the saved chapter stays ahead of chapter 1
-      rcp_ch_hot_[c] = back;
-      --rcp_map_hot_now_;
-      REXLOG_INFO("gow2_renderer: chapter recipe pack: list {} back to tier {} behind the new map's (frame {})",
-                  rcp_.chapters[c].name, back, frame_);
-    }
-    RecomputeRecordTiers();
-  }
-  // (Review) A record in several lists takes the highest tier of its lists - rebuilt after a list moves down (once per
-  // map change).
-  void RecomputeRecordTiers() {
-    std::fill(rcp_rec_hot_.begin(), rcp_rec_hot_.end(), uint8_t(0));
-    for (uint32_t c = 0; c < uint32_t(rcp_ch_hot_.size()); ++c)
-      if (rcp_ch_hot_[c])
-        for (uint32_t i : rcp_.chapters[c].records) rcp_rec_hot_[i] = std::max(rcp_rec_hot_[i], rcp_ch_hot_[c]);
-    rcp_need_hot_dirty_ = rcp_wait_order_dirty_ = true;
-  }
-  // (Review) The player opened a map that is neither likely map (another chapter, Horde, versus): the predictions are
-  // dropped - their lists go back to tier 1 if a marker of theirs was drawn, else to not hot - so a missed map count
-  // never leaves the chapter actually played behind them.
-  void DropPredictions(const std::string& name) {
-    bool any = false;
-    for (uint32_t c = 0; c < uint32_t(rcp_ch_pred_.size()); ++c) {
-      if (!rcp_ch_pred_[c]) continue;
-      rcp_ch_pred_[c] = 0;
-      any = true;
-      if (rcp_ch_hot_[c] != kTierSaved && rcp_ch_hot_[c] != kTierChapter1) continue;
-      rcp_ch_hot_[c] = rcp_ch_drawn_[c] ? kTierDrawn : 0;
-      if (!rcp_ch_hot_[c] && rcp_hot_chapters_) --rcp_hot_chapters_;
-    }
-    rcp_pred_file_.clear();
-    if (!any) return;
-    REXLOG_INFO("gow2_renderer: chapter recipe pack: map {} is no likely map - the saved chapter / chapter 1 lists no "
-                "longer go first", name);
-    RecomputeRecordTiers();
-  }
-  bool IsPredictedMap(const std::string& name) const {
-    for (const std::string& stem : rcp_pred_names_)
-      if (!stem.empty() && name.size() > stem.size() && name.compare(0, stem.size() + 1, stem + "_") == 0) return true;
-    return false;
-  }
-  static bool IsMapStart(const std::string& name) {  // (lower case already: layer 2 sends the lowered file name)
-    if (name.size() > 6 && name.compare(name.size() - 6, 6, "_p.xxx") == 0) return true;
-    // a one-file multiplayer map: "mp_<name>.xxx" with no further part (not a sub-level, not a _loc_ file)
-    return name.size() > 7 && name.compare(0, 3, "mp_") == 0 && name.find('_', 3) == std::string::npos;
-  }
-  std::string rcp_map_name_;                    // the map the count is for
-  uint32_t rcp_map_gen_ = 0;                    // ... its number (RcpWait::gen)
-  bool rcp_demote_pending_ = false;             // the earlier map's tier-4 lists drop once the new count has one
-  MapCount rcp_game_count_;                     // r070 cold start: the maps the game opened since its last map start
-  std::vector<uint8_t> rcp_ch_pred_;            // per list: tier 3 / 2 when it is a likely map's chapter, else 0
-  uint32_t rcp_map_hot_now_ = 0;                // lists at tier 4 now
-  bool rcp_tiered_ = false;                     // a list above tier 1 was ever set (the hot part is ordered by tier)
-  std::vector<uint8_t> rcp_ch_drawn_;           // per list: a marker of it was drawn (tier 1 when nothing else holds)
-  bool rcp_wait_order_dirty_ = false;           // rcp_waiting_ needs OrderHot
-  size_t rcp_waiting_sorted_n_ = 0;             // ... its entries up to here are in order
-  bool rcp_need_hot_dirty_ = false;             // the translation queue needs its hot records moved to the front
-  uint64_t rcp_ready_left_ = 0;  // job 633: for the shader note
-  // Job 641 (--gow2_renderer_prepare_all): build the whole pack, then save and exit.
-  bool prepare_all_ = false;
-  std::chrono::steady_clock::time_point prepare_t0_{}, prepare_quiet_since_{}, prepare_written_{};
-  uint64_t prepare_last_made_ = UINT64_MAX;
-  std::chrono::steady_clock::time_point prepare_progress_at_{};  // GitHub #443: when `made` last went up
- public:
-  std::atomic<bool> prepare_reading_done_{false};
-  std::atomic<uint64_t> prepare_files_{0};
- private:
-  void PrepareAllStep() {
-    const auto now = std::chrono::steady_clock::now();
-    const uint64_t total = rcp_records_.size();
-    const uint64_t left = backend_->PipelineJobsLeft();
-    const uint64_t asked = rcp_n_.queued + rcp_n_.known + rcp_n_.failed + rcp_n_.no_gs;
-    const uint64_t made = asked > left ? asked - left : 0;
-    const bool reading = !prepare_reading_done_.load(std::memory_order_acquire);
-    bool inbox = false;
-    {
-      std::lock_guard<std::mutex> lock(rcp_mutex_);
-      inbox = !rcp_in_.empty();
-    }
-    // Nothing more can be built: the reading is done, every shader it found is in, nothing waits to be translated or
-    // queued (records still waiting are for shaders no package holds), and the workers are idle - for 3 s.
-    // GitHub #443 (Steam Deck log: one pipeline took the driver 213 s - "Building shaders 99% (1 left)" for minutes):
-    // when everything else is done and only a few pipelines (at most 4) have been in the driver with no progress for
-    // 30 s, preparing finishes anyway; those few are built in the background on the next play.
-    if (made != prepare_last_made_ || !prepare_progress_at_.time_since_epoch().count()) prepare_progress_at_ = now;
-    const bool only_slow_left = left > 0 && left <= 4 && now - prepare_progress_at_ >= std::chrono::seconds(30);
-    const bool quiet = !reading && !inbox && rcp_need_.empty() && rcp_ready_left_ == 0 && (left == 0 || only_slow_left) &&
-                       cache_->PendingCount() == 0 && rec_waiting_.empty() &&  // 0.6.1: no shader still being converted
-                       cache_->LaterOutstanding() == 0;  // r070 (review): nor translated in the background
-    if (made != prepare_last_made_ || !quiet) prepare_quiet_since_ = now;
-    if (only_slow_left && quiet && now - prepare_quiet_since_ >= std::chrono::seconds(3))
-      REXLOG_INFO("gow2_renderer: prepare all: {} pipeline(s) still in the graphics driver after 30 s without progress - "
-                  "finishing now; they are built in the background on the next play (GitHub #443)", left);
-    prepare_last_made_ = made;
-    // "<done> <total> <state> <seconds>[ <pipelines left>]" - the launcher reads it (page.cpp's bar, play.cpp's result)
-    auto write = [&](uint64_t done, const char* state, uint64_t still_left = 0) {
-      std::ofstream f(cache_->Dir() / "prepare-progress.txt", std::ios::trunc);
-      f << done << ' ' << total << ' ' << state << ' ' << uint64_t(MsSince(prepare_t0_) / 1000.0);
-      if (still_left) f << ' ' << still_left;
-      f << '\n';
-    };
-    if (now - prepare_written_ >= std::chrono::milliseconds(500)) {
-      write(std::min(made, total), reading ? "reading" : "building");
-      prepare_written_ = now;
-    }
-    if (!quiet || now - prepare_quiet_since_ < std::chrono::seconds(3)) return;
-    write(std::min(made, total), "saving");
-    backend_->SavePipelinesNow();
-    const gpu::BackendStats& bs = backend_->Stats();
-    REXLOG_INFO("gow2_renderer: prepare all: done - {} of {} recipe pipelines made ({} queued, {} already there, {} "
-                "failed; {} still waiting for a shader no package holds) in {:.1f} s, {} packages read; {} built by the "
-                "driver ({:.0f} ms driver time in all); library saved",
-                made, total, rcp_n_.queued, rcp_n_.known, rcp_n_.failed, rcp_waiting_.size(), MsSince(prepare_t0_) / 1000.0,
-                prepare_files_.load(), bs.pipelines_built_async, bs.pipeline_async_ms);
-    // GitHub #443 (to-do list 25 Nov): finishing with a few pipelines still in the driver is not "done" - those few are built
-    // on the next play and can hitch there once. "deferred" + how many, so the launcher says so instead of promising
-    // chapters without any building.
-    if (left)
-      write(std::min(made, total), "deferred", left);
-    else
-      write(total, "done");
-    std::fflush(nullptr);
-    std::_Exit(0);  // like prepare_only: nothing of the process needs a clean shutdown
-  }
-  // ---- 0.6.1: wanted records. Layer 2's reader sends, for each package it has read, the keys of the pixel shaders
-  // in it (OnPrebuildFileShaders), and tells when the GAME opens a package (OnPrebuildGameOpened). A record whose pixel
-  // shader is in a package the game has opened is wanted for good; records without a pixel shader (depth only: cheap
-  // for the driver, and no package names them) are all wanted once a level package is opened. ----
-  struct RcpFile {
-    uint64_t key = 0;
-    std::vector<uint64_t> ps;  // the pixel-shader keys in it that a record needs
-  };
-  struct RcpOpened {
-    uint64_t key = 0;
-    bool level = false;
-    std::string name;
-  };
-  std::vector<RcpFile> rcp_files_in_;      // under rcp_mutex_ (from the reader)
-  std::vector<RcpOpened> rcp_opened_in_;   // under rcp_mutex_ (from the game's file thread)
-  // Recording thread from here on.
-  std::unordered_map<uint64_t, std::vector<uint64_t>> rcp_file_ps_;  // package -> its needed pixel-shader keys
-  struct RcpWait {
-    std::string name;
-    bool level = false;  // #437: a map package (sp_ / spe_ / mp_)
-    uint32_t gen = 0;    // r070 cold start: the map count it was opened in (rcp_map_gen_)
-  };
-  std::unordered_map<uint64_t, RcpWait> rcp_file_wait_;              // opened by the game, its list not here yet
-  bool rcp_current_first_ = false;                                   // #437: --gow2_renderer_recipe_pack_current_first
-  bool rcp_last_cap_blocked_ = false;  // r070: the last scan had ready records waiting for a free job
-  uint64_t rcp_last_finished_ = 0;     // r070: cache_->FinishedJobs() at the last scan
-  bool rcp_async_ = false;   // r070: --gow2_renderer_recipe_translate_async (the pack's shaders on background threads)
-  std::unordered_set<uint64_t> rcp_file_marked_;                     // its records are wanted already
-  std::vector<uint8_t> rcp_rec_want_;
-  uint64_t rcp_want_n_ = 0, rcp_want_left_ = 0;  // wanted records; of those, not handed to the pipeline workers yet
-  bool rcp_want_dirty_ = false;                  // a wanted record went to the back of the translation queue
-  bool rcp_want_only_ = false;                   // in a chapter hold
-  bool chapter_hold_on_ = false;                 // --gow2_renderer_chapter_hold, with a recipe pack
-  bool ch_level_opened_ = false;                 // the game opened a level package since the last loading run's end
-  std::vector<gpu::GraphicsPipelineDesc> rcp_want_jobs_;  // wanted records' pipelines handed to the workers
-  uint64_t rcp_depth_lists_ = UINT64_MAX;                 // chapter lists started when the depth-only records were marked
-  uint32_t ch_heavy_run_ = 0;                             // frames in a row with 64+ draws
-  size_t PruneWantedJobs() {  // drops the built ones; returns how many are still being built
-    size_t keep = 0;
-    for (size_t k = 0; k < rcp_want_jobs_.size(); ++k)
-      if (backend_->PipelinePending(rcp_want_jobs_[k])) {
-        if (keep != k) rcp_want_jobs_[keep] = rcp_want_jobs_[k];
-        ++keep;
-      }
-    rcp_want_jobs_.resize(keep);
-    return keep;
-  }
-  void RecipeDone(uint32_t i) {
-    if (rcp_state_[i] != 2 && rcp_rec_want_[i] && rcp_want_left_) --rcp_want_left_;
-    rcp_state_[i] = 2;
-  }
-  bool WantRecipeRecord(uint32_t i) {
-    if (rcp_rec_want_[i]) return false;
-    rcp_rec_want_[i] = 1;
-    ++rcp_want_n_;
-    if (rcp_state_[i] == 2) return true;
-    ++rcp_want_left_;
-    rcp_active_[i] = 1;  // also when its chapter list has not started
-    if (rcp_state_[i] == 0) {
-      rcp_state_[i] = 1;
-      rcp_need_.push_back(i);
-    }
-    rcp_want_dirty_ = true;
-    return true;
-  }
-  void WantRecipeFile(uint64_t key, const std::vector<uint64_t>& ps, const std::string& name) {
-    if (!rcp_file_marked_.insert(key).second) return;
-    uint32_t records = 0, fresh = 0;
-    for (const uint64_t h : ps) {
-      const auto it = rcp_by_ps_.find(h);
-      if (it == rcp_by_ps_.end()) continue;
-      for (const uint32_t i : it->second) {
-        ++records;
-        fresh += WantRecipeRecord(i) ? 1 : 0;
-      }
-    }
-    if (records)
-      REXLOG_INFO("gow2_renderer: chapter recipe pack: the game opened {} (frame {}) - {} of its pixel shaders are in "
-                  "recipes, {} recipe pipelines wanted, {} of them new; {} wanted in all, {} not handed to the workers",
-                  name, frame_, ps.size(), records, fresh, rcp_want_n_, rcp_want_left_);
-  }
-  void TakeRecipeFiles(std::vector<RcpFile>& files, std::vector<RcpOpened>& opened) {
-    for (RcpFile& f : files) {
-      std::vector<uint64_t>& list = rcp_file_ps_[f.key];
-      list = std::move(f.ps);
-      if (!rcp_pred_file_.empty()) CountPredictedFile(f.key, list);  // r070 cold start: a likely map's package
-      const auto w = rcp_file_wait_.find(f.key);
-      if (w == rcp_file_wait_.end()) continue;
-      if (chapter_hold_on_) WantRecipeFile(f.key, list, w->second.name);
-      if (rcp_current_first_ && w->second.level && w->second.gen == rcp_map_gen_) HotRecipeChaptersOfFile(list, w->second.name);
-      rcp_file_wait_.erase(w);
-    }
-    for (const RcpOpened& o : opened) {
-      if (rcp_current_first_ && o.level && IsMapStart(o.name)) NewRecipeMapCount(o.name);  // r070 cold start
-      if (!chapter_hold_on_) {  // #437: only the current-chapter ordering
-        if (!rcp_current_first_ || !o.level) continue;
-        const auto it = rcp_file_ps_.find(o.key);
-        if (it != rcp_file_ps_.end()) HotRecipeChaptersOfFile(it->second, o.name);
-        else rcp_file_wait_.insert_or_assign(o.key, RcpWait{o.name, true, rcp_map_gen_});
-        continue;
-      }
-      if (o.level) {
-        ch_level_opened_ = true;
-        if (rcp_depth_lists_ != rcp_n_.chapters_on) {  // (review) of the lists started so far only; again when more start
-          rcp_depth_lists_ = rcp_n_.chapters_on;
-          uint32_t n = 0;
-          for (uint32_t i = 0; i < uint32_t(rcp_records_.size()); ++i)
-            if (!(rcp_records_[i].flags & 1) && rcp_active_[i]) n += WantRecipeRecord(i) ? 1 : 0;
-          if (n)
-            REXLOG_INFO("gow2_renderer: chapter recipe pack: a level package is opened ({}) - {} more recipe pipelines "
-                        "without a pixel shader (of the {} lists started) are wanted", o.name, n, rcp_n_.chapters_on);
-        }
-      }
-      const auto it = rcp_file_ps_.find(o.key);
-      if (it != rcp_file_ps_.end()) {
-        WantRecipeFile(o.key, it->second, o.name);
-        if (rcp_current_first_ && o.level) HotRecipeChaptersOfFile(it->second, o.name);
-      } else {
-        rcp_file_wait_.insert_or_assign(o.key, RcpWait{o.name, o.level, rcp_map_gen_});
-      }
-    }
-  }
-  // A package the game opened whose shader list has not come (still queued or being read), or anything in the inbox.
-  bool RecipeFilesPending() {
-    if (!rcp_file_wait_.empty()) return true;
-    std::lock_guard<std::mutex> lock(rcp_mutex_);
-    return !rcp_in_.empty() || !rcp_files_in_.empty() || !rcp_opened_in_.empty() || !rcp_pred_in_.empty();
-  }
-  // The wanted records not handed to the pipeline workers yet. `coming`: still to translate, or their shaders are here
-  // (or being converted) and they wait for a job; `missing`: a shader no package has brought. `promote`: shaders still
-  // being converted in the background (Vulkan, async) go to the front of the workers' queue.
-  void CountWantedRecipes(uint64_t& coming, uint64_t& missing, bool promote) {
-    coming = missing = 0;
-    for (const uint32_t i : rcp_need_)
-      if (rcp_state_[i] == 1 && rcp_rec_want_[i]) ++coming;
-    for (const uint32_t i : rcp_waiting_) {
-      if (rcp_state_[i] != 3 || !rcp_rec_want_[i]) continue;
-      const PipelineRecord& r = rcp_records_[i];
-      const rr::GuestShader* vsg = cache_->Find(r.vs_hash, true, r.tess_n);
-      const rr::GuestShader* psg = (r.flags & 1) ? cache_->Find(r.ps_hash, false, (r.flags >> 2) & 1) : nullptr;
-      if (!vsg || ((r.flags & 1) && !psg)) {
-        // r070 (review): a shader still being translated in the background is coming, not missing (else a hold ends
-        // early as "all built")
-        const bool vs_coming = vsg || cache_->LaterQueued(r.vs_hash, true, r.tess_n);
-        const bool ps_coming = !(r.flags & 1) || psg || cache_->LaterQueued(r.ps_hash, false, (r.flags >> 2) & 1);
-        if (vs_coming && ps_coming) ++coming;
-        else ++missing;
-        continue;
-      }
-      if (vsg->state == rr::ShaderState::kFailed || (psg && psg->state == rr::ShaderState::kFailed)) continue;
-      ++coming;
-      if (promote) {
-        if (vsg->state == rr::ShaderState::kPending) cache_->Promote(*vsg);
-        if (psg && psg->state == rr::ShaderState::kPending) cache_->Promote(*psg);
-      }
-    }
-  }
- public:
-  void OnPrebuildFileShaders(uint64_t key, const uint64_t* ps, size_t n) {  // any thread (layer 2's reader)
-    if (!rcp_on_ || (!chapter_hold_on_ && !rcp_current_first_)) return;  // (set in Init, before the reader starts)
-    RcpFile f;
-    f.key = key;
-    for (size_t i = 0; i < n; ++i)
-      if (rcp_ps_.count(ps[i])) f.ps.push_back(ps[i]);  // read-only after Init
-    std::sort(f.ps.begin(), f.ps.end());
-    f.ps.erase(std::unique(f.ps.begin(), f.ps.end()), f.ps.end());
-    std::lock_guard<std::mutex> lock(rcp_mutex_);
-    rcp_files_in_.push_back(std::move(f));
-  }
-  void OnPrebuildGameOpened(uint64_t key, bool level, const char* name) {  // any thread (the game's file opens)
-    if (!rcp_on_ || (!chapter_hold_on_ && !rcp_current_first_)) return;
-    if (!chapter_hold_on_ && !level) return;  // #437 alone needs only the map packages
-    RcpOpened o;
-    o.key = key;
-    o.level = level;
-    o.name = name ? name : "";
-    std::lock_guard<std::mutex> lock(rcp_mutex_);
-    if (rcp_opened_in_.size() < 100000) rcp_opened_in_.push_back(std::move(o));
-  }
- private:
-  uint64_t CountReadyRecipes() {
-    uint64_t n = 0;
-    for (const uint32_t i : rcp_waiting_) {
-      if (rcp_state_[i] != 3) continue;
-      if (rcp_hot_chapters_ && !rcp_rec_hot_[i]) continue;  // job 634: only the area being played, while one is
-      const PipelineRecord& r = rcp_records_[i];
-      const rr::GuestShader* vsg = cache_->Find(r.vs_hash, true, r.tess_n);
-      if (!vsg || !vsg->ready()) continue;
-      if (r.flags & 1) {
-        const rr::GuestShader* psg = cache_->Find(r.ps_hash, false, (r.flags >> 2) & 1);
-        if (!psg || !psg->ready() || (dxil_twin_on_ && psg->dxbc != vsg->dxbc)) continue;
-      }
-      ++n;
-    }
-    return n;
-  }
-  struct {
-    uint64_t vs_rebuilt = 0, ps_found = 0, queued = 0, known = 0, failed = 0, no_gs = 0, chapters_on = 0;
-    uint64_t idle_slices = 0;  // job 617
-    uint64_t async_queued = 0, async_adopted = 0;  // r070: --gow2_renderer_recipe_translate_async
-    uint64_t yielded = 0, idle_yields = 0;  // perf072: draw-path drains left to idle time / idle slices given to query answers
-  } rcp_n_;
-  bool recipe_yield_ = false;  // perf072: --gow2_renderer_recipe_yield
-  uint64_t rcp_logged_frame_ = 0, rcp_logged_done_ = 0, rcp_logged_found_ = 0;
-  uint32_t rcp_clean_frames_ = 0;  // job 613: frames in a row with no skipped draw
-  uint64_t rcp_list_started_frame_ = 0;  // job 613: frame the last chapter list started
-
   // Patch 0051 (Gears 3 13:31: a no-cache start froze 22 s - 192 shaders compiled one after another on the draw
   // thread, ~170 ms each, while the compile threads sat idle): before a draw waits for its shader, the shaders of the
   // draws already queued behind it (the rest of this frame, as far as the PM4 processor has got) are looked up, so
@@ -16631,22 +15236,6 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
           last_gpl_report = std::move(gpl);
         }
       }
-      if (prebuild_on_ && (pb_.prebuild_offered != prebuild_logged_offered_ ||
-                           pb_.new_ps_pipelines != prebuild_logged_new_ps_)) {  // patch 0068
-        REXLOG_INFO("gow2_renderer: frames {}-{}: shader prebuild (patch 0068): {} pixel shaders from opened packages, {} "
-                    "already known, {} queued, {} sent to the driver, {} not translatable, {} dropped (variant), {} "
-                    "waiting | warm-only pipelines built {} ({:.0f} ms in the driver), failed {} | new draw pipelines "
-                    "with a pixel shader {}, its shader prebuilt {} | variants drawn: whole {} / code only {} | not in "
-                    "the chapter recipes {} (totals so far)",
-                    frame_ - uint64_t(log_every_) + 1, frame_, pb_.prebuild_offered, pb_.prebuild_known,
-                    pb_.prebuild_queued, prebuild_sent_.load(), prebuild_untranslated_.load(), prebuild_dropped_.load(),
-                    PrebuildWaiting(), bs.pipelines_warmed, bs.pipeline_warm_ms, bs.pipelines_warm_failed,
-                    pb_.new_ps_pipelines, pb_.new_ps_prebuilt, prebuild_variant_hits_[0].load(),
-                    prebuild_variant_hits_[1].load(), prebuild_not_recipe_.load());
-        SaveVariantCounts();  // patch 0069
-        prebuild_logged_offered_ = pb_.prebuild_offered;
-        prebuild_logged_new_ps_ = pb_.new_ps_pipelines;
-      }
       if (stats_.created_seen != created_logged_.created_seen ||
           stats_.new_draw_pipelines != created_logged_.new_draw_pipelines) {
         REXLOG_INFO("gow2_renderer: frames {}-{}: shaders the game created (patch 0066): {} seen, {} already known, {} "
@@ -17133,21 +15722,10 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
   double hold_left_ms_ = 0.0;
   double hold_cap_ms_ = 0.0;     // patch 0064: this hold's longest wait
   bool hold_this_frame_ = false;
-  // 0.6.1 chapter hold: this frame's hold is the chapter's; frames in a row under 64 draws; the window after a level's
-  // loading run and its budget; the wanted count at the window's last count.
-  bool chapter_hold_ = false;
   uint32_t spv_backlog_threads_ = UINT32_MAX;  // what the shader cache was last told (async SPIR-V)
   uint32_t spv_low_frames_ = 0;                // frames in a row under 64 draws
-  uint32_t ch_low_run_ = 0;
-  std::chrono::steady_clock::time_point ch_window_until_{};
-  double ch_hold_left_ms_ = 0.0;
-  uint64_t ch_want_seen_ = UINT64_MAX;
   bool hold_in_window_ = false;  // patch 0064: within the load window (uses the load budget)
   FrameStats created_logged_;    // patch 0066: the counters at the last log line
-  size_t PrebuildWaiting() {  // patch 0068
-    std::lock_guard<std::mutex> lock(prebuild_mutex_);
-    return prebuild_queue_.size();
-  }
   uint64_t pre_logged_ = 0;
   size_t CreatedQueued() {
     std::lock_guard<std::mutex> lock(created_mutex_);
@@ -17502,17 +16080,6 @@ bool g_renderer_presents = false;  // 5C-2: set once at install (before the GPU 
 ShadowRenderer* g_release_target = nullptr;  // job 171: set once at install, like g_renderer_presents
 }  // namespace
 
-bool XenosPrebuildWanted() { return g_release_target && g_release_target->PrebuildWanted(); }  // patch 0068
-void XenosPrebuildPixelShaders(const XenosPrebuildShaderRef* items, size_t count) {  // 0.6.3 (r61 #2)
-  if (g_release_target && items && count) g_release_target->OnPrebuildPixelShaders(items, count);
-}
-bool XenosPrebuildVertexShader(const void* be_ucode, uint32_t size_bytes, bool report_match) {  // notes/78 C3
-  return g_release_target && g_release_target->OnPrebuildVertexShader(be_ucode, size_bytes, report_match);
-}
-bool XenosPrebuildPixelWanted(uint64_t key) {  // 0.6.3
-  return g_release_target && g_release_target->PrebuildPixelWanted(key);
-}
-uint64_t XenosPrebuildSelectiveKey() { return g_release_target ? g_release_target->PrebuildSelectiveKey() : 0; }  // 0.6.3
 uint32_t XenosUsableProcessors() {  // 0.6.3
   static const uint32_t n = [] {
     const uint32_t hw = std::max(1u, std::thread::hardware_concurrency());
@@ -17540,34 +16107,11 @@ uint32_t XenosUsableProcessors() {  // 0.6.3
       source = "hardware_concurrency";
     }
     REXLOG_INFO("pc: {} logical processor(s) usable by this process (from the {}; {} in the PC) - small-CPU defaults "
-                "(8 or fewer) for the shader prebuild and pipeline workers {}",
+                "(8 or fewer) for the pipeline workers {}",
                 count, source, hw, count <= 8 ? "ON" : "off");
     return count;
   }();
   return n;
-}
-bool XenosRendererInPlay() {  // 0.6.3
-  const int64_t last = g_play_frame_ms.load(std::memory_order_relaxed);
-  return last && PlayClockMs() - last < 500;
-}
-void XenosPrebuildAtStartDone(uint64_t files) {  // job 641
-  if (g_release_target) {
-    g_release_target->prepare_files_.store(files);
-    g_release_target->prepare_reading_done_.store(true, std::memory_order_release);
-  }
-  REXLOG_INFO("ue3_shader_prebuild_at_start: every queued file read ({} in all)", files);
-}
-void XenosPrebuildFileShaders(uint64_t file_key, const uint64_t* pixel_keys, size_t count) {  // 0.6.1
-  if (g_release_target) g_release_target->OnPrebuildFileShaders(file_key, pixel_keys, count);
-}
-void XenosPrebuildGameOpened(uint64_t file_key, bool level, const char* name) {  // 0.6.1
-  if (g_release_target) g_release_target->OnPrebuildGameOpened(file_key, level, name);
-}
-void XenosPrebuildPredictedMap(uint64_t file_key, uint32_t rank, const char* map) {  // r070 cold start
-  if (g_release_target) g_release_target->OnPrebuildPredictedMap(file_key, rank, map);
-}
-uint64_t XenosPrebuildVariantHits(uint32_t variant) {                                           // patch 0068
-  return g_release_target ? g_release_target->PrebuildVariantHits(variant) : 0;
 }
 
 void XenosGuestShaderCreated(bool is_vertex, uint32_t guest_address, uint32_t size_bytes) {  // patch 0066
@@ -17582,8 +16126,6 @@ void XenosGuestTextureAddressed(uint32_t header, uint32_t base_address, uint32_t
 bool XenosRendererPresents() { return g_renderer_presents; }
 bool XenosRendererStrictQueries() { return g_release_target && g_release_target->StrictQueries(); }  // PR #43
 bool XenosPollRendererIdle() { return g_release_target && g_release_target->PollGpuIdle(); }          // PR #43
-bool XenosRendererRecipePackOn() { return g_release_target && g_release_target->RecipePackOn(); }    // job 617
-bool XenosRendererRecipeIdle() { return g_release_target && g_release_target->RecipeIdleWork(true); }    // job 617
 void* XenosRendererIdleEvent() { return g_release_target ? g_release_target->IdleGpuEvent() : nullptr; }
 void XenosRendererRelease() {
   if (g_release_target) g_release_target->ReleaseToGuest();

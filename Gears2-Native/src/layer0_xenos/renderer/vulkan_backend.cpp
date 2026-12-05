@@ -256,7 +256,6 @@ struct LinkedState {
 struct PipelineLib {  // one pipeline library; `done` under the backend's lib_mutex_
   VkPipeline pipeline = VK_NULL_HANDLE;
   bool done = false;
-  bool warm = false;  // built ahead by WarmPixelShader (not yet asked for by a draw)
 };
 
 struct Pipeline {
@@ -269,9 +268,6 @@ struct Pipeline {
   std::atomic<bool> failed{false};
   std::atomic<bool> promoted{false};  // 0.6.5: a queued job moved to the live queue once (as D3D12's backlog_class)
   std::atomic<bool> urged{false};     // 0.7.0: moved to the front once for a recording-thread wait (as D3D12's UrgeJob)
-  std::atomic<bool> drawn_recipe{false};  // 0.7.0: a draw needed it while it was a queued recipe job
-  std::atomic<bool> queued_recipe{false};  // 0.7.0 (review): its job was queued as a recipe job
-  std::atomic<void*> recipe_builder{nullptr};  // 0.7.0 (review): the worker's thread handle while it builds it as one
 };
 
 struct PipelineJob {
@@ -284,7 +280,6 @@ struct PipelineJob {
   // the next start, and the recording thread swaps it in for the linked one (ApplyPipelineSwaps, after a submit).
   bool cache_fill = false;
   bool live = false;  // vk_fast_first: taken from the live queue (a draw waits for it), set by the worker
-  bool recipe = false;  // 0.7.0: queued for the recipe pack (SetPipelineRecipe), not by a draw
 };
 
 struct Buffer {
@@ -877,41 +872,11 @@ class VulkanBackend final : public Backend {
             }
             {
               std::lock_guard<std::mutex> lock(job_mutex_);
-              queued.recipe = pipeline_recipe_;   // (review) a recipe record's own promotion stays a recipe job
-              if (queued.recipe) p.queued_recipe.store(true);   // 0.7.0 (review)
-              PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs unless it is one
+              PushLiveLocked(queued);
             }
             ++stats_.pipelines_promoted;
             job_cv_.notify_one();
           }
-        }
-        // 0.7.0 (as D3D12): a draw needs a pipeline the recipe pack queued - it becomes the draw's own job, so the play
-        // limit on recipe jobs never holds it (once per pipeline)
-        if (async && pending && (recipe_play_limit_ || recipe_prio_ < 0) && !pipeline_backlog_ && !pipeline_recipe_ &&
-            p.queued_recipe.load() && !p.drawn_recipe.exchange(true)) {
-          bool moved = false, found = false;
-          {
-            std::lock_guard<std::mutex> lock(job_mutex_);
-            for (auto q = jobs_.begin(); q != jobs_.end(); ++q) {
-              if (q->handle != handle || q->cache_fill) continue;
-              if (q->recipe) {
-                PipelineJob job = *q;
-                jobs_.erase(q);
-                if (recipe_queued_) --recipe_queued_;
-                job.recipe = false;
-                PushLiveLocked(job);  // behind the draws' earlier requests, ahead of the recipe jobs
-                moved = true;
-              }
-              found = true;
-              break;
-            }
-#ifdef _WIN32
-            // (review) being built at the lowered recipe priority: raised to normal for the rest of that build
-            if (!found)
-              if (void* h = p.recipe_builder.load()) SetThreadPriority(static_cast<HANDLE>(h), THREAD_PRIORITY_NORMAL);
-#endif
-          }
-          if (moved) job_cv_.notify_one();
         }
         if (async) {
           if (pending) { ++stats_.pipelines_pending_draws; *pending = true; }
@@ -945,10 +910,6 @@ class VulkanBackend final : public Backend {
         if (pipeline_backlog_) {
           backlog_jobs_.push_back(job);  // patch 0076: live requests first
         } else {
-          // 0.7.0 (review, as D3D12): a draw's own request goes ahead of the recipe pack's hot records (behind the
-          // draws' earlier ones); recipe jobs go to the back
-          job.recipe = pipeline_recipe_;
-          if (job.recipe) pipelines_[handle]->queued_recipe.store(true);   // 0.7.0 (review)
           PushLiveLocked(job);
         }
       }
@@ -986,19 +947,7 @@ class VulkanBackend final : public Backend {
     return jobs_.size() + (jobs_busy_ > backlog_busy_ ? jobs_busy_ - backlog_busy_ : 0);
   }
   void SetPipelineBacklog(bool on) override { pipeline_backlog_ = on; }  // patch 0076
-  void SetPipelineRecipe(bool on) override { pipeline_recipe_ = on; }     // 0.7.0
-  // 0.7.0 (under job_mutex_): a live job into jobs_ - a draw's own goes ahead of the recipe pack's hot records (behind
-  // the draws' earlier ones), a recipe job to the back
-  void PushLiveLocked(const PipelineJob& job) {
-    if (!job.recipe && recipe_queued_) {
-      auto pos = jobs_.end();
-      while (pos != jobs_.begin() && std::prev(pos)->recipe) --pos;
-      jobs_.insert(pos, job);
-      return;
-    }
-    if (job.recipe) ++recipe_queued_;
-    jobs_.push_back(job);
-  }
+  void PushLiveLocked(const PipelineJob& job) { jobs_.push_back(job); }  // under job_mutex_
   // A queued (not started) job for this pipeline, removed from its queue.
   bool TakeQueued(PipelineHandle handle, PipelineJob& out, bool backlog_only = false) {  // 0.6.5: backlog_only
     std::lock_guard<std::mutex> lock(job_mutex_);
@@ -1007,8 +956,6 @@ class VulkanBackend final : public Backend {
       for (auto it = q->begin(); it != q->end(); ++it)
         if (it->handle == handle && !it->cache_fill) {
           out = *it;
-          if (q == &jobs_ && out.recipe && recipe_queued_) --recipe_queued_;   // 0.7.0
-          out.recipe = false;   // taken because a draw needs it: a draw's own from now on
           q->erase(it);
           return true;
         }
@@ -1031,7 +978,7 @@ class VulkanBackend final : public Backend {
         if (TakeQueued(handle, queued, /*backlog_only=*/true)) {
           {
             std::lock_guard<std::mutex> lock(job_mutex_);
-            PushLiveLocked(queued);   // 0.7.0: ahead of recipe jobs
+            PushLiveLocked(queued);
           }
           ++stats_.pipelines_promoted;
           job_cv_.notify_one();
@@ -1047,14 +994,10 @@ class VulkanBackend final : public Backend {
           std::lock_guard<std::mutex> lock(job_mutex_);
           for (auto q = jobs_.begin(); q != jobs_.end(); ++q) {
             if (q->handle != handle || q->cache_fill) continue;
-            if (q == jobs_.begin() && q->recipe) {  // 0.7.0: already first, but no longer a recipe job (the play limit)
-              q->recipe = false;
-              if (recipe_queued_) --recipe_queued_;
+            if (q == jobs_.begin()) {
               moved = true;
-            } else if (q != jobs_.begin()) {
+            } else {
               PipelineJob job = *q;
-              if (job.recipe && recipe_queued_) --recipe_queued_;
-              job.recipe = false;
               jobs_.erase(q);
               jobs_.push_front(job);
               ++urged_jobs_;
@@ -2034,37 +1977,6 @@ class VulkanBackend final : public Backend {
     --debug_depth_;
   }
   const BackendStats& Stats() const override { return stats_; }
-  // Patch 0068 on Vulkan (gpu.h SetWarmTemplate / WarmPixelShader): with pipeline libraries a pixel shader is built
-  // ahead as its fragment-shader library alone - no template pipeline is needed, and the library is kept, so the
-  // draw's pipeline later only builds its vertex-shader library and links (no cache needed: built while loading).
-  bool SetWarmTemplate(const GraphicsPipelineDesc& d) override {
-    (void)d;
-    if (!ready_ || lost_ || !gpl_ || pipeline_stats_ || !StartWorkers()) return false;
-    {
-      std::lock_guard<std::mutex> lock(job_mutex_);
-      warm_workers_ = std::max<uint64_t>(1, options_.warm_workers);
-    }
-    static std::atomic<bool> said{false};
-    if (!said.exchange(true)) REXLOG_INFO("gow2_renderer: Vulkan: pixel shaders built ahead as pipeline libraries");
-    return true;
-  }
-  bool WarmPixelShader(std::vector<uint8_t>&& spirv) override {
-    if (!gpl_ || spirv.size() < 20 || (spirv.size() & 3)) return false;
-    std::vector<uint32_t> words(spirv.size() / 4);
-    std::memcpy(words.data(), spirv.data(), spirv.size());
-    if (words[0] != 0x07230203u) return false;  // not SPIR-V
-    {
-      std::lock_guard<std::mutex> lock(job_mutex_);
-      if (stop_workers_ || workers_.empty()) return false;
-      warm_jobs_.push_back(std::move(words));
-    }
-    job_cv_.notify_one();
-    return true;
-  }
-  uint64_t WarmJobsLeft() override {
-    std::lock_guard<std::mutex> lock(job_mutex_);
-    return warm_jobs_.size() + warm_busy_;
-  }
   std::string PipelineLibraryReport() override {  // 0.6.2
     if (!gpl_) {
       if (!options_.vk_fast_first) return "pipeline libraries: off";
@@ -2080,10 +1992,7 @@ class VulkanBackend final : public Backend {
                        gpl_libs_ ? double(gpl_lib_us_) / 1000.0 / double(gpl_libs_) : 0.0, double(gpl_lib_us_) / 1000.0, links,
                        links ? double(gpl_link_us_.load()) / 1000.0 / double(links) : 0.0, double(gpl_link_us_.load()) / 1000.0,
                        gpl_fallbacks_.load(), gpl_cache_hits_.load(), gpl_fills_.load(), double(gpl_fill_us_.load()) / 1000.0, gpl_swaps_.load(),
-                       cache_control_ ? "" : " (no cache-only builds: pipelineCreationCacheControl not enabled)") +
-           std::format("; built ahead: {} pixel-shader libraries ({:.1f} ms each), {} already there, {} failed, {} used by a draw",
-                       warm_built_.load(), warm_built_.load() ? double(warm_us_.load()) / 1000.0 / double(warm_built_.load()) : 0.0,
-                       warm_known_.load(), warm_failed_.load(), warm_used_);
+                       cache_control_ ? "" : " (no cache-only builds: pipelineCreationCacheControl not enabled)");
   }
 
  private:
@@ -2259,43 +2168,15 @@ class VulkanBackend final : public Backend {
     const int want = options_.pipeline_threads;
     const uint32_t n = want < 0 ? std::max(1u, hw * 3 / 4) : want == 0 ? std::max(1u, std::min(4u, hw / 4)) : std::clamp(uint32_t(want), 1u, hw);
     worker_count_ = n;  // read by the workers (workers_ grows while they start)
-    recipe_play_limit_ = options_.recipe_play_workers > 0 ? std::min<size_t>(size_t(options_.recipe_play_workers), n) : 0;
-    if (recipe_play_limit_ >= n) recipe_play_limit_ = 0;  // 0.7.0: no limit at all
-    // 0.7.0: a recipe job's priority (the workers run at normal): auto = below normal while limited
-    recipe_prio_ = options_.recipe_thread_priority <= -3 ? (recipe_play_limit_ ? -1 : 0)
-                                                         : std::clamp(options_.recipe_thread_priority, -2, 0);
     workers_.reserve(n);
     for (uint32_t i = 0; i < n; ++i) workers_.emplace_back([this] { Worker(); });
-    REXLOG_INFO("gow2_renderer: Vulkan pipeline workers: {} thread(s); chapter recipe pack pipelines at most {} at once "
-                "during play (0.7.0; gow2_renderer_recipe_play_workers)",
-                n, recipe_play_limit_ ? std::to_string(recipe_play_limit_) : std::string("on all workers"));
+    REXLOG_INFO("gow2_renderer: Vulkan pipeline workers: {} thread(s)", n);
     return true;
   }
-  // 0.7.0 ("Building shaders" near 64 for ~30 s at about half the frame rate in Gears 3 / Judgment): while the game is
-  // played, chapter recipe pack jobs - queued like a draw's own request - are built on at most recipe_play_limit_ workers
-  // at once, below normal priority; a draw's own job in the same queue is always taken. (Under job_mutex_.)
-  static int64_t SteadyNowMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
-  bool RecipeCapped() const {
-    return recipe_play_limit_ && recipe_busy_ >= recipe_play_limit_ &&
-           SteadyNowMs() < play_until_ms_.load(std::memory_order_relaxed);
-  }
-  bool LiveTakeable(bool recipe_capped) const {
-    return !jobs_.empty() && (!recipe_capped || recipe_queued_ < jobs_.size());  // some job in it is not a recipe job
-  }
-  void NotePlayFrame() override {  // 0.7.0 (renderer thread: a frame of play)
-    if (recipe_play_limit_) play_until_ms_.store(SteadyNowMs() + 500, std::memory_order_relaxed);
-  }
   void Worker() {
-#ifdef _WIN32
-    // 0.7.0 (review): a real handle to this thread, so a draw that needs a recipe job it builds can raise it
-    HANDLE self_handle = recipe_prio_ < 0 ? OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE, GetCurrentThreadId()) : nullptr;
-    struct CloseSelf { HANDLE h; ~CloseSelf() { if (h) CloseHandle(h); } } close_self{self_handle};
-#endif
     for (;;) {
       PipelineJob job;
-      bool backlog = false, recipe_job = false;
+      bool backlog = false;
       {
         std::unique_lock<std::mutex> lock(job_mutex_);
         // Patch 0076: live requests first; backlog jobs (start-up set, guessed pipelines) on at most half the workers,
@@ -2305,64 +2186,18 @@ class VulkanBackend final : public Backend {
         const auto fill_ok = [this] {
           return !fill_jobs_.empty() && jobs_.empty() && backlog_jobs_.empty() && backlog_busy_ < std::max<size_t>(1, worker_count_ / 2);
         };
-        // Warm libraries: when no draw waits, on at most warm_workers_ workers, before the backlog.
-        const auto warm_ok = [this] { return !warm_jobs_.empty() && jobs_.empty() && warm_busy_ < warm_workers_; };
-        // 0.7.0 (review): the cap is read ONCE per look, and the take below uses that same value (play_until_ms_ is not
-        // under the lock - a fresh read there could pick an empty queue)
-        bool cap_seen = false;
-        const auto ready = [&] { cap_seen = RecipeCapped(); return stop_workers_ || LiveTakeable(cap_seen) || warm_ok() || backlog_ok() || fill_ok(); };
-        while (!ready()) {
-          // 0.7.0: recipe jobs held only by the play limit - look again every 100 ms (the limit ends half a second after
-          // the last frame of play, with no notification)
-          if (recipe_play_limit_ && recipe_queued_) job_cv_.wait_for(lock, std::chrono::milliseconds(100));
-          else job_cv_.wait(lock);
-        }
+        job_cv_.wait(lock, [&] { return stop_workers_ || !jobs_.empty() || backlog_ok() || fill_ok(); });
         if (stop_workers_) return;
-        if (warm_ok()) {
-          std::vector<uint32_t> words = std::move(warm_jobs_.front());
-          warm_jobs_.pop_front();
-          ++warm_busy_;
-          lock.unlock();
-          BuildWarm(words);
-          lock.lock();
-          --warm_busy_;
-          job_cv_.notify_one();
-          continue;
-        }
-        const bool recipe_capped = cap_seen;  // 0.7.0 (review): what ready() decided on
-        backlog = !LiveTakeable(recipe_capped);
+        backlog = jobs_.empty();
         auto& q = !backlog ? jobs_ : !backlog_jobs_.empty() ? backlog_jobs_ : fill_jobs_;
-        if (!backlog && recipe_capped && q.front().recipe) {  // 0.7.0: the first job that is not a recipe job
-          auto it = q.begin();
-          while (it->recipe) ++it;
-          job = *it;
-          q.erase(it);
-        } else {
-          job = q.front();
-          q.pop_front();
-          if (&q == &jobs_ && job.recipe && recipe_queued_) --recipe_queued_;   // 0.7.0
-        }
-        recipe_job = !backlog && job.recipe;  // 0.7.0
+        job = q.front();
+        q.pop_front();
         ++jobs_busy_;
         if (backlog) ++backlog_busy_;
-        if (recipe_job) ++recipe_busy_;
       }
       const auto t0 = std::chrono::steady_clock::now();
       job.live = !backlog;
-#ifdef _WIN32
-      const bool lowered = recipe_job && recipe_prio_ < 0;  // 0.7.0: a recipe pack job at its own priority
-      Pipeline* rp = lowered && !job.cache_fill ? pipelines_[job.handle].get() : nullptr;   // (as Build reaches it)
-      if (lowered) {
-        if (rp && self_handle) rp->recipe_builder.store(self_handle);   // (review) a draw that needs it can raise it
-        SetThreadPriority(GetCurrentThread(), recipe_prio_ == -1 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_LOWEST);
-        if (rp && rp->drawn_recipe.load()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);   // needed already
-      }
-#endif
       Build(job);
-#ifdef _WIN32
-      if (rp) rp->recipe_builder.store(nullptr);
-      if (lowered) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-#endif
       const uint64_t us = uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
       if (job.cache_fill) {
         gpl_fill_us_.fetch_add(us);  // 0.6.5: kept out of the game's pipeline counts
@@ -2379,10 +2214,9 @@ class VulkanBackend final : public Backend {
         std::lock_guard<std::mutex> lock(job_mutex_);
         --jobs_busy_;
         if (backlog) --backlog_busy_;
-        if (recipe_job) --recipe_busy_;  // 0.7.0
         if (job.cache_fill && fills_left_) --fills_left_;
       }
-      if (backlog || (recipe_job && recipe_play_limit_)) job_cv_.notify_one();  // a backlog / recipe slot is free again
+      if (backlog) job_cv_.notify_one();  // a backlog slot is free again
     }
   }
   static VkCompareOp Compare(CompareFunc f) { return VkCompareOp(uint32_t(f)); }  // same order as VkCompareOp
@@ -2616,10 +2450,6 @@ class VulkanBackend final : public Backend {
     PipelineLib& e = it->second;  // (node-based maps: the reference stays valid while others insert)
     if (!fresh) {
       lib_cv_.wait(lock, [&e] { return e.done; });
-      if (e.warm) {  // the first draw to use a library built ahead
-        e.warm = false;
-        ++warm_used_;
-      }
       return e.pipeline;
     }
     lock.unlock();
@@ -2675,48 +2505,6 @@ class VulkanBackend final : public Backend {
     for (const uint32_t v : w) h = (h ^ v) * 0x100000001b3ull;
     return h ^ w.size();
   }
-  // A warm job (worker thread): the pixel shader's fragment-shader library at one sample (the draws' common case).
-  void BuildWarm(std::vector<uint32_t>& words) {
-    RemapBindings(words, ShaderStage::kPixel);
-    const std::tuple<uint64_t, uint32_t> key{SpvHash(words), uint32_t(VK_SAMPLE_COUNT_1_BIT)};
-    {
-      std::lock_guard<std::mutex> lock(lib_mutex_);
-      if (lib_fs_.count(key)) {
-        warm_known_.fetch_add(1, std::memory_order_relaxed);
-        return;
-      }
-    }
-    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    mi.codeSize = words.size() * 4;
-    mi.pCode = words.data();
-    VkShaderModule module = VK_NULL_HANDLE;
-    if (vk_.vkCreateShaderModule(device_, &mi, nullptr, &module) != VK_SUCCESS) {
-      warm_failed_.fetch_add(1, std::memory_order_relaxed);
-      return;
-    }
-    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;  // (the same struct the draws give: only the sample count set)
-    const auto t0 = std::chrono::steady_clock::now();
-    bool made = false;
-    LibraryFor(lib_fs_, key, [&] {
-      made = true;
-      return FragmentLibrary(module, ms);
-    });
-    vk_.vkDestroyShaderModule(device_, module, nullptr);  // (a library keeps its own compiled code)
-    if (!made) {
-      warm_known_.fetch_add(1, std::memory_order_relaxed);
-      return;
-    }
-    {
-      std::lock_guard<std::mutex> lock(lib_mutex_);
-      PipelineLib& e = lib_fs_[key];
-      if (e.pipeline) e.warm = true;
-      else warm_failed_.fetch_add(1, std::memory_order_relaxed);
-    }
-    warm_built_.fetch_add(1, std::memory_order_relaxed);
-    warm_us_.fetch_add(uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count()),
-                       std::memory_order_relaxed);
-  }
   // The pipeline of `job`, linked from its four libraries (0 = one of them or the link failed).
   VkPipeline BuildLinked(const PipelineJob& job, const VkPipelineInputAssemblyStateCreateInfo& ia,
                          const VkPipelineRasterizationStateCreateInfo& rs, const VkPipelineMultisampleStateCreateInfo& ms,
@@ -2762,8 +2550,7 @@ class VulkanBackend final : public Backend {
     // state is not part of it (dynamic rendering, no sample shading: review), so the sample count is not in the key.
     // 0.6.5 (review): the multisample state is given to the fragment-shader library too, the same as to the output
     // library (required where the shader reads the sample index - sample shading); the sample count is in the key.
-    // Warm libraries: keyed by the SPIR-V's hash, not the module, so one built ahead from a package's pixel shader
-    // (WarmPixelShader, its own module, destroyed after) is found by the draw's own module of the same words.
+    // Keyed by the SPIR-V's hash, not the module, so equal pixel shaders from different modules share one library.
     const std::tuple<uint64_t, uint32_t> fs_key{job.modules[1] ? job.ps_hash : 0u, uint32_t(ms.rasterizationSamples)};
     const VkPipeline fs_lib = LibraryFor(lib_fs_, fs_key, [&] {
       return FragmentLibrary(job.modules[1], ms);
@@ -3922,10 +3709,8 @@ class VulkanBackend final : public Backend {
         std::lock_guard<std::mutex> lock(job_mutex_);
         stop_workers_ = true;
         jobs_.clear();
-        recipe_queued_ = 0;   // 0.7.0
         backlog_jobs_.clear();
         fill_jobs_.clear();
-        warm_jobs_.clear();
         fills_left_ = 0;
       }
       job_cv_.notify_all();
@@ -4948,12 +4733,6 @@ class VulkanBackend final : public Backend {
   std::deque<PipelineJob> backlog_jobs_;  // patch 0076: start-up backlog / guessed pipelines, after live requests
   std::deque<PipelineJob> fill_jobs_;  // 0.6.5: whole builds for the pipeline cache (after links), last of all
   bool pipeline_backlog_ = false;
-  bool pipeline_recipe_ = false;   // 0.7.0: SetPipelineRecipe (recording thread)
-  size_t recipe_queued_ = 0;       // 0.7.0 (under job_mutex_): recipe jobs in jobs_
-  size_t recipe_busy_ = 0;         // 0.7.0 (under job_mutex_): recipe jobs being built
-  size_t recipe_play_limit_ = 0;   // 0.7.0: 0 = no limit (set before the workers start)
-  int recipe_prio_ = 0;            // 0.7.0: -2 lowest, -1 below normal, 0 normal
-  std::atomic<int64_t> play_until_ms_{0};  // 0.7.0: NotePlayFrame
   // 0.6.1: the game's occlusion queries (see BeginOcclusionQuery).
   static constexpr uint32_t kGqBlock = 256, kGqBlocks = 128, kGqMaxParts = 256;
   struct GameQueryPart {
@@ -5057,13 +4836,6 @@ class VulkanBackend final : public Backend {
   std::map<std::tuple<uint64_t, uint32_t>, PipelineLib> lib_fs_;  // (SPIR-V hash, samples)
   std::map<std::string, PipelineLib> lib_out_;
   uint64_t gpl_libs_ = 0, gpl_lib_us_ = 0;  // under lib_mutex_
-  uint64_t warm_used_ = 0;                  // under lib_mutex_: libraries built ahead that a draw then used
-  // Warm libraries (patch 0068 on Vulkan): pixel shaders from the game's packages, built ahead as fragment-shader
-  // libraries by the pipeline workers - after live requests, before the start-up backlog (as D3D12's warm-only pipelines).
-  std::deque<std::vector<uint32_t>> warm_jobs_;  // under job_mutex_: SPIR-V words
-  uint64_t warm_busy_ = 0;                       // under job_mutex_
-  uint64_t warm_workers_ = 3;                    // under job_mutex_ (options_.warm_workers)
-  std::atomic<uint64_t> warm_built_{0}, warm_known_{0}, warm_failed_{0}, warm_us_{0};
   std::atomic<uint64_t> gpl_links_{0}, gpl_link_us_{0}, gpl_fallbacks_{0};
   std::atomic<uint64_t> gpl_cache_hits_{0}, gpl_fills_{0}, gpl_fill_us_{0}, gpl_swaps_{0};
   std::atomic<uint64_t> fast_built_{0};  // vk_fast_first: built unoptimised first

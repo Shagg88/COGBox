@@ -175,29 +175,6 @@ class ShaderCache {
     const auto it = map.find(key);
     return it == map.end() ? nullptr : it->second.get();
   }
-  // r070 (job b2398q: the chapter recipe pack's shaders were translated on the renderer thread, ~20% of it during the
-  // cold-start "Building shaders" burst - Gears 3 ~10.2 ms a frame against ~8.2 after it): a shader translated on a
-  // background thread (decode, analysis, DXBC / SPIR-V as the start-up warm-up's workers do) and taken into this cache
-  // later by AdoptLater on the caller's thread. Returns kQueued (also when it is already queued), kFull (try again
-  // later) or kNotTaken (not the DXBC path, an override / PCSS / dump shader, already in the cache: use Get()).
-  enum class Later { kQueued, kFull, kNotTaken };
-  Later TranslateLater(uint64_t ucode_hash, const uint32_t* dwords, size_t dword_count, bool is_vertex,
-                       uint32_t tess_quad_segments = 0);
-  // Takes the finished background translations into the cache (the caller's thread - the one that calls Get), for at
-  // most budget_ms (at least one). Returns how many were taken.
-  uint32_t AdoptLater(double budget_ms);
-  // Background translations queued or finished but not adopted yet.
-  size_t LaterOutstanding() const { return later_outstanding_; }
-  // This shader is queued or translated in the background, not adopted yet (review r070: Find() is null for it, but it
-  // is coming - not "no package has brought it").
-  bool LaterQueued(uint64_t ucode_hash, bool is_vertex, uint32_t tess_quad_segments = 0) const {
-    return later_keys_[is_vertex ? 1 : 0].count(KeyFor(ucode_hash, is_vertex, tess_quad_segments)) != 0;
-  }
-  // The background threads' own work, adopted so far (kept out of stats_: not the caller's thread's time).
-  uint64_t LaterTranslated() const { return later_translated_; }
-  double LaterMs() const { return later_ms_; }
-  // Pending shaders finished by Poll / WaitReady so far (compiles, SPIR-V conversions): ready or failed now.
-  uint64_t FinishedJobs() const { return finished_jobs_; }
   // Finishes compiles that are done (creates the backend shaders). Call often on the caller's thread.
   void Poll();
   size_t PendingCount() const { return in_flight_; }
@@ -233,20 +210,11 @@ class ShaderCache {
     size_t from_pack = 0, packed_now = 0;  // patch 0085: shaders read from recorded.pack / files queued into it  // patch 0083: where the time went
   };
   WarmResult WarmFromDisk();
-  // Patch 0068 (first-start shader prebuild): the DXBC this cache would make for these dwords - same decode and
-  // translation options, so the driver later sees identical bytes - without keeping, recording or creating anything.
-  // False when the DXBC back end is off or the shader is not translatable to DXBC. On Vulkan: the SPIR-V instead
-  // (converted, optimised and stored exactly as for a draw - warm pipeline libraries).
-  // 28 Nov: `variant` = the pixel-shader translation variant (bit 0 without the alpha test, bit 1 without the colour
-  // outputs), as GetImpl's. (Not layer 2's PrebuildItem::variant - that one names the package's microcode container.)
-  bool TranslateDxbcOnly(const uint32_t* dwords, size_t dword_count, bool is_vertex, std::vector<uint8_t>& out,
-                         uint32_t variant = 0);
   // 23 Nov (Shagg: "we have 16 threads"): patch 0066's translation off the render thread. Translates these dwords
   // exactly as Get would (same decode / translation options, same DxbcStoreKey) and puts the result into the DXBC
-  // store, so the render thread's later Get of the same shader is a store hit (a read, no translation). Any thread
-  // (the same rule as TranslateDxbcOnly, which patch 0068's prebuild thread calls). Keeps and creates nothing in this
-  // cache. False when there is no DXBC store or the shader does not translate to DXBC (Get then does what it did).
-  // 28 Nov (b2399j): `variant` as TranslateDxbcOnly's - with --gow2_renderer_ps_no_alpha_variant on, draws without an
+  // store, so the render thread's later Get of the same shader is a store hit (a read, no translation). Any thread.
+  // Keeps and creates nothing in this cache. False when there is no DXBC store or the shader does not translate to DXBC (Get then does what it did).
+  // 28 Nov (b2399j): `variant` = the pixel-shader translation variant - with --gow2_renderer_ps_no_alpha_variant on, draws without an
   // alpha test ask for variant 1 (its own store key), so the background threads make both (cold level start: the first
   // gameplay frame translated 417 shaders in Gears 3, 741 in Judgment, 126 in Gears 2 on the render thread).
   bool PreTranslate(const uint32_t* dwords, size_t dword_count, bool is_vertex, uint32_t variant = 0);
@@ -354,7 +322,7 @@ class ShaderCache {
   std::string CompilerDescription() const;
 
  private:
-  // Patch 0068: the decode / translation options of every translation (GetImpl and TranslateDxbcOnly alike).
+  // Patch 0068: the decode / translation options of every translation (GetImpl and PreTranslate alike).
   ucode::DecodeOptions DecodeOptions() const;
   hlsl::HlslOptions TranslateOptions(bool is_vertex, uint32_t tess_quad_segments,
                                      const uint32_t* dwords, size_t dword_count) const;
@@ -494,21 +462,6 @@ class ShaderCache {
   double spv_jobs_ms_ = 0.0;
   bool stop_ = false;
   std::vector<std::thread> workers_;
-  // r070 TranslateLater: jobs (guarded by later_mutex_), finished results, and the keys outstanding (caller's thread).
-  struct LaterJob;
-  struct LaterDone;
-  std::mutex later_mutex_;
-  std::condition_variable later_wake_;
-  std::deque<std::unique_ptr<LaterJob>> later_jobs_;
-  std::deque<std::unique_ptr<LaterDone>> later_done_;
-  bool later_stop_ = false;
-  std::vector<std::thread> later_workers_;
-  std::unordered_map<uint64_t, uint8_t> later_keys_[2];  // caller's thread only
-  size_t later_outstanding_ = 0;                          // caller's thread only
-  uint64_t later_translated_ = 0;                         // caller's thread only
-  double later_ms_ = 0.0;                                 // caller's thread only
-  uint64_t finished_jobs_ = 0;                            // FinishJob's thread (the caller's)
-  void LaterWorker();
   static uint64_t KeyFor(uint64_t ucode_hash, bool is_vertex, uint32_t tess_quad_segments) {
     return (is_vertex && tess_quad_segments) ? ucode_hash ^ (0x7E55ull << 48) ^ (uint64_t(tess_quad_segments) << 40)
            : (!is_vertex && tess_quad_segments == 1) ? ucode_hash ^ (0xA17Full << 48)

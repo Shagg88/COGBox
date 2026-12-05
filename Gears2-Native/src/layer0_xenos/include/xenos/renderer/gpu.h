@@ -314,13 +314,8 @@ struct BackendOptions {
   int pipeline_threads = -1;
   // Patch 0162: the workers' Windows thread priority (-2 lowest, -1 below normal, 0 normal).
   int pipeline_thread_priority = 0;  // job 518: normal by default, as Canary / Edge
-  uint32_t warm_workers = 3;  // patch 0069: workers allowed on warm-only pipelines at once (WarmPixelShader)
-  // PR #43 (legoliamneeson): a worker's Windows priority while it builds a warm-only pipeline (-2 lowest, -1 below
-  // normal, 0 normal), back to pipeline_thread_priority after - speculative builds take only CPU time the game, the
-  // renderer, the audio and the draws' own pipelines leave free.
-  int warm_thread_priority = -2;
   // 0.6.3 (player report, 4-core / 8-thread laptop stuttering through the start-up backlog): a worker's Windows priority
-  // while it builds a START-UP BACKLOG pipeline (recorded pipelines, the recipe pack - nothing draws with it yet; a job
+  // while it builds a START-UP BACKLOG pipeline (recorded pipelines - nothing draws with them yet; a job
   // a draw asks for is moved to the live queue first): -3 = auto (below normal on 8 logical processors or fewer, else
   // the workers' own), -2 lowest, -1 below normal, 0 the workers' own (pipeline_thread_priority).
   int backlog_thread_priority = -3;
@@ -328,12 +323,6 @@ struct BackendOptions {
   // last 500 ms); loading screens, menus and videos keep every worker. -1 = auto (half the workers on 8 logical
   // processors or fewer, else no limit), 0 = no limit, N = N.
   int backlog_play_workers = -1;
-  // 0.7.0 ("Building shaders" sat at ~64 for ~30 s at half the frame rate): chapter recipe pack jobs being built at once
-  // while the game is played (0 = no limit, as 0.7.0); they run at the backlog priority. A draw's own job is never held.
-  int recipe_play_workers = 0;   // b2398p2: off by default (0 = 0.7.0)
-  // 0.7.0: Windows priority of a recipe pack job: -3 auto (the backlog priority while recipe_play_workers limits them, else
-  // the worker's own), -2 lowest, -1 below normal, 0 normal.
-  int recipe_thread_priority = -3;
   // 0.7.0 (TODO: shaders stuck behind others): a pipeline the recording thread is about to wait for (a full-screen
   // pass, a depth-only or stand-in draw, memexport) moves to the very front of the workers' queue, so the next free
   // worker builds it - before, it waited at the back of the live queue and the bounded wait usually ran out with the
@@ -511,9 +500,6 @@ struct BackendStats {
   uint64_t pipelines_built_by_priority[5] = {};
   // Patch 0062: start-up backlog jobs moved to the front because a draw (or a waiting user) needed them now.
   uint64_t pipelines_promoted = 0;
-  // Patch 0068: warm-only pipelines (WarmPixelShader) built and released, failed, and the driver's ms for them.
-  uint64_t pipelines_warmed = 0, pipelines_warm_failed = 0;
-  double pipeline_warm_ms = 0.0;
   uint64_t sampler_heap_switches = 0;  // patch 0034: a full sampler heap swapped for a free one instead of waiting
   uint64_t sampler_table_hits = 0;                         // upl-n109: sampler sets found in the heap's cache
   uint64_t sampler_tables_written_class[4] = {};  // perf071: tables written per size class (4, 8, 16, 32 samplers)
@@ -590,10 +576,6 @@ class Backend {
   // Patch 0058: while on, asynchronous requests are start-up backlog (the recorded pipelines of earlier sessions): the
   // workers take them after every pipeline a live draw is waiting for.
   virtual void SetPipelineBacklog(bool on) { (void)on; }
-  // 0.7.0 (review: hot recipe records sat ahead of the draws' own misses in the live queue at play start): while on,
-  // live jobs are marked as recipe jobs - a draw's own request queued later goes ahead of them in its class, and they
-  // are left out of the "pipelines a draw asked for" report. Backends without the queue ignore it.
-  virtual void SetPipelineRecipe(bool on) { (void)on; }
   // 0.6.3 (low-core CPUs): a frame of play has just ended (the recording thread). For the next half second the backend
   // may keep some pipeline workers off the start-up backlog (BackendOptions::backlog_play_workers); no-op elsewhere.
   virtual void NotePlayFrame() {}
@@ -605,24 +587,13 @@ class Backend {
   // Patch 0061 ("Preparing shaders"): asynchronous pipeline jobs not finished yet (queued + being built), and a save of
   // the saved-pipeline library now (on this thread) if it has new entries.
   virtual uint64_t PipelineJobsLeft() { return 0; }
-  // 0.6.5 (cold starts: the recipe pack's current-level records were held back by the whole start-up backlog): live
-  // (non-backlog) jobs queued or being built - what a new live request waits behind.
+  // 0.6.5: live (non-backlog) jobs queued or being built - what a new live request waits behind.
   virtual uint64_t LiveJobsLeft() { return PipelineJobsLeft(); }
   // 0.6.5 (Vulkan pipeline libraries): optimised whole builds still queued or running, for the pipeline cache.
   virtual uint64_t PipelineFillsLeft() { return 0; }
   // Patch 0063: true while the asynchronous pipeline for this description is still being built (a waiting start-up
   // backlog job is moved to the front, as for a draw); false when ready, failed or never asked for.
   virtual bool PipelinePending(const GraphicsPipelineDesc& d) { (void)d; return false; }
-  // Patch 0068 (shaders built while the game loads an area): a pipeline made only to put one pixel shader through the
-  // driver, then released at once - not kept, not cached, not saved to the pipeline library. Job 362c [V, RTX 3080 Ti]:
-  // the driver keeps each compiled shader stage, so a later pipeline with this pixel shader (any vertex shader, any
-  // state) costs ~0.1 ms instead of 15-35 ms. SetWarmTemplate (the recording thread): the vertex shader and state those
-  // pipelines use, once; false until it could be set. WarmPixelShader (any thread): queue one, built by the pipeline
-  // workers after every pipeline a draw is waiting for and before the start-up backlog. WarmJobsLeft: queued + being
-  // built. All false / 0 on a backend without it.
-  virtual bool SetWarmTemplate(const GraphicsPipelineDesc& d) { (void)d; return false; }
-  virtual bool WarmPixelShader(std::vector<uint8_t>&& ps_bytecode) { (void)ps_bytecode; return false; }
-  virtual uint64_t WarmJobsLeft() { return 0; }
   virtual void SavePipelinesNow() {}
   virtual PipelineHandle CreateComputePipeline(ShaderHandle cs) = 0;
   // A compute pipeline whose shader writes u0-u4 (ComputeBindings::uav_mips_texture). 0 = not supported by this backend

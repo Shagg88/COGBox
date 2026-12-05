@@ -19,8 +19,6 @@ REXCVAR_DECLARE(int32_t, gow2_renderer_pipeline_threads);
 REXCVAR_DECLARE(int32_t, gow2_renderer_pipeline_thread_priority);
 REXCVAR_DECLARE(int32_t, gow2_renderer_backlog_priority);
 REXCVAR_DECLARE(int32_t, gow2_renderer_backlog_play_workers);
-REXCVAR_DECLARE(int32_t, gow2_renderer_recipe_play_workers);
-REXCVAR_DECLARE(int32_t, gow2_renderer_recipe_priority);
 REXCVAR_DECLARE(bool, gow2_renderer_pipeline_wait_urgent);
 REXCVAR_DECLARE(int32_t, gow2_renderer_pipeline_save_seconds);
 REXCVAR_DECLARE(bool, gow2_renderer_dxbc_slim);
@@ -47,7 +45,6 @@ REXCVAR_DECLARE(bool, gow2_renderer_dxbc_mul_min_abs);
 REXCVAR_DECLARE(int32_t, gow2_renderer_dxbc_salt);
 REXCVAR_DECLARE(bool, gow2_renderer_pipeline_record);
 REXCVAR_DECLARE(bool, gow2_renderer_pipeline_precreate);
-REXCVAR_DECLARE(bool, gow2_renderer_prepare_all);
 REXCVAR_DECLARE(bool, gow2_renderer_prepare_only);
 REXCVAR_DECLARE(bool, gow2_renderer_precreate_wait);
 REXCVAR_DECLARE(bool, gow2_renderer_load_hold);
@@ -55,9 +52,6 @@ REXCVAR_DECLARE(int32_t, gow2_renderer_load_hold_max_ms);
 REXCVAR_DECLARE(int32_t, gow2_renderer_load_hold_draws);
 REXCVAR_DECLARE(bool, gow2_renderer_d3d12_sm65);
 REXCVAR_DECLARE(int32_t, gow2_renderer_d3d12_shader_model);
-REXCVAR_DECLARE(bool, gow2_renderer_chapter_hold);
-REXCVAR_DECLARE(bool, gow2_renderer_recipe_pack_current_first);
-REXCVAR_DECLARE(bool, gow2_renderer_recipe_translate_async);  // r070
 REXCVAR_DECLARE(bool, gow2_renderer_ps_translate_async);  // 0.7.0 (Xenia Edge rule)
 REXCVAR_DECLARE(bool, gow2_renderer_ps_placeholder);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_rect_list_depth_clamp);  // 0.7.0
@@ -68,18 +62,8 @@ REXCVAR_DECLARE(bool, gow2_renderer_guard_band);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_vs_translate_async);  // 0.7.0
 REXCVAR_DECLARE(bool, gow2_renderer_vs_interpreter);  // 0.7.0 step 6
 REXCVAR_DECLARE(bool, gow2_renderer_shader_publish_order);  // how-audit
-REXCVAR_DECLARE(int32_t, gow2_renderer_chapter_hold_max_ms);
 REXCVAR_DECLARE(int32_t, gow2_renderer_play_hold_draws);
 REXCVAR_DECLARE(bool, gow2_renderer_shader_precreate);
-REXCVAR_DECLARE(std::string, gow2_renderer_shader_recipes);
-REXCVAR_DECLARE(std::string, gow2_renderer_recipe_pack);
-REXCVAR_DECLARE(int32_t, gow2_renderer_recipe_pack_jobs);
-REXCVAR_DECLARE(int32_t, gow2_renderer_recipe_pack_jobs_load);
-REXCVAR_DECLARE(int32_t, gow2_renderer_recipe_pack_jobs_missing);
-REXCVAR_DECLARE(bool, gow2_renderer_shader_prebuild);
-REXCVAR_DECLARE(int32_t, gow2_renderer_shader_prebuild_queue);
-REXCVAR_DECLARE(int32_t, gow2_renderer_shader_prebuild_workers);
-REXCVAR_DECLARE(int32_t, gow2_renderer_shader_prebuild_priority);
 REXCVAR_DECLARE(int32_t, gow2_renderer_shader_precreate_ms);
 REXCVAR_DECLARE(int32_t, gow2_renderer_shader_precreate_threads);
 REXCVAR_DECLARE(bool, gow2_renderer_shader_precreate_guess_play);
@@ -121,7 +105,6 @@ REXCVAR_DECLARE(bool, gow2_renderer_query_wake_event);
 REXCVAR_DECLARE(bool, gow2_renderer_reserve_upload);
 REXCVAR_DECLARE(bool, gow2_renderer_sampler_frame_heaps);
 REXCVAR_DECLARE(bool, gow2_renderer_destroy_no_drain);
-REXCVAR_DECLARE(bool, gow2_renderer_recipe_yield);
 REXCVAR_DECLARE(bool, gow2_renderer_query_lead_submit);
 REXCVAR_DECLARE(bool, gow2_upscale_record_native);
 REXCVAR_DECLARE(bool, gow2_renderer_vulkan_clear_in_pass);

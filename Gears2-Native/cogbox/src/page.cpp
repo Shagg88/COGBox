@@ -260,9 +260,6 @@ void env_refresh(App &a, int g)
         for (size_t i = 0; i < e.lang_missing.size(); i++) e.lang_missing[i] = !lang_on_copy(e.game_data_root, g, (int)i);
         for (size_t i = 0; i < e.voice_missing.size(); i++) e.voice_missing[i] = !voice_on_copy(e.game_data_root, g, (int)i);
     }
-    // 0.7.1: no recipe packs (removed with the rest of what was stacked on top of Canary / Edge)
-    e.recipe_pack.clear();
-    e.likely_maps.clear();
     e.prompt_dir = dir_exists(join(exe_dir(), "prompts\\keyboard")) ? join(exe_dir(), "prompts\\keyboard") : "";   // job 629
     e.update_ready = !st.updateDir.empty() && (game_def(g).updateNeeded ? !st.portExeTu.empty() : true);
     e.g2_disc_ini_edits = g == G_GEARS2 && !st.portExeDisc.empty() && file_has(st.portExeDisc, "~=");

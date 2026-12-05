@@ -105,8 +105,6 @@ struct Environment {
     std::vector<std::string> texture_pack_mods;
     unsigned vram_mb = 0;                      // 0.6.4 (GitHub #341): the main graphics card's video memory, 0 = unknown
     std::map<std::string, std::string> keys;   // 0.2.0: the player's own keyboard keys, cvar -> key (CogBox.ini [Keys])
-    std::string recipe_pack;                   // job 630: <COGBox>\recipes\recipes-<exe>.rcp, "" = none
-    std::string likely_maps;                   // r070 cold start: "<newest checkpoint's map>;<chapter 1's map>" (lower case)
     std::string prompt_dir;                    // job 629: <COGBox>\prompts\keyboard (key-cap overlays), "" = none
     // PS1 960-961: the lines of out\extra-args.txt (raw; empty = no file). Trimmed, '#' lines skipped, {LOG} = log_dir.
     std::vector<std::string> extra_args_lines;

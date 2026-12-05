@@ -51,7 +51,7 @@ REXCVAR_DEFINE_INT32(gow2_renderer_pipeline_thread_priority, 0, "Gears2",  // jo
                      "-2 = lowest");
 REXCVAR_DEFINE_INT32(gow2_renderer_backlog_priority, 0, "Gears2",  // 0.7.1: 0 (was -3) - the saved pipelines are created before play now, at normal priority as Canary
                      "0.6.3 (4-core laptop stuttering while the start-up backlog built): Windows priority of a pipeline "
-                     "worker while it builds a start-up backlog pipeline (recorded pipelines, the recipe pack; a pipeline "
+                     "worker while it builds a start-up backlog pipeline (recorded pipelines; a pipeline "
                      "a draw asks for is moved to the live queue first and keeps the workers' own priority): -3 = auto "
                      "(below normal; 0.6.5 - was only on 8 logical processors or fewer), -2 = lowest, -1 = below "
                      "normal, 0 = the workers' own (gow2_renderer_pipeline_thread_priority). D3D12");
@@ -61,10 +61,6 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_pipeline_wait_urgent, false, "Gears2",  // 0.7
                     "stand-in or memexport draw) goes to the front of the pipeline workers' queue, so the next free worker "
                     "builds it. false = as 0.6.9: it stayed at the back of the queue while the bounded wait ran out. "
                     "D3D12 and Vulkan");
-REXCVAR_DEFINE_INT32(gow2_renderer_recipe_priority, -3, "Gears2",
-                     "0.7.0: Windows priority of the pipeline workers while they build chapter recipe pack pipelines: -3 "
-                     "auto (below normal while gow2_renderer_recipe_play_workers limits them, else the workers' own), -2 "
-                     "lowest, -1 below normal, 0 normal (0.7.0). A pipeline a draw needs is never a recipe job");
 REXCVAR_DEFINE_BOOL(gow2_renderer_ps_translate_async, true, "Gears2",
                     "0.7.0 (Xenia Edge's rule, 5845f3437 / 1be1bd269: a draw never translates a pixel shader on its own thread): a game pixel shader the renderer has not seen yet is translated on the shader workers instead of inside the frame that first draws it (Gears 3 / Judgment: 400-700 of them in the first gameplay frame, ~0.7 ms each = the level-start freeze). Until it is ready its draws follow the existing rules (stand-in wait budget, exports wait, cosmetic draws deferred, chapter hold). false = translated in the frame, as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_ps_placeholder, true, "Gears2",
@@ -85,19 +81,6 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_vs_interpreter, false, "Gears2",
                     "0.7.0 OFF by default (b2400i / b2400j: it drew nothing in the D3D12 smoke runs while its 60 KB pipelines took the workers' time from the real ones; true for testing) (the idea of Xenia Edge's ucode interpreter, our own form): a draw whose vertex shader is still being translated on the shader workers is drawn at once with one shared interpreter vertex shader that runs the shader's microcode program (the same maths as its translation: SM3 zero rule, max / min rules, 21-bit rounding, toward-zero rounding), with its real pixel shader when ready, else under the pixel-shader placeholder rules - instead of being left out for the frames the translation takes. Plain vertex shaders only: no loops, calls or jumps, no texture fetch, no memory export, not point / rectangle / quad lists, not tessellated (those keep the old rule). Still counted as pending for the chapter hold. D3D12 (with a DXBC pixel shader) and Vulkan. false = such draws are left out until their shader is ready, as before");
 REXCVAR_DEFINE_BOOL(gow2_renderer_shader_publish_order, true, "Gears2",
                     "how-audit (A/B): shaders translated in the background are published in the order the draws first asked for them (0.7.0, after Xenia Edge 7ac465fd6) - one slow shader then holds back every later one, and it orders only the translations: the pipelines built from them still finish in any order, which is what Edge orders. false = each translation is published the moment it is done (a draw that needs it can use it a frame or more sooner)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_translate_async, false, "Gears2",
-                    "r070 (job b2398q: from a cold shader cache the chapter recipe pack translated its shaders on the "
-                    "renderer thread - ~20% of it, Gears 3 ~10.2 ms frames against ~8.2 for the first ~30 s): those "
-                    "shaders are translated on 1-2 background threads and the renderer thread only takes the finished "
-                    "ones. false = as 0.7.0 (the default until it is measured: translated on the renderer thread, 4 ms a frame at "
-                    "most). D3D12 and Vulkan");
-REXCVAR_DEFINE_INT32(gow2_renderer_recipe_play_workers, 0, "Gears2",
-                     "0.7.0 (Gears 3 / Judgment: 'Building shaders' near 64 for ~30 s at about half the frame rate): at most "
-                     "this many chapter recipe pack pipelines are built at once while the game is being played, at the "
-                     "start-up backlog priority (they were taken like a draw's own request: every worker, normal priority). "
-                     "A pipeline a draw is waiting for is never held back; in menus, loading and pause all workers take "
-                     "them. 0 = no limit (0.7.0, the default: b2398p2, Gears 3 from a cold cache, 2 = up to 591 draws skipped and 12.9 ms "
-                     "frames while the pack drained for longer; neither option was reliably better than 0.7.0)");
 REXCVAR_DEFINE_INT32(gow2_renderer_backlog_play_workers, 0, "Gears2",  // 0.7.1: 0 (was -1, half) - the backlog is made before play now; what is left (180 s cap, Vulkan shaders still converting) uses every worker, as Canary
                      "0.6.3: the most pipeline workers on start-up backlog pipelines at once while the game is being "
                      "played (frames of 64+ draws); loading screens, menus and videos keep every worker, and pipelines a "
@@ -214,12 +197,6 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_precreate_wait, true, "Gears2",
                     "pipelines.list pipelines queued at start-up are all built (or loaded from the saved library) on "
                     "every worker before the game goes on, at most 180 s, instead of as a backlog while the game is "
                     "played. false = as 0.7.0 (backlog during play)");
-REXCVAR_DEFINE_BOOL(gow2_renderer_prepare_all, false, "Gears2",
-                    "Job 641 (the launcher's \"Prepare all shaders\"): with --gow2_renderer_recipe_pack and "
-                    "--ue3_shader_prebuild_at_start, every chapter list of the pack starts at once and is built at full "
-                    "speed while the game shows its intro; once the package reading is done and nothing more can be "
-                    "built, the pipeline library is saved and the game exits. Progress in <shader cache dir>\\"
-                    "prepare-progress.txt (\"<done> <total> <state> <seconds>\")");
 REXCVAR_DEFINE_BOOL(gow2_renderer_prepare_only, false, "Gears2",
                     "Patch 0061 (\"Preparing shaders\"; a test switch since 0062 removed the launcher button): at "
                     "start-up build every recorded pipeline (pipelines.list) on all pipeline workers, save the pipeline "
@@ -243,23 +220,6 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_d3d12_sm65, false, "Gears2",
 REXCVAR_DEFINE_INT32(gow2_renderer_d3d12_shader_model, 0, "Gears2",
                     "0.7.2 (test): 62-66 = D3D12 runs with at most that Shader Model (6.2-6.6) even on a device with more - "
                     "the path a card with only that one takes; 0 = the highest the device has");
-REXCVAR_DEFINE_BOOL(gow2_renderer_chapter_hold, false, "Gears2",
-                    "0.6.1 (test, off by default). The recipe pack's pipelines whose pixel shader is in a package the "
-                    "GAME has opened are 'wanted': they are translated and built before every other list's, also "
-                    "during clean play. And where a loading screen ends (30+ frames in a row with fewer than 64 draws, "
-                    "or no frame for over a second, then a frame with 64+; a level package opened since the last "
-                    "time), the first frames of play are not shown until every wanted pipeline is built - the loading "
-                    "picture stays, with the Loading shaders indicator, and the game waits behind it. Nothing is held "
-                    "when they are built already (a second visit, a checkpoint), nor mid-play. Needs the recipe pack, "
-                    "--ue3_shader_prebuild and our own presenter");
-// 24 Nov (jobs 2378u/x/x2/y/z, started from the menus): 0066 on + background translation threads (run E) was best or level in all games
-// tested; Gears 2 D3D12 boot freeze 2.30 s -> 1.08 s with the threads, steady 4.68 ms (0.6.7 5.25). Shagg 03:13: E for all. (Gears 2's E also had the 0.6.7 recipe order; its D (chapter-first) vs C (0.6.7 order) were level, so that default stays.)
-REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_pack_current_first, true, "Gears2",
-                    "GitHub #437: the recipe pack builds the chapter being loaded first - a chapter list is 'hot' (its "
-                    "pipelines go ahead of every other list's) as soon as the game opens a map package that holds a "
-                    "quarter of its marker shaders, not only once one is drawn. false = the 0.6.7 order");
-REXCVAR_DEFINE_INT32(gow2_renderer_chapter_hold_max_ms, 120000, "Gears2",
-                    "0.6.1: the longest the frames after one loading screen may be held for the wanted pipelines (ms)");
 REXCVAR_DEFINE_INT32(gow2_renderer_play_hold_draws, 0, "Gears2",
                     "Patch 0132: 0 by default (no mid-play holds). Patch 0064: outside the load window (mid-play), a frame is held when at least this many draws "
                     "wait for their pipeline; 0 = never hold mid-play (0063's rule)");
@@ -269,45 +229,6 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_shader_precreate, false, "Gears2",  // 0.7.1 (
                     "hook in each game's own shader-creation code) are translated at once and built by the driver in "
                     "a guessed pipeline in the background, before their first draw. Job 362c [V]: the driver keeps "
                     "each shader stage, so the real pipelines later cost ~0.1 ms instead of 15-35 ms. DXBC path only");
-REXCVAR_DEFINE_STRING(gow2_renderer_shader_recipes, "", "Gears2",
-                      "Chapter recipes (notes/78): a text file of pixel-shader fingerprints (16 hex digits a line, the "
-                      "draws' own XXH3 key - no game data) recorded from chapter openings. Set = patch 0068's package "
-                      "reader runs (with --ue3_shader_prebuild) and builds ONLY the listed shaders, from the player's own "
-                      "game files, while a chapter loads. Empty (default) = off");
-REXCVAR_DEFINE_STRING(gow2_renderer_recipe_pack, "", "Gears2",
-                      "Chapter recipe pack (notes/78, C3): a .rcp file (work\\tools\\make_recipe_packs.ps1) of recorded "
-                      "chapter-opening pipelines plus the layout dwords of their vertex shaders. Set = patch 0068's "
-                      "package reader (with --ue3_shader_prebuild) hands over the shaders of every package the game "
-                      "opens; the listed ones come from the player's own files (vertex shaders rebuilt and checked "
-                      "against their fingerprint), are translated, and each recorded pipeline is built as soon as both "
-                      "its shaders are ready, as the start-up backlog is (patch 0058). Job 612c: a chapter's list "
-                      "starts when half of its marker pixel shaders have been found. Empty (default) = off");
-REXCVAR_DEFINE_INT32(gow2_renderer_recipe_pack_jobs, 6, "Gears2",
-                     "Job 612c: the recipe pack queues more pipelines only while fewer than this many pipeline jobs "
-                     "are in flight (612 queued thousands at once and starved the game's own threads). 1-64");
-REXCVAR_DEFINE_INT32(gow2_renderer_recipe_pack_jobs_load, 64, "Gears2",
-                     "Job 613 (Shagg 11:01: let the loading screen do the work): the recipe pack's limit instead while "
-                     "the frame is a loading screen or menu (under 64 draws) or already missing draws (32+ skipped) - "
-                     "Gears 2 ch5 had ~200 of ~800 pipelines ready after 10 s at 6. 1-64");
-REXCVAR_DEFINE_INT32(gow2_renderer_recipe_pack_jobs_missing, 4, "Gears2",
-                     "Job 730 (Shagg 17:40, Gears 3 at 18 fps for minutes after a renderer update): the recipe pack's limit "
-                     "during play while frames are missing draws (32+ skipped). Was the loading-screen limit (64), which "
-                     "filled every logical processor and left the game and its renderer no CPU. Loading screens, menus "
-                     "and Prepare all shaders keep the full limit. 1-64");
-REXCVAR_DEFINE_BOOL(gow2_renderer_shader_prebuild, false, "Gears2",
-                    "Patch 0132: off by default (its warm-only builds took pipeline workers from the draws' own pipelines). Patch 0068 (Shagg: shaders built behind the loading screen, both games): when the game opens a "
-                    "package, its pixel shaders (found by layer 2 in the file itself) are translated like a draw's and "
-                    "put through the driver in warm-only pipelines (built and released), so their first draws cost "
-                    "~0.1 ms instead of 15-35 ms (job 362c). DXBC path only. The load hold stays as the safety net");
-REXCVAR_DEFINE_INT32(gow2_renderer_shader_prebuild_queue, 64, "Gears2",
-                    "Patch 0068: the most warm-only pipelines queued for the pipeline workers at once (the rest waits)");
-REXCVAR_DEFINE_INT32(gow2_renderer_shader_prebuild_workers, 3, "Gears2",
-                    "Patch 0069: the most pipeline workers building warm-only pipelines at the same time (job 368b: "
-                    "all 12 at once doubled the frame time of a cold ch10 and slowed the draws' own pipelines)");
-REXCVAR_DEFINE_INT32(gow2_renderer_shader_prebuild_priority, -2, "Gears2",
-                     "PR #43 (legoliamneeson): Windows priority of a pipeline worker while it builds a warm-only "
-                     "pipeline (speculative; nothing waits on it): -2 = lowest (default), -1 = below normal, 0 = the "
-                     "workers' own (gow2_renderer_pipeline_thread_priority). Draws' own pipelines keep that priority");
 REXCVAR_DEFINE_INT32(gow2_renderer_shader_precreate_ms, 6, "Gears2",
                     "Patch 0066: the most time per frame spent translating shaders the game created (ms); the rest "
                     "waits for the next frame");
@@ -467,15 +388,6 @@ REXCVAR_DEFINE_BOOL(gow2_renderer_query_lead_submit, false, "Gears2",
                     "occlusion queries begins with 32 or more draws recorded since the last submit, those go to the GPU "
                     "first, so it runs them while we record the query boxes (at most 4 a frame). Changes no picture. "
                     "false = as 0.7.0");
-REXCVAR_DEFINE_BOOL(gow2_renderer_recipe_yield, false, "Gears2",
-                    "perf072 (b2398e Gears 3 profile: the recipe pack translated shaders on the draw path in clean play, "
-                    "2.7% of the renderer thread, and its idle slices ran while the game waited for occlusion answers): "
-                    "in clean play (no draws skipped this frame, past the first 64 draws, no record the game's packages "
-                    "want waiting) the draw path takes one record a frame and leaves the rest to the renderer's idle time, "
-                    "and an idle slice is not taken while strict-query answers are still out (the renderer waits for the "
-                    "GPU instead and writes them at once). Loading screens, menus and frames that miss draws as before. "
-                    "With --gow2_renderer_recipe_translate_async the one-a-frame cap does not apply (the draw path only "
-                    "queues records then). false = as 0.7.0 (the default until it is measured)");
 REXCVAR_DEFINE_BOOL(gow2_renderer_destroy_no_drain, false, "Gears2",
                     "perf072 (D3D12 with threaded recording; b2398e Gears 3 profile: DestroyTexture 3.3% of the renderer "
                     "thread, nearly all of it waiting): a destroyed texture's render-target / depth view slots are freed "

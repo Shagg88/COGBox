@@ -2,6 +2,19 @@
 
 ## 0.7.3 (in progress)
 
+- **Dead code removed** (Shagg 5 Dec). Everything behind the recipe packs and the package shader reader - off by default
+  and no longer passed by the launcher since 0.7.1 - is gone. That covers:
+  - the chapter recipe pack, chapter recipes, chapter hold, the old "prepare all" path and predicted maps;
+  - patch 0068's warm-only pipelines (D3D12) and warm libraries (Vulkan), and their worker queues;
+  - the recipe-job play limit and priority in both pipeline worker pools;
+  - the background "recipe" shader translation;
+  - layer 2's package reader, done-list and start-up reading;
+  - the launcher's unused recipe-pack and likely-map fields;
+  - 17 renderer options and 7 layer-2 options that did nothing any more (the games ignore them if a player still
+    passes one).
+
+  Nothing a player can see changes. "Prepare all shaders" (`--gow2_renderer_prepare_only`) and the game's file-open
+  listeners stay; the latter now live in a short file with the package log.
 - **The \\ key now also saves a diagnostic snapshot, and the logs say more on their own** (Shagg: solve problems without
   asking players for more information each time). One press of \\ (the screenshot key) still saves the screenshot to
   Pictures\\COGBox, and now also writes into the session's log folder - which **Make a problem report** takes - a copy of

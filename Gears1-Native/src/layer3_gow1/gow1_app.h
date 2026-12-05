@@ -32,8 +32,8 @@ void XenosSetUiContext(rex::ui::WindowedAppContext* ui);  // layer 0 fps_bar.cpp
 
 #include <rex/system/interfaces/graphics.h>
 
-// notes/78 chapter recipes: Gears 2's package shader reader (Gears2-Native src/layer2_ue3/shader_prebuild.cpp, built
-// into this game's layer 2). Declared here so Gears 2's ue3/ include folder is not needed. After the renderer.
+// The game's file-open observer and package log (Gears2-Native src/layer2_ue3/shader_prebuild.cpp, built into this
+// game's layer 2). Declared here so Gears 2's ue3/ include folder is not needed.
 void Ue3InstallShaderPrebuildIfRequested();
 
 REXCVAR_DECLARE(bool, gow1_hdr_native);
@@ -152,7 +152,7 @@ class Gow1App : public rex::ReXApp {
     // is the other games' until Gears 1's is measured.
     XenosInstallRendererIfRequested(runtime(), {0x0A6D1DD7767FDF27ull, 0x2E372EA28CC404B7ull, 0xB6C9863F710683ECull,
                     REXCVAR_GET(gow1_hdr_native), false, false, REXCVAR_GET(gow1_hdr_native)});
-    Ue3InstallShaderPrebuildIfRequested();  // notes/78: after the renderer (it asks whether the renderer wants them)
+    Ue3InstallShaderPrebuildIfRequested();  // the file-open observer (package log)
     XenosInstallPm4ShadowIfRequested(runtime());
   }
   void OnPostLoadXexImage() override {

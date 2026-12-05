@@ -4,11 +4,10 @@
 #include <filesystem>
 #include <string_view>
 
-// Patch 0068 (--ue3_shader_prebuild, default on): when the game opens a package, read it on a background thread, find
-// its pixel shaders and hand them to our renderer to build before their first draw (xenos/dev_tools.h
-// XenosPrebuildPixelShaders). Needs SDK patch 32 (the file-open observer); without it this logs once and does nothing.
-// Call after the renderer is installed (OnPostSetup).
+// The game's file opens (SDK patch 32's file-open observer; without it these do nothing). 0.7.3: the package shader
+// reader that was here is removed; this now installs the observer for the package log (--ue3_package_log).
+// Call at start (OnPostSetup).
 void Ue3InstallShaderPrebuildIfRequested();
 
-// Chained file-open listeners, called before the shader prebuilder's own scanner.
+// Chained file-open listeners, called for every file the game opens.
 void Ue3ShaderPrebuildChainFileOpened(void (*listener)(std::string_view, const std::filesystem::path*));
