@@ -24,6 +24,8 @@
 
 #include <rex/cvar.h>
 #include <rex/logging/macros.h>
+#include <rex/runtime.h>
+#include <rex/system/function_dispatcher.h>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -39,6 +41,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -507,11 +510,52 @@ bool XenosFrameLogOn() { return REXCVAR_GET(gow2_frame_log); }
 
 // 0.7.3: the \ key - the renderer thread writes the last 600 frames at its next shown frame (frame log on)
 namespace {
+// 0.7.3: host function start -> guest address, sorted by host; published once (never freed)
+struct GuestSym { uintptr_t host; uint32_t guest; };
+std::atomic<const GuestSym*> g_syms{nullptr};
+std::atomic<size_t> g_syms_n{0};
+std::atomic<bool> g_syms_started{false};
 std::atomic<void (*)()> g_snap_hook{nullptr};
 std::atomic<bool> g_renderer_snap{false};
 std::atomic<bool> g_hook_busy{false};
 }  // namespace
 void XenosSetSnapshotHook(void (*fn)()) { g_snap_hook.store(fn); }
+void XenosGuestSymbolsPrepare() {
+  if (g_syms_started.exchange(true)) return;
+  std::thread([] {
+    auto* rt = rex::Runtime::instance();
+    auto* fd = rt ? rt->function_dispatcher() : nullptr;
+    if (!fd) return;
+    std::vector<GuestSym> v;
+    v.reserve(1u << 16);
+    // the XEX code range of all four games, in slices with a pause between (GetFunction takes the dispatcher's lock)
+    for (uint64_t a = 0x82000000ull; a < 0x84000000ull; a += 4) {
+      if (auto* fn = fd->GetFunction(uint32_t(a))) v.push_back({reinterpret_cast<uintptr_t>(fn), uint32_t(a)});
+      if ((a & 0x3FFFF) == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::sort(v.begin(), v.end(), [](const GuestSym& x, const GuestSym& y) { return x.host < y.host; });
+    auto* arr = new GuestSym[v.size() ? v.size() : 1];
+    std::copy(v.begin(), v.end(), arr);
+    g_syms_n.store(v.size(), std::memory_order_relaxed);
+    g_syms.store(arr, std::memory_order_release);
+    REXLOG_INFO("cogbox_diag: {} guest functions indexed for crash and thread reports", v.size());
+  }).detach();
+}
+bool XenosGuestFunctionFor(uintptr_t host, uint32_t* guest, uintptr_t* offset) {
+  const GuestSym* a = g_syms.load(std::memory_order_acquire);
+  if (!a) return false;
+  size_t lo = 0, hi = g_syms_n.load(std::memory_order_relaxed);
+  if (!hi || host < a[0].host) return false;
+  while (hi - lo > 1) {   // the last start at or below host
+    const size_t mid = (lo + hi) / 2;
+    if (a[mid].host <= host) lo = mid; else hi = mid;
+  }
+  const uintptr_t off = host - a[lo].host;
+  if (off > 0x100000) return false;   // past any plausible function: a host helper, not guest code
+  *guest = a[lo].guest;
+  *offset = off;
+  return true;
+}
 bool XenosTakeRendererSnapshot() { return g_renderer_snap.exchange(false, std::memory_order_relaxed); }
 void XenosFrameLogRequestSnapshot() {
   g_snap_requests.fetch_add(1, std::memory_order_relaxed);

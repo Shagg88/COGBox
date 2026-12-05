@@ -2048,6 +2048,14 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     if (XenosFrameLogOn()) FrameLogRecord(ms, fl_hold_ms, fl_pipe_wait_ms, fl_draws, fl_skipped);  // before 0010
     ReportHitch(ms);  // patch 0010
     if (XenosTakeRendererSnapshot()) {  // 0.7.3: the \ key - session totals, read-only (the window summaries keep their ranges)
+      // ... and the draw report (patch 0101) of the frame after next: every draw with its GPU time, in the log - what a
+      // wrong picture was drawn with. Not while one is already running.
+      if (!report_on_ && (report_done_ || !report_first_)) {
+        report_first_ = frame_ + 2;
+        report_count_ = 1;
+        report_done_ = false;
+        REXLOG_INFO("cogbox_snapshot: draw report of frame {} follows in this log", report_first_);
+      }
       const gpu::BackendStats& sb = backend_->Stats();
       if (textures_) {
         const rr::TextureCacheStats& st = textures_->Stats();

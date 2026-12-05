@@ -187,8 +187,11 @@ std::string Symbol(uint64_t a) {
   s->MaxNameLen = 255;
   DWORD64 disp = 0;
   std::lock_guard<std::mutex> lock(g_sym_mutex);
-  if (SymFromAddr(GetCurrentProcess(), a, &disp, s)) return std::string(s->Name, s->NameLen) + "+0x" + fmt::format("{:X}", disp);
-  return fmt::format("0x{:X}", a);
+  uint32_t guest = 0;
+  uintptr_t goff = 0;
+  const std::string g = XenosGuestFunctionFor(uintptr_t(a), &guest, &goff) ? fmt::format(" (sub_{:08X}+0x{:X})", guest, goff) : std::string();
+  if (SymFromAddr(GetCurrentProcess(), a, &disp, s)) return std::string(s->Name, s->NameLen) + "+0x" + fmt::format("{:X}", disp) + g;
+  return fmt::format("0x{:X}", a) + g;
 }
 
 std::string HostThreadName(HANDLE h) {
@@ -357,6 +360,7 @@ void StartFreezeWatchdog(const FreezeWatchdogConfig& config) {
   g_cfg = config;
   g_tag = std::string(config.game ? config.game : "ue3") + "_freeze";
   XenosEnsureObserverHub();  // the swap count
+  XenosGuestSymbolsPrepare();   // 0.7.3: guest function names in thread and crash reports
   g_thread = std::thread(Run, config.limit_seconds);
   XenosSetSnapshotHook([] {  // 0.7.3: the \\ key also takes the full thread report
     std::unique_lock<std::mutex> dump_lock(g_dump_mutex, std::try_to_lock);

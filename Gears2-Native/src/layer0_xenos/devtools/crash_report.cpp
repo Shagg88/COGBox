@@ -321,6 +321,17 @@ void PutFrame(int i, DWORD64 rip, bool modules) {
   Put(base ? name : "?");
   Put(" ");
   PutHex(rip - reinterpret_cast<DWORD64>(base));
+  uint32_t guest = 0;
+  uintptr_t goff = 0;
+  if (reinterpret_cast<DWORD64>(base) == g_exe_base && XenosGuestFunctionFor(uintptr_t(rip), &guest, &goff)) {
+    Put(" sub_");   // 0.7.3: the recompiled guest function (no lookups by hand with a link map)
+    char h[9];
+    for (int k = 0; k < 8; ++k) h[k] = "0123456789ABCDEF"[(guest >> (28 - 4 * k)) & 0xF];
+    h[8] = 0;
+    Put(h);
+    Put("+");
+    PutHex(goff);
+  }
   Put("\n");
 }
 

@@ -328,6 +328,12 @@ std::filesystem::path XenosSessionLogDir();
 // (the freeze watchdog's full guest + host thread report), and a flag the renderer takes to log its full summary
 // out of turn at its next frame
 void XenosSetSnapshotHook(void (*fn)());
+// 0.7.3 (diagnostics): the recompiled guest function a host code address belongs to (the nearest function start at or
+// below it, from the runtime's function table), so crash reports and thread reports name sub_XXXXXXXX instead of a bare
+// exe offset. XenosGuestSymbolsPrepare builds the table once on a background thread (after the runtime is set up);
+// XenosGuestFunctionFor reads it without locks or allocation (safe in a crash handler) and is false until it is ready.
+void XenosGuestSymbolsPrepare();
+bool XenosGuestFunctionFor(uintptr_t host, uint32_t* guest, uintptr_t* offset);
 bool XenosTakeRendererSnapshot();
 void XenosFrameAddWait(uint32_t kind, double ms, uint32_t waits = 1);  // a wait measured by its caller
 void XenosFrameGuestSwap();  // GPU thread: the game handed over a frame (its swap)
