@@ -1375,6 +1375,7 @@ class D3D12Backend final : public Backend {
           WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof(name) - 1, nullptr, nullptr);
           description_ = std::string("D3D12 ") + name + ", Shader Model 6." + std::to_string(g_dxil_shader_model - 60);
           XenosReportD3D12Device(d.VendorId, d.DeviceId, name);  // GitHub #59: the rendering adapter's vendor id
+          adapter_vendor_ = d.VendorId;  // #561
           adapter->QueryInterface(IID_PPV_ARGS(&adapter3_));  // patch 0032: VideoMemory
           adapter->Release();
         }
@@ -1389,6 +1390,16 @@ class D3D12Backend final : public Backend {
       }
     }
     threaded_recording_ = options.threaded_recording;
+    // #561: textures written through a UAV (our typed-UAV untile) stay out of the shared placed heaps on AMD
+    uav_textures_committed_ = options.placed_textures &&
+                              (options.uav_textures_committed == 1 ||
+                               (options.uav_textures_committed == 2 && adapter_vendor_ == 0x1002));
+    if (options.placed_textures)
+      REXLOG_INFO("gow2_renderer: UAV-written textures: {} (--gow2_renderer_uav_textures_committed={}, vendor {:04X}; "
+                  "GitHub #561 / #365)",
+                  uav_textures_committed_ ? "own committed allocation each" : "placed in the shared texture heaps",
+                  options.uav_textures_committed == 0 ? "off" : options.uav_textures_committed == 1 ? "on" : "auto",
+                  adapter_vendor_);
     copies_.Start(options.copy_threads, &stats_);
     if (options.copy_threads) description_ += ", " + std::to_string(std::min<uint32_t>(options.copy_threads, 16)) + " copy threads";
     if (options.external_queue) {  // Stage 5C-2: the presenter's direct queue (its work and ours stay in order)
@@ -1714,7 +1725,12 @@ class D3D12Backend final : public Backend {
     HRESULT hr = E_FAIL;
     // Patch 0017: a sampled-only texture goes into a shared heap (no allocation of its own; its bytes are undefined
     // until written - every level the texture cache creates is uploaded or untiled before it is sampled).
-    if (options_.placed_textures && !(desc.usage & (kUsageRenderTarget | kUsageDepthStencil)) && rd.SampleDesc.Count == 1) {
+    // #561 (AMD, purple / iridescent levels after #365's zero copy): a texture written through a UAV is committed when
+    // uav_textures_committed_ - D3D12 initialises a committed resource (contents and any compression metadata) itself,
+    // which is how Xenia makes its textures; a placed one over reused heap memory relies on our initialisation.
+    const bool uav_committed = uav_textures_committed_ && (rd.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    if (options_.placed_textures && !uav_committed && !(desc.usage & (kUsageRenderTarget | kUsageDepthStencil)) &&
+        rd.SampleDesc.Count == 1) {
       // 0.5.1: the size / alignment of a texture shape is asked once (hundreds of new textures can arrive in a frame)
       const uint64_t ai_key = (uint64_t(rd.Width) << 40) ^ (uint64_t(rd.Height) << 20) ^ (uint64_t(rd.DepthOrArraySize) << 8) ^
                               (uint64_t(rd.MipLevels) << 56) ^ (uint64_t(rd.Format) << 1) ^ uint64_t(rd.Dimension) ^
@@ -3178,6 +3194,7 @@ class D3D12Backend final : public Backend {
   // 0.6.2 (GitHub #311): zero contents for a placed texture whose heap range held another texture (the heaps are
   // created NOT_ZEROED). Vulkan does the same for block-compressed images at creation (VKA3). One copy per subresource
   // from a zero-filled upload buffer; bounded per frame (kZeroBudgetPerFrame) unless `force`.
+  bool ZeroUnwrittenLevelsAlways() const override { return adapter_vendor_ == 0x1002; }  // #561: AMD only
   bool ZeroTexture(TextureHandle h, bool force) override {
     if (!ValidTexture(h)) return false;
     Texture& t = textures_[h];
@@ -5688,6 +5705,8 @@ class D3D12Backend final : public Backend {
   D3D12_GPU_VIRTUAL_ADDRESS zero_cb_gpu_ = 0;
   uint32_t root_cbv_dirty_ = 0;
   bool sample_positions_ = false, positions_dirty_ = false, positions_ever_ = false;  // patch 0089
+  uint32_t adapter_vendor_ = 0;          // #561: the rendering adapter's PCI vendor id (0x1002 = AMD)
+  bool uav_textures_committed_ = false;  // #561: UAV-written textures are committed, not placed
   uint32_t positions_count_ = 0;
   std::array<int8_t, 8> positions_{};
   std::array<int8_t, 8> positions_for_[5]{};

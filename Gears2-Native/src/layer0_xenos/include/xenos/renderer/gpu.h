@@ -334,6 +334,10 @@ struct BackendOptions {
   // shared 64 MB heaps instead of each getting its own committed allocation. Job 299: CreateCommittedResource was 157
   // of the 208 ms that 376 new textures cost at the ch10 level start (~0.4 ms each).
   bool placed_textures = false;
+  // GitHub #561 / #365 / #315 (Judgment purple / iridescent texture levels on AMD RDNA2/3, D3D12 only): textures our
+  // compute untile writes through a UAV get their own committed allocation instead of a range of a shared not-zeroed
+  // heap. 0 = placed as before, 1 = committed, 2 = auto (committed on AMD only, the vendor that shows it).
+  uint32_t uav_textures_committed = 2;
   // Batched texture loads (--gow2_renderer_texture_batch, D3D12): BC loads share the scratch buffer (each subresource in
   // its own 512-byte-aligned region) and their copies are recorded together before the next other command, so the
   // scratch buffer changes state once per batch instead of twice per mip level; texture untile dispatches skip their
@@ -763,6 +767,9 @@ class Backend {
     (void)texture; (void)force;
     return false;
   }
+  // #561: true when unwritten mip levels must be zeroed whatever the per-frame budget (D3D12 on AMD, where the
+  // purple / iridescent levels were seen). Other cards keep the budget (review: no extra level-start cost there).
+  virtual bool ZeroUnwrittenLevelsAlways() const { return false; }
   // True once the submission containing the copy has completed (never waits).
   virtual bool IsReadbackReady(ReadbackHandle readback) = 0;
   virtual const uint8_t* ReadbackData(ReadbackHandle readback, uint32_t& row_pitch_bytes) = 0;

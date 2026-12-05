@@ -73,6 +73,7 @@ REXCVAR_DECLARE(double, gow2_renderer_texture_preload_play_ms);
 REXCVAR_DECLARE(int32_t, gow2_renderer_play_hold_max_ms);
 REXCVAR_DECLARE(bool, gow2_renderer_texture_batch);
 REXCVAR_DECLARE(bool, gow2_renderer_placed_textures);
+REXCVAR_DECLARE(std::string, gow2_renderer_uav_textures_committed);  // #561
 REXCVAR_DECLARE(double, gow2_hitch_report_ms);
 REXCVAR_DECLARE(std::string, gow2_shader_cache_dir);
 REXCVAR_DECLARE(std::string, gow2_dxc_dir);
