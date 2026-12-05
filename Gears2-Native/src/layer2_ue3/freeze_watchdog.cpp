@@ -1,7 +1,7 @@
 // Layer 2 (shared by all four games): GitHub #219 / #185 - freeze watchdog, from Judgment's (23 Nov: ONE copy; each
 // game's layer 3 freeze_watchdog.cpp keeps only its option, --<game>_freeze_watchdog_seconds, and passes it here with
 // ue3::FreezeWatchdogConfig). Judgment's default is 10 s and only stalls near a level load get the report; the other
-// games' default is 0 (off, a developer switch) and every stall after the first frame gets it. Read-only, log-only: it never changes what the game does.
+// games' default is 10 s too since 0.7.3 (diagnostics on by default) and every stall after the first frame gets it. Read-only, log-only: it never changes what the game does.
 //
 // A background thread looks at the swap count (layer 0's observer hub, counted for both GPU paths) four times a
 // second. When no frame has been presented for --<game>_freeze_watchdog_seconds (0 = off) after the first
@@ -244,6 +244,9 @@ void DumpHostStacks(const std::unordered_map<uint32_t, uint32_t>& guest_of_host)
 }
 #endif
 
+// 0.7.3 (review): one report at a time - the watchdog's and the \ key's both suspend every other thread and share the
+// stack buffer and the symbol handler. The key's try_locks it and skips when one is running.
+std::mutex g_dump_mutex;
 void Dump(double seconds, uint64_t swaps, bool second, bool snapshot = false) {
   if (snapshot)
     REXLOG_INFO("{}: \\ key snapshot - thread report follows (the game may pause for a moment)", g_tag);
@@ -335,7 +338,10 @@ void Run(int limit_s) {
         continue;
       }
       lock.unlock();
-      Dump(stalled, now_swaps, reported == 1);
+      {
+        std::lock_guard<std::mutex> dump_lock(g_dump_mutex);
+        Dump(stalled, now_swaps, reported == 1);
+      }
       lock.lock();
       ++reported;
     }
@@ -353,6 +359,11 @@ void StartFreezeWatchdog(const FreezeWatchdogConfig& config) {
   XenosEnsureObserverHub();  // the swap count
   g_thread = std::thread(Run, config.limit_seconds);
   XenosSetSnapshotHook([] {  // 0.7.3: the \\ key also takes the full thread report
+    std::unique_lock<std::mutex> dump_lock(g_dump_mutex, std::try_to_lock);
+    if (!dump_lock.owns_lock()) {
+      REXLOG_INFO("{}: \\ key - a thread report is already being written; skipped", g_tag);
+      return;
+    }
     if (!g_stopping.load()) Dump(0.0, XenosSwapCount(), false, true);
   });
   REXLOG_INFO("{}: watchdog on ({} s without a frame; --{}_freeze_watchdog_seconds=0 turns it off)", g_tag,
@@ -369,6 +380,9 @@ void StopFreezeWatchdog() {
   g_stopping.store(true);
   g_cv.notify_all();
   g_thread.join();
+  // 0.7.3 (review): a \ key report still running on its own thread ends early (g_stopping) - wait for it here, so it
+  // never runs into the shutdown
+  std::lock_guard<std::mutex> dump_lock(g_dump_mutex);
 }
 
 }  // namespace ue3

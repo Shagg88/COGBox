@@ -17,7 +17,7 @@
   - the background "recipe" shader translation;
   - layer 2's package reader, done-list and start-up reading;
   - the launcher's unused recipe-pack and likely-map fields;
-  - 17 renderer options and 7 layer-2 options that did nothing any more (the games ignore them if a player still
+  - 17 renderer options and 8 layer-2 options that did nothing any more (the games ignore them if a player still
     passes one).
 
   Nothing a player can see changes. "Prepare all shaders" (`--gow2_renderer_prepare_only`) and the game's file-open

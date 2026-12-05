@@ -11,7 +11,7 @@
 REXCVAR_DEFINE_INT32(gow2_freeze_watchdog_seconds, 10, "Gears2",
                      "Developer (23 Nov, the strict-queries freeze): when no frame has been presented for this many "
                      "seconds after the first one, log every guest thread's state and every host thread's stack "
-                     "(read-only, log-only; a long load can also trigger it). 0 = off (default)");
+                     "(read-only, log-only; a long load can also trigger it). 0 = off; default 10 (0.7.3)");
 
 void Gow2StartFreezeWatchdog() {
   ue3::FreezeWatchdogConfig c;

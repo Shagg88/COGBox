@@ -2047,11 +2047,21 @@ float4 main(float4 pos : SV_Position, uint s : SV_SampleIndex) : SV_Target0 {
     cpu_max_ = std::max(cpu_max_, ms);
     if (XenosFrameLogOn()) FrameLogRecord(ms, fl_hold_ms, fl_pipe_wait_ms, fl_draws, fl_skipped);  // before 0010
     ReportHitch(ms);  // patch 0010
-    const bool snap_now = XenosTakeRendererSnapshot();  // 0.7.3: the \ key
-    if (snap_now)
-      REXLOG_INFO("cogbox_snapshot: renderer summary out of turn at frame {} (counts below are since the last "
-                  "summary, not a full {}-frame range)", frame_, log_every_);
-    if (snap_now || frame_ % uint64_t(log_every_) == 0) {
+    if (XenosTakeRendererSnapshot()) {  // 0.7.3: the \ key - session totals, read-only (the window summaries keep their ranges)
+      const gpu::BackendStats& sb = backend_->Stats();
+      if (textures_) {
+        const rr::TextureCacheStats& st = textures_->Stats();
+        REXLOG_INFO("cogbox_snapshot: renderer at frame {}: textures {} ({:.1f} MB live), evictions {} ({:.1f} MB), "
+                    "uploads {} ({:.1f} MB), load failures {}, stand-ins {} | pipelines asked async {}, built {} "
+                    "({:.0f} ms in the driver, longest {:.1f} ms), jobs left {} (live {}), promoted {} | {}",
+                    frame_, st.textures, double(st.host_bytes) / 1048576.0, st.evictions,
+                    double(st.evicted_bytes) / 1048576.0, st.uploads, double(st.upload_bytes) / 1048576.0,
+                    st.load_failures, st.stand_ins, sb.pipelines_async, sb.pipelines_built_async, sb.pipeline_async_ms,
+                    sb.pipeline_async_max_ms, backend_->PipelineJobsLeft(), backend_->LiveJobsLeft(),
+                    sb.pipelines_promoted, backend_->PipelineLibraryReport());
+      }
+    }
+    if (frame_ % uint64_t(log_every_) == 0) {
       if (depth_alias_drop_ || memexport_)  // patches 0024 / 0025
         REXLOG_INFO("gow2_renderer: patch 0024/0025 frames {}-{}: depth bindings dropped (shared colour base) {} | "
                     "exporting draws that waited for their shaders {}",
