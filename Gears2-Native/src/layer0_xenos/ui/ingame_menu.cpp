@@ -526,18 +526,18 @@ void PollPads() {
       // GitHub #566 (Bazzite / Steam gaming mode): the first connected slot is not always the pad that sends input (Steam
       // Input's virtual pad beside the real one, as in #108), so the menu read a silent slot and Back + Start never
       // opened it. Every connected slot is merged now: buttons and triggers combined, each stick from the slot that
-      // moves it most.
-      auto bigger = [](SHORT a, int16_t b) { return static_cast<SHORT>(std::abs(int(b)) > std::abs(int(a)) ? b : a); };
+      // moves it most (both axes of a stick from the same slot, so two pads moving at once give no mixed direction).
+      auto mag = [](int x, int y) { return x * x + y * y; };
       for (uint32_t i = 0; i < 4; ++i) {
         rex::input::X_INPUT_STATE st = {};
         if (input_sys->GetStateForUI(i, &st) == rex::X_RESULT(0)) {   // X_ERROR_SUCCESS
           pad.wButtons |= static_cast<uint16_t>(st.gamepad.buttons);   // the same bit layout as XInput
           pad.bLeftTrigger = std::max<BYTE>(pad.bLeftTrigger, st.gamepad.left_trigger);
           pad.bRightTrigger = std::max<BYTE>(pad.bRightTrigger, st.gamepad.right_trigger);
-          pad.sThumbLX = bigger(pad.sThumbLX, static_cast<int16_t>(st.gamepad.thumb_lx));
-          pad.sThumbLY = bigger(pad.sThumbLY, static_cast<int16_t>(st.gamepad.thumb_ly));
-          pad.sThumbRX = bigger(pad.sThumbRX, static_cast<int16_t>(st.gamepad.thumb_rx));
-          pad.sThumbRY = bigger(pad.sThumbRY, static_cast<int16_t>(st.gamepad.thumb_ry));
+          const int lx = static_cast<int16_t>(st.gamepad.thumb_lx), ly = static_cast<int16_t>(st.gamepad.thumb_ly);
+          const int rx = static_cast<int16_t>(st.gamepad.thumb_rx), ry = static_cast<int16_t>(st.gamepad.thumb_ry);
+          if (mag(lx, ly) > mag(pad.sThumbLX, pad.sThumbLY)) { pad.sThumbLX = static_cast<SHORT>(lx); pad.sThumbLY = static_cast<SHORT>(ly); }
+          if (mag(rx, ry) > mag(pad.sThumbRX, pad.sThumbRY)) { pad.sThumbRX = static_cast<SHORT>(rx); pad.sThumbRY = static_cast<SHORT>(ry); }
           connected = true;
         }
       }
