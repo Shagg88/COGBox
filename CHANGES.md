@@ -9,6 +9,11 @@
 - **Native Linux: AppRun installs the launcher again when it is missing** from its folder (it stopped with
   "CogBox: No such file or directory").
 - **Native Linux: no "native Linux build available" notice in the native Linux launcher itself.**
+- **Judgment: no more rubble and decals showing through desks and sandbags** (GitHub #530): the launcher turns off
+  the raised decal depth offset Judgment had since 0.5.x, as in Gears 2 and 3. A `--gow2_renderer_decal_min_bias`
+  line in extra-args.txt still wins.
+- **Hungarian translation updated** (GitHub #573, hevesij).
+- Windows: the launcher builds with a four-part version number (0.7.3.1).
 
 ## 0.7.3
 

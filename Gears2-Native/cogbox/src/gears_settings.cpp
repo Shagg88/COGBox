@@ -3521,6 +3521,10 @@ std::vector<std::string> build_args(Game g, Version ver, const Settings& s, cons
         if (isGJ && fps > 0) { a.push_back("--gow2_gpu_vsync=false"); a.push_back("--gowj_max_fps=" + std::to_string(cap)); }
         if (isG1 && fps > 0) { a.push_back("--gow2_gpu_vsync=false"); a.push_back("--gow1_max_fps=" + std::to_string(cap)); }
     }
+    // GitHub #530 (0.7.3.1): Judgment's decal offset minimum (0.01, job 713) made rubble and other decals show through
+    // desks and sandbags (the reporter's 0.7.3 log: the game's offset 1008 raised to 167776). Off from here, as in
+    // Gears 2 / 3; before extra-args.txt, so a player's own --gow2_renderer_decal_min_bias line still wins.
+    if (isGJ) a.push_back("--gow2_renderer_decal_min_bias=0");
     // Shagg 23 Nov (docs/logging.md): the logging level's switches - before extra-args.txt, so a player's own line wins
     if (avail("LogLevel") && s.i("LogLevel") > 0) {
         const std::vector<std::string> la = log_level_args(g, s.i("LogLevel"), env, &notes);
